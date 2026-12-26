@@ -5,7 +5,7 @@ import {
 } from "../../core_protocol/app_state.ts";
 import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
-import { CLIENT_RESET_VIEW } from "../../core_protocol/protocol_api.ts";
+import { type ExplorerCommands } from "../../core_protocol/explorer_commands.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { createStatusPill } from "../status_pill_dom.ts";
 import { type Viewport } from "../viewport.ts";
@@ -16,6 +16,7 @@ import { mountOverlaySettings } from "./overlay.ts";
 import { mountRenderSettings } from "./render.ts";
 
 export interface SettingsControllerOptions {
+  readonly commands: ExplorerCommands;
   readonly threadsNotice?: string | undefined;
 }
 
@@ -23,44 +24,20 @@ export function initializeSettingsController(
   store: AppStateStore,
   transport: RenderTransport,
   viewport: Viewport,
-  options?: SettingsControllerOptions,
+  options: SettingsControllerOptions,
 ): () => void {
   const abort = new AbortController();
   const { signal } = abort;
-  const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
-  const resetViewButton = document.querySelector<HTMLButtonElement>("#reset-view-button");
   const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
 
-  assert(
-    settingsButton && resetViewButton && settingsPane,
-    "Required settings elements not found in the DOM",
-  );
-
-  settingsButton.addEventListener(
-    "click",
-    () => {
-      const hidden = settingsPane.classList.toggle("hidden");
-      const expanded = !hidden;
-      settingsButton.classList.toggle("active", expanded);
-      settingsButton.setAttribute("aria-expanded", String(expanded));
-    },
-    { signal },
-  );
-
-  resetViewButton.addEventListener(
-    "click",
-    () => {
-      transport.sendClientMessage({ type: CLIENT_RESET_VIEW });
-    },
-    { signal },
-  );
+  assert(settingsPane, "Required settings elements not found in the DOM");
 
   initializeTabs(settingsPane, signal);
 
-  const threadsNotice = options?.threadsNotice;
+  const threadsNotice = options.threadsNotice;
   const views: readonly AppStateView[] = [
     mountGeneralSettings(store, viewport, signal),
-    mountFractalSettings(store, signal),
+    mountFractalSettings(store, options.commands, signal),
     mountRenderSettings(store, signal, threadsNotice),
     mountOverlaySettings(store, signal),
     mountColorSettings(store, signal),

@@ -17,24 +17,35 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
 
 - **`src/core_protocol/` (`ESNext`):** Pure `assert.ts`, generated `protocol_api.ts`,
   `transport_api.ts`, `render_transport.ts` (`RenderTransport`), `app_state_api.ts`
-  (`AppStateSnapshot`), and `app_state.ts` (`AppStateStore`, `AppStateView`).
-- **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css`, `status_pill_dom.ts`
-  (viewport-level floating `.status-pill` factories with isolated ARIA `role="status"` live
-  regions), `viewport.ts` (minimal surface exposing `getScale`, `setHighDpi`, and `dispose`—derive
-  stage geometry from `#viewport-stage` plus `viewport.getScale()` rather than widening `Viewport`),
-  `wake_lock.ts` (`WakeLockController` 4-state delayed-arm foreground Screen Wake Lock owning
-  `visibilitychange`/`pagehide`/`pageshow` back-forward cache lifecycle), `input/`
-  (`gesture_math.ts` pure stateless wheel/pinch/rotation/marquee math and `MarqueeRect`;
-  `touch_gesture.ts` pure DOM-free `TouchGestureController` unifying touch pan-slop, pinch/handoff,
-  and tap-zoom timing; `pointer_controller.ts` for rAF-coalesced pan, `Ctrl+Drag` center-anchored
-  rotation with `ctrlKey`-only `contextmenu` suppression leaving physical right-click untouched,
-  two-finger pinch+pan+rotate, `ctrlKey` touchpad-pinch vs. mouse-wheel zoom, `dblclick`/
-  `Alt+dblclick`, touch double-tap `2x` zoom in / two-finger single-tap `0.5x` zoom out, and
-  `Shift+Drag` marquee zoom hidden below the `8 px` threshold; `marquee_dom.ts` for the CSP-safe
-  `1 px` dashed red selection + `1 px` solid green aspect-ratio-matched prediction overlay inside
-  `#viewport-stage`; and `keyboard_controller.ts` for focus-scoped `Arrows`, `+`/`-`, `[`/`]`, and
-  `R`/`Home`), and `settings/` tabs reconciled idempotently from `AppStateStore` without touching
-  `Worker` or `core_worker/`.
+  (`AppStateSnapshot`), `app_state.ts` (`AppStateStore`, `AppStateView`), and `explorer_commands.ts`
+  (`ExplorerCommands` coordinating `setFractalKind` + `CLIENT_RESET_VIEW` on fractal switches and
+  `resetView()`, while live `cx`/`cy` updates preserve the current Julia camera pose).
+- **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css` entry importing modular
+  partials under `styles/` (`tokens.css`, `viewport.css`, `controls.css`, `settings.css`, `hud.css`,
+  `media.css`), `explorer_ui.ts` (`mountExplorerUi` unifying viewport, pointer, HUD, keyboard, and
+  settings lifecycle across both `src/server/main.ts` and `src/web/main.ts`), `safe_url.ts`
+  (`toSafeUrl()` validating static asset URLs for `setAttribute("src", toSafeUrl(...))` across Vite
+  `assetsInlineLimit: 0`, strict `'self'` CSP, `node --test`, and `tarski` `ts-safe-url-sink`),
+  `hud/` (`HudSurfaceCoordinator` keeping non-modal panels pinned on canvas clicks and closing them
+  via `Escape` or their toggle button, plus `shortcuts_dialog_dom.ts` `?` modal populated from
+  `input/shortcut_registry.ts` and closed via `Escape`, `?`, backdrop click, or its `✕`
+  `.dialog-close` button), `status_pill_dom.ts` (viewport-level floating `.status-pill` factories
+  with isolated ARIA `role="status"` live regions), `viewport.ts` (minimal surface exposing
+  `getScale`, `setHighDpi`, and `dispose`—derive stage geometry from `#viewport-stage` plus
+  `viewport.getScale()` rather than widening `Viewport`), `wake_lock.ts` (`WakeLockController`
+  4-state delayed-arm foreground Screen Wake Lock owning `visibilitychange`/`pagehide`/`pageshow`
+  back-forward cache lifecycle), `input/` (`gesture_math.ts` pure stateless
+  wheel/pinch/rotation/marquee math and `MarqueeRect`; `touch_gesture.ts` pure DOM-free
+  `TouchGestureController` unifying touch pan-slop, pinch/handoff, and tap-zoom timing;
+  `pointer_controller.ts` for rAF-coalesced pan, `Ctrl+Drag` center-anchored rotation with
+  `ctrlKey`-only `contextmenu` suppression leaving physical right-click untouched, two-finger
+  pinch+pan+rotate, `ctrlKey` touchpad-pinch vs. mouse-wheel zoom, `dblclick`/`Alt+dblclick`, touch
+  double-tap `2x` zoom in / two-finger single-tap `0.5x` zoom out, and `Shift+Drag` marquee zoom
+  hidden below the `8 px` threshold; `marquee_dom.ts` for the CSP-safe `1 px` dashed red selection +
+  `1 px` solid green aspect-ratio-matched prediction overlay inside `#viewport-stage`;
+  `shortcut_registry.ts`; and `keyboard_controller.ts` for focus-scoped `Arrows`, `+`/`-`, `[`/`]`,
+  `R`/`Home`, and `?`), and `settings/` tabs (including `coordinate_input_dom.ts` and `julia_map/`)
+  reconciled idempotently from `AppStateStore` without touching `Worker` or `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
   `frame_decoder.ts` (`decodeFrame`, `isFrameSettled`), `frame_presenter.ts`, `overlay/`
   (`palette.ts`, pure Canvas-free temporal fade/trail ring `state.ts`, `renderer.ts`),
@@ -58,8 +69,14 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 - **General** (`core_dom/settings/general.ts`): client-only Panel Theme (opacity, background,
   foreground CSS vars) and Display (HiDPI toggle via `Viewport`).
-- **Fractal** (`core_dom/settings/fractal.ts`): server-owned fractal selector and persistent Julia
-  parameter sliders (`CLIENT_FRACTAL_SETTINGS`, preserving `lastJulia` across switches).
+- **Fractal** (`core_dom/settings/fractal.ts`, `coordinate_input_dom.ts`, `julia_map/`):
+  server-owned fractal selector (routed through `ExplorerCommands.setFractalKind`, resetting the
+  camera to each fractal's canonical default view while preserving `lastJulia` across switches),
+  plus an inline live 2D Mandelbrot $c$-map backed by a static Rust-rendered `240x240` grayscale
+  `mandelbrot_map.png` (zero TS escape-time math, CSS `--reticle-x`/`--reticle-y` crosshair,
+  rAF-coalesced `<= 1` `store.setJuliaParams` per frame on pointer/touch drag, and 1-axis
+  `Arrow`/`Shift+Arrow` fine nudging) and compact side-by-side decimal string `cx`/`cy` inputs (no
+  1D range sliders, no Apply button).
 - **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations, Threads
   (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid).
 - **Overlay** (`core_dom/settings/overlay.ts`): client-only `Overlays` (`Color Mode` — always
@@ -85,13 +102,13 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   intra-setting gap) inside a `<fieldset class="settings-group"><legend>...</legend></fieldset>`
   (`14px` inter-setting gap via `.settings-group` / `.settings-group-body`). Never add ad-hoc inner
   borders or per-setting margin hacks to distinguish controls.
-- **Symmetrical grids, `--z-*` tokens, & clean CSS sections:** Keep `#viewport-stage` wrapping
+- **Symmetrical grids, `--z-*` tokens, & clean CSS partials:** Keep `#viewport-stage` wrapping
   `#fractal-canvas` (`object-fit: cover` for zero-black deferred resizes), `#overlay-canvas`, and
   `.marquee-overlay`, keep multi-toggle grids balanced (e.g., `4x3` sampling checkboxes), centralize
-  stacking layers on `:root` (`--z-overlay`, `--z-marquee`, `--z-status`, `--z-chrome` with
-  `isolation: isolate` on `body`), and place rules in their owning section of
-  `src/core_dom/style.css` following Recess property order (`css-property-order`) without
-  `!important`.
+  stacking layers on `:root` (`--z-overlay`, `--z-marquee`, `--z-status`, `--z-hud` with
+  `isolation: isolate` on `body`; use `hud` naming consistently with zero `chrome` identifiers), and
+  place rules in their owning partial under `src/core_dom/styles/` following Recess property order
+  (`css-property-order`) without `!important`.
 
 ## Unidirectional State, DOM Builders, `#private` Classes, & Teardown
 
@@ -102,13 +119,14 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   in `color.ts`. Validate `<select>` membership with `options.find(...)` rather than unchecked `as`
   casts.
 - **Controllable `sync(...)` handles & single `AppStateStore` owner:** Every stateful builder in
-  `controls_dom.ts` returns `{ element, sync }` and accepts an `AbortSignal`; programmatic
-  `sync(...)` updates DOM values without firing `onChange` echoes. Every `mount*Settings` view
-  returns `AppStateView` (`{ sync(state: AppStateSnapshot) }`) and writes only to `AppStateStore`
-  (zero direct `RenderTransport` calls inside tab views). `initializeSettingsController` subscribes
-  both the mounted views and `bindTransportSync(store, transport)` once so `"local"` commits emit
-  exact changed wire payloads while `"server"` commits (`applyServerInit`) reconcile DOM
-  idempotently with zero echo messages, preserving client-local preferences and input focus.
+  `controls_dom.ts` and `coordinate_input_dom.ts` returns `{ element, sync }` and accepts an
+  `AbortSignal`; programmatic `sync(...)` updates DOM values without firing `onChange` echoes. Every
+  `mount*Settings` view returns `AppStateView` (`{ sync(state: AppStateSnapshot) }`) and writes only
+  to `AppStateStore` (or `ExplorerCommands` for cross-cutting fractal-switch + view-reset commands,
+  with zero direct `RenderTransport` calls inside tab views). `initializeSettingsController`
+  subscribes both the mounted views and `bindTransportSync(store, transport)` once so `"local"`
+  commits emit exact changed wire payloads while `"server"` commits (`applyServerInit`) reconcile
+  DOM idempotently with zero echo messages, preserving client-local preferences and input focus.
 - **ES2022 `#private` & `AbortController`:** Stateful classes (`AppStateStore`, `Viewport`,
   `ColorSettingsView`, `FramePresenter`, `OverlayRenderer`, `FractalClientSession`) use native
   ES2022 `#private` fields and methods with 4-band `PropertyDefinition`s above `constructor()`
@@ -127,19 +145,22 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   styling, set explicit `type="button"` on non-submit buttons, `aria-label` on icon-only and swatch
   buttons, theme-reactive `:focus-visible` outlines via `var(--color-fg)`, scope canvas keyboard
   shortcuts so `INPUT`/`SELECT`/`TEXTAREA` and `contentEditable` block all shortcuts while
-  `#settings-pane`, `<button>`, and `<a>` focus blocks canvas navigation (`Arrows`, `+`/`-`,
-  `[`/`]`, `Home`) without hijacking `Ctrl`/`Meta`/`Alt` browser chords, and honor
-  `prefers-reduced-motion`, `prefers-reduced-transparency` (overriding
-  `--color-bg: var(--color-bg-base)` and `backdrop-filter: none`), and `forced-colors` (including
-  `.marquee-frame` and `.marquee-selection`) in `src/core_dom/style.css`.
+  `.ui-panel` / `<dialog>`, `<button>`, and `<a>` focus blocks canvas navigation (`Arrows`, `+`/`-`,
+  `[`/`]`, `Home`) without hijacking `Ctrl`/`Meta`/`Alt` browser chords (and open modals block
+  canvas commands while keeping `?` able to close the modal), and honor `prefers-reduced-motion`,
+  `prefers-reduced-transparency` (overriding `--color-bg: var(--color-bg-base)` and
+  `backdrop-filter: none`), and `forced-colors` (including `.marquee-frame`, `.marquee-selection`,
+  and `.julia-map-*`) in `src/core_dom/styles/media.css`.
 - **Strict CSP & sink isolation:** The server enforces `Content-Security-Policy`
   (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`,
   `style-src 'self'`), `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Inline
   `<style>`, HTML `style="..."` attributes, `setAttribute("style", ...)`, `style.cssText`, and
-  untrusted dynamic URL sinks (`ts-safe-url-sink`) are forbidden; only use CSP-safe CSSOM `.style`
-  mutations (`style.setProperty`, `style.backgroundColor`, `style.background`) for dynamic user
-  colors/gradients, `:root` `--color-*` variables, or `.marquee-overlay` `--marquee-*` coordinates,
-  and never put side effects inside `assert(...)` (`ts-no-side-effect-assert`).
+  untrusted dynamic URL sinks (`ts-safe-url-sink`) are forbidden; pass static asset URLs through
+  `toSafeUrl()` (`core_dom/safe_url.ts`), only use CSP-safe CSSOM `.style` mutations
+  (`style.setProperty`, `style.backgroundColor`, `style.background`) for dynamic user
+  colors/gradients, `:root` `--color-*` variables, `.marquee-overlay` `--marquee-*` coordinates, or
+  `.julia-map-reticle` `--reticle-*` coordinates, and never put side effects inside `assert(...)`
+  (`ts-no-side-effect-assert`).
 
 ## Verification
 

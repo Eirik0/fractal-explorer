@@ -23,9 +23,10 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
   center-anchored rotation, two-finger pinch pan/zoom/rotation, `Shift+Drag` marquee zoom,
   double-click / touch double-tap (`2x` in) and `Alt+dblclick` / two-finger single-tap (`0.5x` out)
   zoom, cursor-centered scroll-wheel and touchpad-pinch zooming, keyboard navigation (`Arrows`,
-  `+`/`-`, `[`/`]`, `R`/`Home`), optional native HiDPI (`devicePixelRatio`) rendering, and live
-  settings for fractal parameters, thread count, iterations, UI theme, and cyclic RGB color
-  palettes.
+  `+`/`-`, `[`/`]`, `R`/`Home`, `?` shortcuts modal), optional native HiDPI (`devicePixelRatio`)
+  rendering, and live settings for fractal selection (with per-fractal canonical default views, an
+  inline live Mandelbrot $c$-map, and decimal Julia inputs), thread count, iterations, UI theme, and
+  cyclic RGB color palettes.
 
 ## Prerequisites
 
@@ -114,11 +115,17 @@ launch:
   zoom (`Escape` to cancel), `+`/`-` keys, or two-finger pinch on touchscreens.
 - **Rotate:** `Ctrl+Drag` around the canvas center, two-finger twist on touchscreens (simultaneous
   pan, zoom, and rotation), or `[`/`]` keys.
-- **Reset View (`↺`, `R`, or `Home`):** Recenter and reset zoom and rotation to default bounds.
+- **Reset View (`↺`, `R`, or `Home`):** Recenter and reset zoom and rotation to the active fractal's
+  canonical default view.
+- **Shortcuts (`?`):** Toggle the keyboard and gesture shortcuts cheat-sheet modal (`Escape` cancels
+  an active marquee or closes an open dialog/panel).
 - **Settings (`⚙`):**
   - **General:** Panel theme (opacity, background/text colors) and display (native HiDPI pixel
     toggle).
-  - **Fractal:** Switch between Mandelbrot and Julia (`cx`, `cy`).
+  - **Fractal:** Switch between Mandelbrot and Julia (automatically resetting to the new fractal's
+    default view); when Julia is active, drag or use `Arrow` / `Shift+Arrow` keys on the inline live
+    Mandelbrot $c$-map or type decimal `cx`/`cy` coordinates while preserving the current camera
+    pose.
   - **Render:** Strategy (`Flood Fill (Breadth-First)`, `Flood Fill (Depth-First)`,
     `Mariani-Silver (Quadtree)`, or `Scanline`), maximum iterations (`1` to `1,000,000`), per-pass
     sampling toggles (`1/4096` through `4096x`), and active worker thread count.
@@ -168,7 +175,8 @@ launch:
     coalescing, `PackedCellGrid`, `RenderTask`, `YieldBudget`).
   - `fractal_state/` — `serde` + `serde_json` wire DTOs (`wire`: `SequencedClientCommand`,
     `ClientCommand`, `ServerMessage`), fallible input validation, `64x64` dirty-tile + binary
-    `FrameAck` `frame_codec`, and standalone release benchmark `examples/bench_render.rs`.
+    `FrameAck` `frame_codec`, standalone release benchmark `examples/bench_render.rs`, and static
+    Mandelbrot map PNG generator `examples/generate_mandelbrot_map/`.
   - `fractal_server/` — Native `fractal_explorer` binary (`axum` HTTP/WebSocket server, localhost
     auth/CSP, `ThreadWorker` pool, `RenderHandle`, `rAF` `FrameAck` back-pressure, and embedded
     production UI).
@@ -180,10 +188,12 @@ launch:
   `05_python_and_tooling.md`) and deductive IEEE-754, escape-time kernel, and lock-free concurrency
   proofs (`docs/proofs/math_01_ieee754_and_kernels.md`,
   `docs/proofs/concurrency_01_atomics_and_tiles.md`).
-- `fractal-explorer-ui/` — Composite TypeScript + CSS frontend (`core_protocol`, `core_dom`,
-  `core_worker` `FramePresenter` / `OverlayRenderer`, WebSocket host `src/server/`, and GitHub Pages
-  WebAssembly PWA `src/web/` with `./sw.js` cross-origin isolation bootstrap and 3-role / single
-  cooperative worker runtime).
+- `fractal-explorer-ui/` — Composite TypeScript + CSS frontend (`core_protocol` state store &
+  `ExplorerCommands`, `core_dom` modular `styles/`, `hud/` surface coordinator & `?` shortcuts
+  modal, `input/`, `safe_url.ts`, and `settings/` with inline `julia_map/`, `core_worker`
+  `FramePresenter` / `OverlayRenderer`, WebSocket host `src/server/`, and GitHub Pages WebAssembly
+  PWA `src/web/` with `./sw.js` cross-origin isolation bootstrap and 3-role / single cooperative
+  worker runtime).
 - `project.toml` & `tarski.toml` — Declarative project manifest (`[topology]`, single-authority
   `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`, `[wasm]`) paired
   with `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.

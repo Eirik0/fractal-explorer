@@ -26,6 +26,14 @@ export class FakeElement {
   public step = "";
   public width = 0;
   public height = 0;
+  public open = false;
+  public tabIndex = 0;
+  public inputMode = "";
+  public spellcheck = false;
+  public autocomplete = "";
+  public alt = "";
+  public draggable = false;
+  public decoding = "";
 
   constructor(tagName: string) {
     this.tagName = tagName.toUpperCase();
@@ -37,6 +45,16 @@ export class FakeElement {
     this.#listeners.set(type, list);
   }
 
+  public close(): void {
+    if (!this.open) return;
+    this.open = false;
+    this.dispatch("close");
+  }
+
+  public showModal(): void {
+    this.open = true;
+  }
+
   public dispatch(type: string, event: unknown = {}): void {
     for (const listener of this.#listeners.get(type) ?? []) {
       listener(event);
@@ -45,6 +63,41 @@ export class FakeElement {
 
   public setAttribute(): void {
     // No-op in minimal DOM shim.
+  }
+
+  public removeAttribute(): void {
+    // No-op in minimal DOM shim.
+  }
+
+  public after(...nodes: (FakeElement | string)[]): void {
+    const parent = this.parent;
+    if (!parent) return;
+    const index = parent.children.indexOf(this);
+    if (index === -1) return;
+    const elements: FakeElement[] = [];
+    for (const node of nodes) {
+      if (typeof node !== "string") {
+        node.parent = parent;
+        elements.push(node);
+      }
+    }
+    parent.children.splice(index + 1, 0, ...elements);
+  }
+
+  public focus(): void {
+    // No-op in minimal DOM shim.
+  }
+
+  public blur(): void {
+    // No-op in minimal DOM shim.
+  }
+
+  public contains(node: unknown): boolean {
+    if (node === this) return true;
+    for (const child of this.children) {
+      if (child.contains(node)) return true;
+    }
+    return false;
   }
 
   public before(...nodes: (FakeElement | string)[]): void {
@@ -161,6 +214,7 @@ export function buildMinimalDom(): {
     viewportStage,
     registerElement(byId, "button", "settings-button"),
     registerElement(byId, "button", "reset-view-button"),
+    registerElement(byId, "button", "help-button"),
   );
 
   const settingsPane = registerElement(byId, "div", "settings-pane");

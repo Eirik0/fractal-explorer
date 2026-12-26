@@ -5,30 +5,14 @@ import {
 } from "../../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { type Viewport } from "../viewport.ts";
-
-const KEYBOARD_PAN_FRACTION = 0.1;
-const KEYBOARD_ZOOM_STEP = Math.LN2 * 0.5;
-const KEYBOARD_ROTATION_STEP = Math.PI / 12;
-
-type NavigationAction =
-  | { readonly kind: "pan"; readonly panX: number; readonly panY: number }
-  | { readonly kind: "zoom"; readonly logScale: number }
-  | { readonly kind: "rotate"; readonly deltaRotation: number };
-
-const NAVIGATION_ACTIONS: ReadonlyMap<string, NavigationAction> = new Map<string, NavigationAction>(
-  [
-    ["ArrowLeft", { kind: "pan", panX: 1, panY: 0 }],
-    ["ArrowRight", { kind: "pan", panX: -1, panY: 0 }],
-    ["ArrowUp", { kind: "pan", panX: 0, panY: 1 }],
-    ["ArrowDown", { kind: "pan", panX: 0, panY: -1 }],
-    ["+", { kind: "zoom", logScale: KEYBOARD_ZOOM_STEP }],
-    ["=", { kind: "zoom", logScale: KEYBOARD_ZOOM_STEP }],
-    ["-", { kind: "zoom", logScale: -KEYBOARD_ZOOM_STEP }],
-    ["_", { kind: "zoom", logScale: -KEYBOARD_ZOOM_STEP }],
-    ["[", { kind: "rotate", deltaRotation: -KEYBOARD_ROTATION_STEP }],
-    ["]", { kind: "rotate", deltaRotation: KEYBOARD_ROTATION_STEP }],
-  ],
-);
+import {
+  CANVAS_NAVIGATION_ACTIONS,
+  KEYBOARD_PAN_FRACTION,
+  RESET_VIEW_HOME_KEY,
+  RESET_VIEW_KEY_LOWER,
+  RESET_VIEW_KEY_UPPER,
+  SHORTCUT_TOGGLE_KEY,
+} from "./shortcut_registry.ts";
 
 export interface ShortcutEventInfo {
   readonly key: string;
@@ -37,6 +21,7 @@ export interface ShortcutEventInfo {
   readonly targetTagName: string | undefined;
   readonly isContentEditable?: boolean | undefined;
   readonly isInsidePanel?: boolean | undefined;
+  readonly isModalOpen?: boolean | undefined;
 }
 
 export interface KeyboardStageMetrics {
@@ -45,10 +30,17 @@ export interface KeyboardStageMetrics {
   readonly scale: number;
 }
 
+export interface KeyboardControllerOptions {
+  readonly isModalOpen?: (() => boolean) | undefined;
+  readonly onResetView?: (() => void) | undefined;
+  readonly onToggleShortcuts?: (() => void) | undefined;
+}
+
 export function initializeKeyboardController(
   transport: RenderTransport,
   stage: HTMLElement,
   viewport: Viewport,
+  options?: KeyboardControllerOptions,
 ): () => void {
   const abort = new AbortController();
 
@@ -61,29 +53,27 @@ export function initializeKeyboardController(
     };
   };
 
+  const isModalOpen = options?.isModalOpen;
+  const onResetView = options?.onResetView;
+  const onToggleShortcuts = options?.onToggleShortcuts;
+
   globalThis.addEventListener(
     "keydown",
     (event: KeyboardEvent) => {
-      const target = event.target instanceof Element ? event.target : undefined;
-      const isContentEditable =
-        event.target instanceof HTMLElement && event.target.isContentEditable;
-      const isInsidePanel = Boolean(target?.closest("#settings-pane"));
-      const command = resolveKeyboardCommand(
-        {
-          key: event.key,
-          hasModifier: event.ctrlKey || event.metaKey || event.altKey,
-          repeat: event.repeat,
-          targetTagName: target?.tagName,
-          isContentEditable,
-          isInsidePanel,
-        },
-        readStage,
-      );
+      const info = extractShortcutEventInfo(event, isModalOpen?.() ?? false);
+      if (isShortcutsToggleEvent(info)) {
+        if (onToggleShortcuts) {
+          event.preventDefault();
+          onToggleShortcuts();
+        }
+        return;
+      }
+      const command = resolveKeyboardCommand(info, readStage);
       if (!command) {
         return;
       }
       event.preventDefault();
-      transport.sendClientMessage(command);
+      dispatchKeyboardCommand(command, transport, onResetView);
     },
     { signal: abort.signal },
   );
@@ -92,23 +82,56 @@ export function initializeKeyboardController(
   };
 }
 
+export function isShortcutsToggleEvent(info: ShortcutEventInfo): boolean {
+  return (
+    info.key === SHORTCUT_TOGGLE_KEY && !info.hasModifier && !info.repeat && !isEditableTarget(info)
+  );
+}
+
 export function resolveKeyboardCommand(
   info: ShortcutEventInfo,
   readStage: () => KeyboardStageMetrics,
 ): ClientMessage | undefined {
-  if (info.hasModifier || isEditableTarget(info)) {
+  if (info.hasModifier || info.isModalOpen || isEditableTarget(info)) {
     return undefined;
   }
-  if (info.key === "r" || info.key === "R") {
+  if (info.key === RESET_VIEW_KEY_LOWER || info.key === RESET_VIEW_KEY_UPPER) {
     return info.repeat ? undefined : { type: CLIENT_RESET_VIEW };
   }
   if (isCanvasNavigationBlocked(info)) {
     return undefined;
   }
-  if (info.key === "Home") {
+  if (info.key === RESET_VIEW_HOME_KEY) {
     return info.repeat ? undefined : { type: CLIENT_RESET_VIEW };
   }
   return resolveNavigationTransform(info.key, readStage);
+}
+
+function dispatchKeyboardCommand(
+  command: ClientMessage,
+  transport: RenderTransport,
+  onResetView: (() => void) | undefined,
+): void {
+  if (command.type === CLIENT_RESET_VIEW && onResetView) {
+    onResetView();
+    return;
+  }
+  transport.sendClientMessage(command);
+}
+
+function extractShortcutEventInfo(event: KeyboardEvent, isModalOpen: boolean): ShortcutEventInfo {
+  const target = event.target instanceof Element ? event.target : undefined;
+  const isContentEditable = event.target instanceof HTMLElement && event.target.isContentEditable;
+  const isInsidePanel = Boolean(target?.closest(".ui-panel, dialog"));
+  return {
+    key: event.key,
+    hasModifier: event.ctrlKey || event.metaKey || event.altKey,
+    repeat: event.repeat,
+    targetTagName: target?.tagName,
+    isContentEditable,
+    isInsidePanel,
+    isModalOpen,
+  };
 }
 
 function isEditableTarget(info: ShortcutEventInfo): boolean {
@@ -128,7 +151,7 @@ function resolveNavigationTransform(
   key: string,
   readStage: () => KeyboardStageMetrics,
 ): ClientMessage | undefined {
-  const action = NAVIGATION_ACTIONS.get(key);
+  const action = CANVAS_NAVIGATION_ACTIONS.get(key);
   if (!action) {
     return undefined;
   }

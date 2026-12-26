@@ -1,7 +1,5 @@
-import { initializeKeyboardController } from "../core_dom/input/keyboard_controller.ts";
-import { initializePointerController } from "../core_dom/input/pointer_controller.ts";
-import { initializeSettingsController } from "../core_dom/settings/controller.ts";
-import { Viewport, getDevicePixelRatio } from "../core_dom/viewport.ts";
+import { mountExplorerUi } from "../core_dom/explorer_ui.ts";
+import { getDevicePixelRatio } from "../core_dom/viewport.ts";
 import { createWakeLockController } from "../core_dom/wake_lock.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
@@ -146,15 +144,13 @@ function bindPresenterLifecycle(options: {
       spawnComputeWorkers(options.module, options.memory, 0, ready.computeSlabs);
     }
     const store = new AppStateStore(createInitialAppState(ready.init));
-    const viewport = new Viewport(transport, ready.maxPixels);
-    initializePointerController(transport, options.viewportStage, viewport);
-    initializeKeyboardController(transport, options.viewportStage, viewport);
-    initializeSettingsController(
+    mountExplorerUi({
       store,
       transport,
-      viewport,
-      options.fallbackReason ? { threadsNotice: options.fallbackReason } : undefined,
-    );
+      viewportStage: options.viewportStage,
+      maxPixels: ready.maxPixels,
+      threadsNotice: options.fallbackReason,
+    });
   });
 
   globalThis.addEventListener("pagehide", (event: PageTransitionEvent) => {

@@ -234,9 +234,9 @@ fn upward_imaginary_axis_and_zoom_anchor_invariance() {
 }
 
 #[test]
-fn translate_and_set_bounds_round_trip() {
-  let initial_bounds = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
-  let initial = CartesianSpace::new(Size::new(800, 600), initial_bounds);
+fn translate_and_from_view_round_trip() {
+  let initial_view = ViewportView::new(Point::new(-0.6, 0.0), 3.1, 0.0);
+  let initial = CartesianSpace::from_view(Size::new(800, 600), initial_view);
   let mut moved = initial;
 
   moved.translate(Point::new(100.0, -50.0));
@@ -244,13 +244,30 @@ fn translate_and_set_bounds_round_trip() {
   assert!(moved.transform_y(0.0) > initial.transform_y(0.0));
   assert!((moved.transform_y(50.0) - initial.transform_y(0.0)).abs() < 1e-12);
 
-  moved.set_bounds(initial_bounds);
+  moved.set_view(initial_view);
   assert_eq!(moved, initial);
   let pose = moved.pose();
+  assert!((pose.center.x - initial_view.center.x).abs() < 1e-12);
+  assert!((pose.center.y - initial_view.center.y).abs() < 1e-12);
   assert_eq!(pose.center.x.to_bits(), moved.transform_x(400.0).to_bits());
   assert_eq!(pose.center.y.to_bits(), moved.transform_y(300.0).to_bits());
   assert_eq!(pose.rotation.to_bits(), 0.0_f64.to_bits());
-  assert!(pose.scale_inv > 0.0);
+  let expected_scale = initial_view.span / (800.0_f64 * 600.0_f64).sqrt();
+  assert!((pose.scale_inv - expected_scale).abs() < 1e-15);
+}
+
+#[test]
+fn from_view_rejects_invalid_dimensions_and_span() {
+  let cases = [
+    (Size::new(0, 600), 3.2),
+    (Size::new(800, 0), 3.2),
+    (Size::new(800, 600), 0.0),
+    (Size::new(800, 600), f64::NAN),
+  ];
+  for (size, span) in cases {
+    let view = ViewportView::new(Point::new(0.0, 0.0), span, 0.0);
+    std::panic::catch_unwind(|| CartesianSpace::from_view(size, view)).unwrap_err();
+  }
 }
 
 #[test]
@@ -433,7 +450,7 @@ fn set_view_and_rotated_row_round_trip() {
   assert!((resized_span - saved_span).abs() < 1e-12);
 
   let mut restored = CartesianSpace::new(Size::new(360, 740), initial_bounds);
-  restored.set_view(saved_pose.center, saved_span, saved_pose.rotation);
+  restored.set_view(ViewportView::new(saved_pose.center, saved_span, saved_pose.rotation));
   assert!((restored.pose().center.x - saved_pose.center.x).abs() < 1e-12);
   assert!((restored.pose().center.y - saved_pose.center.y).abs() < 1e-12);
   assert!((restored.scale_inv - space.scale_inv).abs() < 1e-15);
@@ -450,17 +467,21 @@ fn set_view_and_rotated_row_round_trip() {
   );
 
   let before_invalid = restored;
-  restored.set_view(Point::new(0.0, 0.0), 0.0, 0.5);
-  restored.set_view(Point::new(0.0, 0.0), -4.0, 0.5);
-  restored.set_view(Point::new(0.0, 0.0), f64::INFINITY, 0.5);
-  restored.set_view(Point::new(f64::NAN, 0.0), 1.0, 0.0);
-  restored.set_view(Point::new(0.0, f64::INFINITY), 1.0, 0.0);
-  restored.set_view(Point::new(0.0, 0.0), 1.0, f64::NAN);
-  restored.set_view(Point::new(f64::MAX, 0.0), 1.0, 0.0);
+  for invalid_view in [
+    ViewportView::new(Point::new(0.0, 0.0), 0.0, 0.5),
+    ViewportView::new(Point::new(0.0, 0.0), -4.0, 0.5),
+    ViewportView::new(Point::new(0.0, 0.0), f64::INFINITY, 0.5),
+    ViewportView::new(Point::new(f64::NAN, 0.0), 1.0, 0.0),
+    ViewportView::new(Point::new(0.0, f64::INFINITY), 1.0, 0.0),
+    ViewportView::new(Point::new(0.0, 0.0), 1.0, f64::NAN),
+    ViewportView::new(Point::new(f64::MAX, 0.0), 1.0, 0.0),
+  ] {
+    restored.set_view(invalid_view);
+  }
   assert_eq!(restored, before_invalid);
 
   let mut tiny_view = CartesianSpace::new(Size::new(1, 1), initial_bounds);
-  tiny_view.set_view(Point::new(0.0, 0.0), f64::MIN_POSITIVE, 0.0);
+  tiny_view.set_view(ViewportView::new(Point::new(0.0, 0.0), f64::MIN_POSITIVE, 0.0));
   assert_eq!(tiny_view.scale_inv, f64::MIN_POSITIVE);
 }
 
@@ -471,7 +492,7 @@ fn set_view_clamps_out_of_envelope_scale_for_representable_centers() {
   // preserving exact (center, rotation).
   let deep_center = Point::new(-0.75, 0.1);
   let mut high_dpi = CartesianSpace::new(Size::new(3_840, 2_160), initial_bounds);
-  high_dpi.set_view(deep_center, 1.0e-300, 0.65);
+  high_dpi.set_view(ViewportView::new(deep_center, 1.0e-300, 0.65));
   assert!(high_dpi.is_valid());
   assert!((high_dpi.pose().center.x - deep_center.x).abs() < 1e-12);
   assert!((high_dpi.pose().center.y - deep_center.y).abs() < 1e-12);
@@ -481,7 +502,7 @@ fn set_view_clamps_out_of_envelope_scale_for_representable_centers() {
   // Origin deep-zoom across rotated angles stays valid even when MIN_POSITIVE / cos rounds down.
   let mut origin_view = CartesianSpace::new(Size::new(64, 64), initial_bounds);
   for angle in [0.0, 0.1, 0.3, std::f64::consts::FRAC_PI_4, 1.2] {
-    origin_view.set_view(Point::new(0.0, 0.0), f64::MIN_POSITIVE, angle);
+    origin_view.set_view(ViewportView::new(Point::new(0.0, 0.0), f64::MIN_POSITIVE, angle));
     assert!(origin_view.is_valid());
     assert_eq!(origin_view.pose().rotation.to_bits(), angle.to_bits());
   }
@@ -489,7 +510,7 @@ fn set_view_clamps_out_of_envelope_scale_for_representable_centers() {
   // Huge area_span at a representable near-MAX center clamps to max_scale instead of rejecting.
   let near_max_center = Point::new(f64::MAX * 0.9, 0.0);
   let mut wide_view = CartesianSpace::new(Size::new(8, 8), initial_bounds);
-  wide_view.set_view(near_max_center, f64::MAX, 0.0);
+  wide_view.set_view(ViewportView::new(near_max_center, f64::MAX, 0.0));
   assert!(wide_view.is_valid());
   assert!((wide_view.pose().center.x - near_max_center.x).abs() <= wide_view.scale_inv * 4.0);
   assert!(wide_view.scale_inv < f64::MAX / 8.0);
@@ -502,7 +523,7 @@ fn set_view_clamps_out_of_envelope_scale_for_representable_centers() {
     CartesianSpace::scale_envelope(singleton_size, singleton_center, 0.0);
   assert_eq!(min_scale.to_bits(), max_scale.to_bits());
   let mut singleton_view = CartesianSpace::new(singleton_size, initial_bounds);
-  singleton_view.set_view(singleton_center, 1.0, 0.0);
+  singleton_view.set_view(ViewportView::new(singleton_center, 1.0, 0.0));
   assert!(singleton_view.is_valid());
   assert_eq!(singleton_view.scale_inv.to_bits(), min_scale.to_bits());
 }
@@ -758,7 +779,7 @@ proptest! {
           });
         }
         ViewportOp::SetView { center_x, center_y, area_span, rotation } => {
-          space.set_view(Point::new(center_x, center_y), area_span, rotation);
+          space.set_view(ViewportView::new(Point::new(center_x, center_y), area_span, rotation));
         }
         ViewportOp::Zoom { factor, ux, uy } => {
           space.transform_view(ViewTransform {

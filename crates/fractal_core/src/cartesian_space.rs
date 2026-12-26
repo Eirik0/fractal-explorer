@@ -8,6 +8,21 @@ const MAX_ZOOM_STEPS: usize = 20;
 const MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 4.0;
 const ROTATED_MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 8.0;
 
+/// Resolution- and DPR-invariant camera framing (`span = scale_inv * sqrt(width * height)`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ViewportView {
+  pub center: Point<f64>,
+  pub span: f64,
+  pub rotation: f64,
+}
+
+impl ViewportView {
+  #[must_use]
+  pub const fn new(center: Point<f64>, span: f64, rotation: f64) -> Self {
+    Self { center, span, rotation }
+  }
+}
+
 /// Authoritative complex-plane viewport center, pixel scale, and orientation angle `(-PI, PI]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ViewportPose {
@@ -77,52 +92,26 @@ impl CartesianSpace {
     Self::from_bounds(image_size, bounds)
   }
 
-  /// Resets the Cartesian viewport to upright `bounds`, expanding to match the current aspect
-  /// ratio.
-  pub fn set_bounds(&mut self, bounds: Rect<f64>) {
-    *self = Self::from_bounds(self.image_size, bounds);
+  /// Creates a new `CartesianSpace` from a resolution- and DPR-invariant [`ViewportView`] where
+  /// `view.span = scale_inv * sqrt(width * height)`.
+  #[must_use]
+  pub fn from_view(image_size: Size<u32>, view: ViewportView) -> Self {
+    assert!(image_size.width > 0, "image dimensions must be non-zero (width == 0)");
+    assert!(image_size.height > 0, "image dimensions must be non-zero (height == 0)");
+    Self::try_from_view(image_size, view)
+      .expect("cartesian view must be finite, positive span, and representable")
   }
 
-  /// Sets the viewport to an explicit resolution- and DPR-invariant `(center, area_span, rotation)`
-  /// pose where `area_span = scale_inv * sqrt(width * height)`.
+  /// Sets the viewport to an explicit resolution- and DPR-invariant [`ViewportView`] where
+  /// `view.span = scale_inv * sqrt(width * height)`.
   ///
   /// Ignores non-finite or non-positive inputs and unrepresentable centers
   /// (`max_scale < min_scale`), clamping out-of-envelope `scale_inv` into `[min_scale, max_scale]`
   /// so saved poses preserve `(center, rotation)` across DPR and window-size differences.
-  pub fn set_view(&mut self, center: Point<f64>, area_span: f64, rotation: f64) {
-    if !center.x.is_finite()
-      || !center.y.is_finite()
-      || !area_span.is_finite()
-      || area_span <= 0.0
-      || !rotation.is_finite()
-    {
-      return;
+  pub fn set_view(&mut self, view: ViewportView) {
+    if let Some(next) = Self::try_from_view(self.image_size, view) {
+      *self = next;
     }
-    let area_pixels = f64::from(self.image_size.width) * f64::from(self.image_size.height);
-    let target_scale = area_span / area_pixels.sqrt();
-    let normalized_rotation = normalize_rotation(rotation);
-    let candidate = Self::from_center_scale_and_rotation(
-      self.image_size,
-      center,
-      target_scale,
-      normalized_rotation,
-    );
-    if candidate.is_valid() {
-      *self = candidate;
-      return;
-    }
-    let (min_scale, max_scale) = Self::scale_envelope(self.image_size, center, normalized_rotation);
-    if max_scale < min_scale {
-      return;
-    }
-    let clamped = Self::from_center_scale_and_rotation(
-      self.image_size,
-      center,
-      target_scale.clamp(min_scale, max_scale),
-      normalized_rotation,
-    );
-    assert!(clamped.is_valid(), "clamped set_view must produce valid f64 precision");
-    *self = clamped;
   }
 
   /// Updates the target image dimensions while preserving the complex viewport center, area,
@@ -234,6 +223,41 @@ impl CartesianSpace {
     let space = Self::from_center_and_scale(image_size, center, scale_inv);
     assert!(space.is_valid(), "cartesian bounds must maintain valid f64 precision");
     space
+  }
+
+  fn try_from_view(image_size: Size<u32>, view: ViewportView) -> Option<Self> {
+    if !view.center.x.is_finite()
+      || !view.center.y.is_finite()
+      || !view.span.is_finite()
+      || view.span <= 0.0
+      || !view.rotation.is_finite()
+    {
+      return None;
+    }
+    let area_pixels = f64::from(image_size.width) * f64::from(image_size.height);
+    let target_scale = view.span / area_pixels.sqrt();
+    let normalized_rotation = normalize_rotation(view.rotation);
+    let candidate = Self::from_center_scale_and_rotation(
+      image_size,
+      view.center,
+      target_scale,
+      normalized_rotation,
+    );
+    if candidate.is_valid() {
+      return Some(candidate);
+    }
+    let (min_scale, max_scale) = Self::scale_envelope(image_size, view.center, normalized_rotation);
+    if max_scale < min_scale {
+      return None;
+    }
+    let clamped = Self::from_center_scale_and_rotation(
+      image_size,
+      view.center,
+      target_scale.clamp(min_scale, max_scale),
+      normalized_rotation,
+    );
+    assert!(clamped.is_valid(), "clamped set_view must produce valid f64 precision");
+    Some(clamped)
   }
 
   fn from_center_and_scale(image_size: Size<u32>, center: Point<f64>, scale_inv: f64) -> Self {
@@ -450,6 +474,7 @@ fn trig_for_rotation(rotation: f64) -> (f64, f64) {
 
 const _: () = {
   const fn assert_send_sync<T: Send + Sync>() {}
+  assert_send_sync::<ViewportView>();
   assert_send_sync::<ViewportPose>();
   assert_send_sync::<ViewTransform>();
   assert_send_sync::<RotatedRow>();

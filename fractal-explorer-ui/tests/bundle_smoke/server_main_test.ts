@@ -29,7 +29,9 @@ void describe("Oxc production server main smoke tests", () => {
     const documentElement = new FakeElement("html");
     const workers: FakeWorker[] = [];
     const fakeDocument = {
+      body: documentRoot,
       documentElement,
+      activeElement: documentRoot,
       visibilityState: "visible",
       addEventListener: (): void => {},
       createElement: (tag: string): FakeElement => new FakeElement(tag),
@@ -49,6 +51,7 @@ void describe("Oxc production server main smoke tests", () => {
     await withPatchedGlobals(
       [
         ["document", fakeDocument],
+        ["HTMLElement", FakeElement],
         ["Worker", CapturingWorker],
         ["devicePixelRatio", 2],
         ["innerWidth", 800],
@@ -85,7 +88,8 @@ void describe("Oxc production server main smoke tests", () => {
         const fractalSettings = byId.get("fractal-settings");
         const overlaySettings = byId.get("overlay-settings");
         const resetButton = byId.get("reset-view-button");
-        assert.ok(fractalSettings && overlaySettings && resetButton);
+        const helpButton = byId.get("help-button");
+        assert.ok(fractalSettings && overlaySettings && resetButton && helpButton);
 
         const controlsAfterFirstInit = fractalSettings.children.length;
         const messagesAfterFirstInit = worker.postedMessages.length;
@@ -142,6 +146,14 @@ void describe("Oxc production server main smoke tests", () => {
         assert.equal(statusPill.classList.has("hidden"), false);
         worker.emitMessage(sampleInit);
         assert.equal(statusPill.classList.has("hidden"), true);
+
+        const shortcutsDialog = documentRoot.querySelector("#shortcuts-dialog");
+        assert.ok(shortcutsDialog);
+        assert.equal(shortcutsDialog.open, false);
+        helpButton.dispatch("click");
+        assert.equal(shortcutsDialog.open, true);
+        shortcutsDialog.dispatch("click", { target: shortcutsDialog });
+        assert.equal(shortcutsDialog.open, false);
 
         resetButton.dispatch("click");
         assert.deepEqual(worker.postedMessages.at(-1), {

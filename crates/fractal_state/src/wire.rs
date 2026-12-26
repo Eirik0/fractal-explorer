@@ -5,7 +5,7 @@ use std::fmt;
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use fractal_core::{self, Palette, Point, Rgb, Size, ViewTransform};
+use fractal_core::{self, Palette, Point, Rgb, Size, ViewTransform, ViewportView};
 use fractal_engine::fractals::{Fractal, Julia};
 use fractal_engine::render::{
   MAX_ITERATIONS,
@@ -95,7 +95,7 @@ impl Error for ClientMessageError {
 pub enum ClientCommand {
   Resize { size: Size<u32> },
   TransformView { transform: ViewTransform },
-  SetView { center: Point<f64>, span: f64, rotation: f64 },
+  SetView { view: ViewportView },
   FractalSettings { fractal: Fractal },
   RenderSettings { max_iterations: u32, strategy: RenderStrategy, passes: PassMask },
   ColorSettings { palette: Palette },
@@ -111,7 +111,7 @@ impl ClientCommand {
     match self {
       Self::Resize { size } => RenderCommand::SetSize { size },
       Self::TransformView { transform } => RenderCommand::TransformView { transform },
-      Self::SetView { center, span, rotation } => RenderCommand::SetView { center, span, rotation },
+      Self::SetView { view } => RenderCommand::SetView { view },
       Self::ResetView => RenderCommand::ResetView,
       Self::FractalSettings { fractal } => {
         config.fractal = fractal;
@@ -355,7 +355,9 @@ impl TryFrom<ClientMessage> for ClientCommand {
         if span < f64::MIN_POSITIVE {
           return Err(WireValidationError::InvalidViewSpan { span });
         }
-        Ok(Self::SetView { center: Point::new(center_x, center_y), span, rotation })
+        Ok(Self::SetView {
+          view: ViewportView::new(Point::new(center_x, center_y), span, rotation),
+        })
       }
       ClientMessage::FractalSettings { fractal } => {
         Ok(Self::FractalSettings { fractal: fractal.into() })

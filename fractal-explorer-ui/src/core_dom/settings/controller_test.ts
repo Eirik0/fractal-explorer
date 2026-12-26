@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { AppStateStore, createInitialAppState } from "../../core_protocol/app_state.ts";
+import { ExplorerCommands } from "../../core_protocol/explorer_commands.ts";
 import {
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_SCANLINE,
@@ -85,9 +86,18 @@ class FakeNode {
   public max = "";
   public step = "";
   public ariaLabel = "";
+  public alt = "";
+  public decoding = "";
+  public inputMode = "";
+  public autocomplete = "";
+  public width = 0;
+  public height = 0;
+  public tabIndex = 0;
   public checked = false;
   public disabled = false;
   public selected = false;
+  public draggable = false;
+  public spellcheck = false;
 
   constructor(tagName: string) {
     this.tagName = tagName.toUpperCase();
@@ -103,6 +113,10 @@ class FakeNode {
 
   public setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
+  }
+
+  public removeAttribute(name: string): void {
+    this.attributes.delete(name);
   }
 
   public scrollIntoView(): void {}
@@ -205,11 +219,25 @@ function withControllerHarness(
   const reducedMotionQuery = new FakeMediaQueryList(reducedMotion);
   const previousDocument = Object.getOwnPropertyDescriptor(globalThis, "document");
   const previousMatchMedia = Object.getOwnPropertyDescriptor(globalThis, "matchMedia");
+  const previousAddEventListener = Object.getOwnPropertyDescriptor(globalThis, "addEventListener");
+  const previousHtmlElement = Object.getOwnPropertyDescriptor(globalThis, "HTMLElement");
+  Object.defineProperty(globalThis, "HTMLElement", {
+    configurable: true,
+    writable: true,
+    value: FakeNode,
+  });
+  Object.defineProperty(globalThis, "addEventListener", {
+    configurable: true,
+    writable: true,
+    value: (): void => {},
+  });
   Object.defineProperty(globalThis, "document", {
     configurable: true,
     writable: true,
     value: {
+      body: root,
       documentElement: new FakeNode("html"),
+      activeElement: root,
       createElement: (tag: string): FakeNode => new FakeNode(tag),
       querySelector: (selector: string): FakeNode | undefined => root.querySelector(selector),
       querySelectorAll: (selector: string): FakeNode[] => root.querySelectorAll(selector),
@@ -234,7 +262,8 @@ function withControllerHarness(
     },
   };
   const fakeViewport = { setHighDpi: (): void => {} } as unknown as Viewport;
-  const dispose = initializeSettingsController(store, transport, fakeViewport);
+  const commands = new ExplorerCommands(store, transport);
+  const dispose = initializeSettingsController(store, transport, fakeViewport, { commands });
   const overlaySection = root.querySelector("#overlay-settings");
   const fadeSection = root.querySelector("#overlay-fade-settings");
   assert.ok(overlaySection && fadeSection);
@@ -271,6 +300,13 @@ function withControllerHarness(
     else Reflect.deleteProperty(globalThis, "document");
     if (previousMatchMedia) Object.defineProperty(globalThis, "matchMedia", previousMatchMedia);
     else Reflect.deleteProperty(globalThis, "matchMedia");
+    if (previousAddEventListener) {
+      Object.defineProperty(globalThis, "addEventListener", previousAddEventListener);
+    } else {
+      Reflect.deleteProperty(globalThis, "addEventListener");
+    }
+    if (previousHtmlElement) Object.defineProperty(globalThis, "HTMLElement", previousHtmlElement);
+    else Reflect.deleteProperty(globalThis, "HTMLElement");
   }
 }
 
@@ -396,19 +432,8 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
     );
   });
 
-  void it("locks Remove Color at one stop and toggles active state on the settings button", () => {
-    withControllerHarness(false, ({ store, settingsButton, settingsPane, removeColorButton }) => {
-      assert.equal(settingsButton.classList.has("active"), false);
-      assert.equal(settingsPane.classList.has("hidden"), true);
-      settingsButton.dispatch("click");
-      assert.equal(settingsButton.classList.has("active"), true);
-      assert.equal(settingsButton.attributes.get("aria-expanded"), "true");
-      assert.equal(settingsPane.classList.has("hidden"), false);
-      settingsButton.dispatch("click");
-      assert.equal(settingsButton.classList.has("active"), false);
-      assert.equal(settingsButton.attributes.get("aria-expanded"), "false");
-      assert.equal(settingsPane.classList.has("hidden"), true);
-
+  void it("locks Remove Color when one or fewer palette stops remain and mounts inline Julia map without range sliders", () => {
+    withControllerHarness(false, ({ store, settingsPane, removeColorButton }) => {
       // SAMPLE_INIT starts with a single color stop, so Remove Color must be disabled.
       assert.equal(removeColorButton.disabled, true);
       store.setPalette(
@@ -421,6 +446,19 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
       assert.equal(removeColorButton.disabled, false);
       store.setPalette([{ r: 10, g: 20, b: 30, steps: 16 }], 0);
       assert.equal(removeColorButton.disabled, true);
+
+      const fractalSection = settingsPane.querySelector("#fractal-settings");
+      assert.ok(fractalSection);
+      const fractalInputs = fractalSection.findAllByTag("input");
+      assert.equal(fractalInputs.filter(input => input.type === "range").length, 0);
+      assert.equal(
+        fractalInputs.filter(input => input.type === "text" && input.inputMode === "decimal")
+          .length,
+        2,
+      );
+      const mapImages = fractalSection.findAllByTag("img");
+      assert.equal(mapImages.length, 1);
+      assert.match(mapImages[0]?.attributes.get("src") ?? "", /mandelbrot_map\.png$/u);
     });
   });
 });

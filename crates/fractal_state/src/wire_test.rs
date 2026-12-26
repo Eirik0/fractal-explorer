@@ -178,13 +178,10 @@ fn client_command_into_render_command_lowers_all_variants() {
     ClientCommand::TransformView { transform: sample_transform }.into_render_command(&mut config),
     RenderCommand::TransformView { transform } if transform == sample_transform
   ));
+  let sample_view = ViewportView::new(Point::new(-0.5, 0.25), 3.0, 0.5);
   assert!(matches!(
-    ClientCommand::SetView { center: Point::new(-0.5, 0.25), span: 3.0, rotation: 0.5 }
-      .into_render_command(&mut config),
-    RenderCommand::SetView { center, span, rotation }
-      if center == Point::new(-0.5, 0.25)
-        && (span - 3.0).abs() < f64::EPSILON
-        && (rotation - 0.5).abs() < f64::EPSILON
+    ClientCommand::SetView { view: sample_view }.into_render_command(&mut config),
+    RenderCommand::SetView { view } if view == sample_view
   ));
   assert!(matches!(
     ClientCommand::ResetView.into_render_command(&mut config),
@@ -381,9 +378,7 @@ fn parse_client_command_rejects_malformed_json_and_out_of_range_payloads() {
       rotation: 0.0,
     }),
     Ok(ClientCommand::SetView {
-      center: Point::new(0.0, 0.0),
-      span: f64::MIN_POSITIVE,
-      rotation: 0.0,
+      view: ViewportView::new(Point::new(0.0, 0.0), f64::MIN_POSITIVE, 0.0),
     })
   );
   assert_eq!(

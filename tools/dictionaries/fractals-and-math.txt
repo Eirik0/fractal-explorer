@@ -33,6 +33,7 @@ reprojections
 reprojects
 scanline
 scanlines
+siegel
 significand
 significands
 sobol
