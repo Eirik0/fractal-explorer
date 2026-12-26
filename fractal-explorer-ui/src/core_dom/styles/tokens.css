@@ -1,0 +1,42 @@
+:root {
+  color-scheme: dark;
+
+  --color-bg-base: rgb(30 30 30);
+  --color-bg-opacity: 40%;
+  --color-bg: color-mix(in srgb, var(--color-bg-base) var(--color-bg-opacity), transparent);
+  --color-fg: white;
+  --color-border: #555;
+  --color-warn-bg-base: rgb(72 54 12);
+  --color-warn-border: rgb(230 185 60 / 65%);
+  --color-warn-fg: rgb(255 243 200);
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --thumb-size: 14px;
+  --ui-transition: background 0.2s ease;
+  --z-overlay: 1;
+  --z-marquee: 2;
+  --z-status: 5;
+  --z-chrome: 10;
+}
+
+/* Box-Sizing Reset */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  overscroll-behavior: none;
+}
+
+body {
+  padding: 0;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background-color: black;
+  isolation: isolate;
+}

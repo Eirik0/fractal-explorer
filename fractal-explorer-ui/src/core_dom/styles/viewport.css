@@ -1,0 +1,76 @@
+#viewport-stage {
+  position: relative;
+  width: 100dvw;
+  height: 100dvh;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+#viewport-stage:focus {
+  outline: none;
+}
+
+#viewport-stage:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: -2px;
+}
+
+#fractal-canvas,
+#overlay-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+#fractal-canvas {
+  object-fit: cover;
+}
+
+#overlay-canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-overlay);
+}
+
+.marquee-overlay {
+  --marquee-frame-height: 0px;
+  --marquee-frame-left: 0px;
+  --marquee-frame-top: 0px;
+  --marquee-frame-width: 0px;
+  --marquee-selection-height: 0px;
+  --marquee-selection-left: 0px;
+  --marquee-selection-top: 0px;
+  --marquee-selection-width: 0px;
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: var(--z-marquee);
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.marquee-frame,
+.marquee-selection {
+  position: absolute;
+  pointer-events: none;
+}
+
+.marquee-frame {
+  top: var(--marquee-frame-top);
+  left: var(--marquee-frame-left);
+  width: var(--marquee-frame-width);
+  height: var(--marquee-frame-height);
+  border: 1px solid rgb(0 255 0);
+}
+
+.marquee-selection {
+  top: var(--marquee-selection-top);
+  left: var(--marquee-selection-left);
+  width: var(--marquee-selection-width);
+  height: var(--marquee-selection-height);
+  border: 1px dashed rgb(255 0 0);
+}

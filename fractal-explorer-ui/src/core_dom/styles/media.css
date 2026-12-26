@@ -1,0 +1,134 @@
+/* Visibility Utility (placed after component display rules so zero !important is required) */
+.hidden {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ui-transition: none;
+  }
+
+  .color-swatch,
+  .color-swatch:focus-visible,
+  .color-swatch.active:focus-visible {
+    transform: none;
+    transition: none;
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --color-bg: var(--color-bg-base);
+  }
+
+  #canvas-controls > button,
+  .ui-panel {
+    backdrop-filter: none;
+  }
+
+  .status-pill {
+    background: var(--color-warn-bg-base);
+  }
+}
+
+@media (forced-colors: active) {
+  .palette-preview,
+  .color-swatch {
+    forced-color-adjust: none;
+  }
+
+  .ui-panel,
+  .ui-interactive,
+  .status-pill,
+  .status-pill > .status-pill-dismiss,
+  .status-pill > .status-pill-action,
+  .palette-preview,
+  .color-swatch {
+    border-color: ButtonBorder;
+  }
+
+  .marquee-frame {
+    border-color: CanvasText;
+  }
+
+  .marquee-selection {
+    border-color: Highlight;
+  }
+
+  .ui-interactive.active {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .color-swatch:hover {
+    border-color: CanvasText;
+  }
+
+  .color-swatch.active {
+    outline-color: Highlight;
+    border-color: Highlight;
+  }
+
+  #viewport-stage:focus-visible,
+  .ui-interactive:focus-visible,
+  .status-pill > .status-pill-dismiss:focus-visible,
+  .status-pill > .status-pill-action:focus-visible,
+  .color-swatch:focus-visible {
+    outline-color: CanvasText;
+  }
+}
+
+/* Mobile Viewport & Touch Ergonomics */
+@media (pointer: coarse) {
+  :root {
+    --thumb-size: 24px;
+  }
+
+  :where(#settings-pane) {
+    min-width: 0;
+    resize: none;
+  }
+
+  .tabs-header > .tab-button {
+    min-height: 36px;
+    padding: 6px 4px;
+  }
+
+  .palette-actions > button {
+    min-height: 36px;
+  }
+
+  .status-pill > .status-pill-dismiss {
+    width: 32px;
+    height: 32px;
+  }
+
+  .status-pill > .status-pill-action {
+    min-height: 32px;
+    padding: 4px 10px;
+  }
+
+  input[type="checkbox"].ui-interactive {
+    width: 22px;
+    height: 22px;
+  }
+
+  input[type="color"].ui-interactive {
+    width: 52px;
+    height: 36px;
+  }
+
+  input[type="number"].ui-interactive {
+    width: 124px;
+  }
+
+  .color-swatch {
+    width: 36px;
+    height: 36px;
+  }
+
+  input.ui-interactive:not([type="range"], [type="checkbox"], [type="color"]),
+  select.ui-interactive {
+    font-size: 16px;
+  }
+}

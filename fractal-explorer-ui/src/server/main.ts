@@ -1,8 +1,6 @@
-import { initializeKeyboardController } from "../core_dom/input/keyboard_controller.ts";
-import { initializePointerController } from "../core_dom/input/pointer_controller.ts";
-import { initializeSettingsController } from "../core_dom/settings/controller.ts";
+import { mountExplorerUi } from "../core_dom/explorer_ui.ts";
 import { createActionStatusPill } from "../core_dom/status_pill_dom.ts";
-import { Viewport, getDevicePixelRatio, getInitialCanvasSize } from "../core_dom/viewport.ts";
+import { getDevicePixelRatio, getInitialCanvasSize } from "../core_dom/viewport.ts";
 import { createWakeLockController } from "../core_dom/wake_lock.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
@@ -74,10 +72,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   connectionController.handleConnected();
   if (store === undefined) {
     store = new AppStateStore(createInitialAppState(message));
-    const viewport = new Viewport(transport);
-    initializePointerController(transport, viewportStage, viewport);
-    initializeKeyboardController(transport, viewportStage, viewport);
-    initializeSettingsController(store, transport, viewport);
+    mountExplorerUi({ store, transport, viewportStage });
     return;
   }
   store.applyServerInit(message);
