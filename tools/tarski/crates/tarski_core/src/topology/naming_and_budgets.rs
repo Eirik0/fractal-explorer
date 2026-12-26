@@ -305,6 +305,7 @@ fn is_file_budget_exempt(path: &RepoPath, config: &TarskiConfig) -> bool {
   let file_name = path.file_name();
   matches!(file_name, "Cargo.lock" | "package-lock.json" | "uv.lock" | "mise.lock")
     || path.as_str() == ".github/workflows/ci.yaml"
+    || config.general.is_binary_asset(path)
     || config.contracts.iter().any(|c| &c.output == path)
 }
 
@@ -357,3 +358,7 @@ fn is_kebab_dir_segment(segment: &str) -> bool {
     && !segment.contains("--")
     && segment.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
+
+#[cfg(test)]
+#[path = "naming_and_budgets_test.rs"]
+mod tests;

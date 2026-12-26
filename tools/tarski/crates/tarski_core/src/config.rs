@@ -137,6 +137,8 @@ pub struct GeneralConfig {
   pub banned_extensions: Vec<String>,
   #[serde(default)]
   pub banned_hub_stems: Vec<String>,
+  #[serde(default)]
+  pub binary_asset_extensions: Vec<String>,
   pub max_dir_stems: usize,
   pub max_doc_fence_columns: usize,
   #[serde(default)]
@@ -159,6 +161,7 @@ impl Default for GeneralConfig {
       banned_barrel_filenames: Vec::new(),
       banned_extensions: Vec::new(),
       banned_hub_stems: Vec::new(),
+      binary_asset_extensions: Vec::new(),
       max_dir_stems: 0,
       max_doc_fence_columns: 0,
       max_file_bytes: None,
@@ -167,6 +170,28 @@ impl Default for GeneralConfig {
       use_gitignore: default_use_gitignore(),
       waivers_path: RepoPath::new(DEFAULT_WAIVERS_PATH),
     }
+  }
+}
+
+impl GeneralConfig {
+  #[must_use]
+  pub fn is_binary_asset(&self, path: &RepoPath) -> bool {
+    let Some(actual) = path.extension() else {
+      return false;
+    };
+    self.binary_asset_extensions.iter().any(|configured| {
+      normalize_binary_asset_extension(configured)
+        .is_some_and(|expected| actual.eq_ignore_ascii_case(expected))
+    })
+  }
+
+  #[must_use]
+  pub fn normalized_binary_asset_extensions(&self) -> BTreeSet<String> {
+    self
+      .binary_asset_extensions
+      .iter()
+      .filter_map(|raw| normalize_binary_asset_extension(raw).map(str::to_ascii_lowercase))
+      .collect()
   }
 }
 
@@ -393,6 +418,22 @@ pub fn extract_allowed_suppression_paths(raw_toml: &str) -> BTreeSet<RepoPath> {
 }
 
 #[must_use]
+pub fn extract_binary_asset_extensions(raw_toml: &str) -> BTreeSet<String> {
+  let Ok(parsed) = toml::from_str::<toml::Value>(raw_toml) else {
+    return BTreeSet::new();
+  };
+  parsed
+    .get("general")
+    .and_then(|general| general.get("binary_asset_extensions"))
+    .and_then(toml::Value::as_array)
+    .into_iter()
+    .flatten()
+    .filter_map(toml::Value::as_str)
+    .filter_map(|raw| normalize_binary_asset_extension(raw).map(str::to_ascii_lowercase))
+    .collect()
+}
+
+#[must_use]
 pub fn classify_stratum(targets: &[TargetSpec], relative_path: &str) -> Option<Stratum> {
   let norm = canonical_relative_cow(relative_path);
   [Stratum::S2, Stratum::S0, Stratum::S1].into_iter().find(|&stratum| {
@@ -413,6 +454,9 @@ pub fn collect_dir_stems(
 ) -> BTreeMap<RepoPath, BTreeSet<String>> {
   let mut stems_by_dir: BTreeMap<RepoPath, BTreeSet<String>> = BTreeMap::new();
   for file_path in files {
+    if config.general.is_binary_asset(file_path) {
+      continue;
+    }
     let dir = file_path.parent_dir();
     if !dir.is_empty() && is_general_stem_dir(dir, config) {
       let stem = logical_stem_for_filename(file_path);
@@ -592,6 +636,11 @@ pub(crate) fn is_governed_markdown(path: &str, proofs_prefix: &str) -> bool {
         || GOVERNED_MARKDOWN_DIRS
           .iter()
           .any(|dir| path.strip_prefix(dir).is_some_and(|rest| rest.starts_with('/')))))
+}
+
+fn normalize_binary_asset_extension(raw: &str) -> Option<&str> {
+  let expected = raw.strip_prefix('.').unwrap_or(raw);
+  (!expected.is_empty()).then_some(expected)
 }
 
 fn is_valid_upper_const_name(name: &str) -> bool {

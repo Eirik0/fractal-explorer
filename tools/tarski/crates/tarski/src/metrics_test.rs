@@ -31,6 +31,10 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
   for i in 0..10 {
     fs::write(temp.join(format!("tools/crowded/mod_{i}.py")), "X = 1\n").expect("write mod");
   }
+  for i in 0..5 {
+    fs::write(temp.join(format!("tools/crowded/icon_{i}.png")), [0x89, b'P', b'N', b'G'])
+      .expect("write png");
+  }
   fs::write(temp.join("tools/crowded/large_tool.py"), "X = 1\n".repeat(605)).expect("write tool");
   fs::write(
     temp.join("custom_waivers.toml"),
@@ -50,6 +54,7 @@ fn formats_telemetry_sections_and_counts_rust_expect_attributes() {
       agents_md_hard_max_bytes: 22_000,
       agents_md_path: RepoPath::new("AGENTS.md"),
       agents_md_soft_max_bytes: 15_000,
+      binary_asset_extensions: vec![".png".to_owned()],
       max_dir_stems: 12,
       max_doc_fence_columns: 100,
       project_manifest_path: RepoPath::new("project.toml"),

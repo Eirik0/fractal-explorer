@@ -340,6 +340,7 @@ fn collect_watched_exact_files(
     banned_barrel_filenames: _,
     banned_extensions: _,
     banned_hub_stems: _,
+    binary_asset_extensions: _,
     max_dir_stems: _,
     max_doc_fence_columns: _,
     max_file_bytes: _,
