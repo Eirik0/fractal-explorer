@@ -24,8 +24,9 @@ cross-OS CI stay strictly synchronized and drop-in portable.
     `trigger_targets`/`trigger_paths` gating binary releases plus `[[release.subprojects]]`
     `PATCH == 0` tag-only CI counters), `[review]`, and `[project].banned_project_identifiers`.
   - `tarski.toml` owns `100%`-portable framework lint policy (`[general]` including `<= 800`-line /
-    `<= 46,080`-byte `file-budget`, `[framework_topology]`, alphabetically sorted `[[thresholds]]`
-    via `config-sorted`) with zero project-specific identifiers (`tarski` enforces
+    `<= 46,080`-byte `file-budget`, `binary_asset_extensions` exempting static raster/font binaries
+    from `file-budget` and `dir-stems`, `[framework_topology]`, alphabetically sorted
+    `[[thresholds]]` via `config-sorted`) with zero project-specific identifiers (`tarski` enforces
     `project-portability` across `tools/**`, `tarski.toml`, and portable `.agents/skills/*`, plus
     `stale-manifest-path`, `stale-shell-entrypoint`, `stale-s1-allowed-dep`,
     `stale-suppression-exemption`, and `stale-portable-exemption` across `project.toml` and
@@ -114,24 +115,26 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `check-lint-{css,html,ts-ast,python-ast,rust-ast}` running `tarski check --domain=<domain>`,
   `check-lint-ts` running `oxlint` + `knip`, `check-lint-python` running `ruff check`,
   `check-lint-rust` running native `--workspace` Clippy, `check-lint-wasm` running `wasm32` +
-  `+simd128` Clippy, and `check-doc-rust` verifying `cargo doc`), `check-types-*`,
-  `check-tests-{python,rust,ui,vsix}`, `package-vsix` / `install-vsix` (assembling and locally
-  installing deterministic `.vsix` archives via standard-library `tools/tasks/package_vsix.py`),
-  parallel Tier-2 `check-miri` (Ubuntu `x86_64`-only in CI with cached `.cache/miri-sysroot`,
-  leading `cargo +<nightly> miri setup` so cache misses self-heal cleanly, and `-D warnings` because
-  `aarch64` NEON is compiled out under `cfg(miri)`—re-add `"macos"` to `miri.runners` if
-  `aarch64`/macOS Miri-enabled `unsafe` code is later added) / `check-deep-native` /
-  `check-deep-wasm` (`tier = "deep"` on `[[jobs]]` in `.github/ci.toml`, defaulting to `"check"`,
-  and driven locally via incremental `just check-deep`), isolated Tier-3 diff-scoped `check-mutants`
-  (`crates/**/*.rs`, `--manifest-path Cargo.toml`, parallel `mutants` lane) and
-  `check-mutants-tarski` (`tools/tarski/crates/**/*.rs`, `--manifest-path tools/tarski/Cargo.toml`,
-  `s0-mutants` lane with `needs = ["s0-tarski"]`) (`tier = "mutants"`, `pr_only = true` on
-  `[[lanes]]`, Linux-only PR CI lanes plus unified local `just check-mutants` and scoped
-  `just check-mutants-tarski` invoking `tools/tasks/mutants.py`), `check-embed` scoped to the host
-  server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
-  `just --dump --dump-format json` in `tools/ci/generator_test/` and `tools/ci/detect_test/` plus
-  `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
-  `docs/style/**`.
+  `+simd128` Clippy, and `check-doc-rust` verifying `cargo doc`), `check-types-*` (with
+  `build-page-release` and `build-ui-server` typechecking only the frontend composite
+  `tsconfig.json` via a private UI typecheck recipe while `check-types-ts` continues typechecking
+  both frontend and `tools/vscode-tarski/tsconfig.json`), `check-tests-{python,rust,ui,vsix}`,
+  `package-vsix` / `install-vsix` (assembling and locally installing deterministic `.vsix` archives
+  via standard-library `tools/tasks/package_vsix.py`), parallel Tier-2 `check-miri` (Ubuntu
+  `x86_64`-only in CI with cached `.cache/miri-sysroot`, leading `cargo +<nightly> miri setup` so
+  cache misses self-heal cleanly, and `-D warnings` because `aarch64` NEON is compiled out under
+  `cfg(miri)`—re-add `"macos"` to `miri.runners` if `aarch64`/macOS Miri-enabled `unsafe` code is
+  later added) / `check-deep-native` / `check-deep-wasm` (`tier = "deep"` on `[[jobs]]` in
+  `.github/ci.toml`, defaulting to `"check"`, and driven locally via incremental `just check-deep`),
+  isolated Tier-3 diff-scoped `check-mutants` (`crates/**/*.rs`, `--manifest-path Cargo.toml`,
+  parallel `mutants` lane) and `check-mutants-tarski` (`tools/tarski/crates/**/*.rs`,
+  `--manifest-path tools/tarski/Cargo.toml`, `s0-mutants` lane with `needs = ["s0-tarski"]`)
+  (`tier = "mutants"`, `pr_only = true` on `[[lanes]]`, Linux-only PR CI lanes plus unified local
+  `just check-mutants` and scoped `just check-mutants-tarski` invoking `tools/tasks/mutants.py`),
+  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
+  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test/` and
+  `tools/ci/detect_test/` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
+  `docs/proofs/**`, and `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
   `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
   (`multiple-versions = "allow"`), cached in isolation via `Swatinem/rust-cache` `cache-workspaces`

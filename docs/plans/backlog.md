@@ -14,6 +14,10 @@ roadmap only when ready to schedule implementation.
 
 ## Feature & Numerical Ideas
 
+- **Live-colored, zoomable Rust/Wasm Mandelbrot `c`-map:**
+  - Replace the static `mandelbrot_map.png` asset and its `tEXt` framing-sync scaffolding with an
+    on-demand `fractal_engine` mini-render delivered over `RenderTransport` that tracks the user's
+    live palette and supports arbitrary valley zoom/pan when selecting Julia `c` coordinates.
 - **Seam-free annular fractal zoom video generation:**
   - Render outer-75% annular over-sampled (`>= 4x` per axis) `(iter, frac, log_de, normal)`
     keyframes (**paged/streamed to disk on native 64-bit `fractal_server` / `fractal_gpu` and capped
