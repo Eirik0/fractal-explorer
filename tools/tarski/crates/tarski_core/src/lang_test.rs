@@ -419,6 +419,7 @@ fn sample_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
+      binary_asset_extensions: Vec::new(),
       max_dir_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,

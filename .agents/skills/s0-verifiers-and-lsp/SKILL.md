@@ -107,21 +107,23 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock`, `deny.toml`, and
      `check_vfs_domains` and `check_file`, sharing `crate::toml_scan` with `lang/` and `topology/`.
      `topology/` (`naming_and_budgets`, `strata_and_deps` + `strata_and_deps/python`, `target_dag`,
      `manifest_freshness`, `test_layout`, `prop_hygiene`, `toolchain_parity`, `doc_parity`,
-     `config_sort`, `cspell`) enforces `max_dir_stems` (`dir-stems`) and `no-empty-dir` in batch
-     `check_vfs_raw`, plus file-scoped strata isolation, file budgets, code/non-code filename and
-     directory-segment `identifier-subword` (with `allowed_directories` and ancestor waiver-target
-     parity) and `filename-reserved-test-segment` checks, `doc-path-parity` (verifying repo-rooted
-     inline-code paths across `AGENTS.md`, `README.md`, `.agents/`, and `docs/`),
-     `duplicate-crate-sync` / `toolchain-parity` across all peer manifests (`.clippy.toml`,
-     `deny.toml`, `mise.toml`, `.github/ci.toml`, `rust-toolchain.toml`,
-     `.github/workflows/release.yaml`), `knip-contract-parity` (`knip.json` `!` production entry
-     parity), `prod-test-exclusion` (`tsconfig.json` and `knip.json` `!` production `*_test.ts` /
-     `**/testing/**` / `**/*_test/**` exclusion parity plus `#[cfg(test)]` enforcement on production
-     Rust `mod` mounts targeting test paths), `test-helper-in-testing-dir` / `duplicate-test-layout`
-     / `testing-dir-flat`, `cspell-dictionary-format` / `cspell-dictionary-parity` (`.cspell.json`
-     <-> `tools/dictionaries/*.txt` lowercase `[a-z]+` format, sorting, and global-attachment
-     parity), and `review-specialist-overlap` (pairwise disjointness across
-     `[[review.specialists]]`) in both `check_vfs_raw` and `check_file`.
+     `config_sort`, `cspell`) enforces `max_dir_stems` (`dir-stems`, skipping configured
+     `[general].binary_asset_extensions` consistently via `collect_dir_stems` across `tarski check`,
+     `metrics`, and `digest`) and `no-empty-dir` in batch `check_vfs_raw`, plus file-scoped strata
+     isolation, file budgets (also exempting `[general].binary_asset_extensions` with CLI/LSP
+     `check_file` parity), code/non-code filename and directory-segment `identifier-subword` (with
+     `allowed_directories` and ancestor waiver-target parity) and `filename-reserved-test-segment`
+     checks, `doc-path-parity` (verifying repo-rooted inline-code paths across `AGENTS.md`,
+     `README.md`, `.agents/`, and `docs/`), `duplicate-crate-sync` / `toolchain-parity` across all
+     peer manifests (`.clippy.toml`, `deny.toml`, `mise.toml`, `.github/ci.toml`,
+     `rust-toolchain.toml`, `.github/workflows/release.yaml`), `knip-contract-parity` (`knip.json`
+     `!` production entry parity), `prod-test-exclusion` (`tsconfig.json` and `knip.json` `!`
+     production `*_test.ts` / `**/testing/**` / `**/*_test/**` exclusion parity plus `#[cfg(test)]`
+     enforcement on production Rust `mod` mounts targeting test paths), `test-helper-in-testing-dir`
+     / `duplicate-test-layout` / `testing-dir-flat`, `cspell-dictionary-format` /
+     `cspell-dictionary-parity` (`.cspell.json` <-> `tools/dictionaries/*.txt` lowercase `[a-z]+`
+     format, sorting, and global-attachment parity), and `review-specialist-overlap` (pairwise
+     disjointness across `[[review.specialists]]`) in both `check_vfs_raw` and `check_file`.
    - **Uniform language analyzers (`lang/`):** `lang.rs` dispatches each file once to its language
      analyzer (`css`, `html`, `markdown`, `python`, `rust`, `ts`), parsing `.rs`, `.ts`, `.py`,
      `.css`, and `.html` at most once per `check_vfs_raw` or `check_file` call. Adding a rule to any

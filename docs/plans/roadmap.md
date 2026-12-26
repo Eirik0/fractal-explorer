@@ -33,17 +33,6 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
 
 ## Next S0 / S2 Maintenance PR
 
-- [ ] **Exempt binary raster/font assets (`.png`, `.webp`, `.ico`, `.woff2`) from `tarski`
-      `file-budget` and `dir-stems`:** Exempt static binary media and font assets from
-      `tools/tarski`'s text-oriented `46,080`-byte `file-budget` and `12`-stem `dir-stems` gates
-      ahead of `4b` PR 2's Preset Gallery thumbnail directories
-      (`core_dom/hud/presets/{mandelbrot,julia}/*.png`).
-
-- [ ] **Decouple `tools/vscode-tarski/tsconfig.json` from `just page` / `just run`:** Run UI-only
-      `npx tsc -b fractal-explorer-ui/tsconfig.json` inside `build-page-release` and
-      `build-ui-server` (while `check-types-ts` continues typechecking both UI and
-      `tools/vscode-tarski/tsconfig.json`) so local app runs never compile the VS Code extension.
-
 - [ ] **Declarative `[prebuilt_tools.<id>]` in `tools/ci` (triggered on `N >= 2` workspace-built
       `S0` binaries or external `tools/ci` adoption before standalone `tarski` extraction):**
       Replace the 4 hardcoded `"tarski"` hooks in `tools/ci/schema.py` (`SUPPORTED_PREBUILT_TOOLS`)
@@ -80,16 +69,17 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `ExplorerCommands`, Rust-rendered `240x240` grayscale `mandelbrot_map.png` loaded via
       `toSafeUrl()`, inline rAF-coalesced 2D Mandelbrot pad with `Arrow`/`Shift+Arrow` nudging, and
       compact decimal `cx`/`cy` inputs.
-- [ ] **Curated Preset Gallery (`4b` PR 2, after next `S0` Maintenance PR):**
+- [ ] **Curated Preset Gallery (`4b` PR 2):**
   - Add a pure `const` Rust preset catalog in `crates/fractal_state/src/presets.rs` (~20 strictly
     geometric presets: 10 deep `10^-4..10^-12` `f64` Mandelbrot landmarks + 10 Julia varieties
     including full-precision Golden-Mean Siegel Disk $\varphi - 1$, compile-time `const` invariant
     checks, `ServerInit.presets`), a dev-only Rust `16x` AA RGB PNG thumbnail generator (lifting and
     generalizing `crates/fractal_state/examples/generate_mandelbrot_map/` into a shared asset
-    generator or evaluating a dev-only PNG crate rather than duplicating the custom PNG/DEFLATE
-    codec), and a Preset Gallery panel (`core_dom/hud/presets/{mandelbrot,julia}/*.png`, family
-    filter pills, always stay-open on click across all viewports) backed by resize-invariant
-    `SetView`.
+    generator—also regenerating `mandelbrot_map.png` in RGB using `Palette::default()` while keeping
+    `Fractal::Julia`'s default view at `center = (0.0, 0.0), span = 3.2`—or evaluating a dev-only
+    PNG crate rather than duplicating the custom PNG/DEFLATE codec), and a Preset Gallery panel
+    (`core_dom/hud/presets/{mandelbrot,julia}/*.png`, family filter pills, always stay-open on click
+    across all viewports) backed by resize-invariant `SetView`.
 - [ ] **Scalable top HUD bar, bottom status bar, `Ctrl+Z` Undo/Redo, & AA accessibility / mobile
       polish (`4c`):**
   - Split HUD into a compact **top-left HUD action bar** (`Settings`, `Presets`, `Undo`/`Redo` on

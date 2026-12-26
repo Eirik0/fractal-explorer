@@ -65,7 +65,8 @@ flowchart LR
 - **PR Threshold Protection (`tarski check-thresholds`):** Pull-request CI compares linter,
   formatter, `tarski.toml`, and `project.toml` ceilings against the base branch (`fetch_depth = 0`)
   and rejects any PR touching `S1` files that relaxes numeric complexity, line-count, print-width,
-  stem-count, or byte-budget limits or reintroduces a `tarski_waivers.toml` waiver file.
+  stem-count, or byte-budget limits, appends `allowed_suppression_paths` or
+  `binary_asset_extensions` entries, or reintroduces a `tarski_waivers.toml` waiver file.
 
 ## 3. Separation of Concerns: Three Laws & Axis A / B Boundaries
 
@@ -94,11 +95,12 @@ flowchart LR
   `_private` in Python) and cap general module directories at `<= 12` logical stems (folding both
   `<stem>_test.*` siblings and `<stem>_test/` multi-file test directories into `<stem>`, allowing
   `0`-file grouping parent directories while banning empty directories, and exempting registered
-  horizontal peer families such as fractal kernels).
+  horizontal peer families such as fractal kernels as well as configured binary raster/font assets
+  in `[general].binary_asset_extensions`).
   - _Single-window `file-budget` (`<= 800` lines & `<= 46,080` bytes):_ Every hand-authored tracked
     file stays within a single `read_file` window (exempting lockfiles, generated
-    `.github/workflows/ci.yaml`, and emitted `*_api.ts`), guarded by `check-thresholds` in
-    `tarski.toml`.
+    `.github/workflows/ci.yaml`, emitted `*_api.ts`, and configured binary assets in
+    `[general].binary_asset_extensions`), guarded by `check-thresholds` in `tarski.toml`.
   - _Anti-sharding rule:_ Split a growing directory or module only along a genuine domain
     sub-concept. Never create single-file pass-through folders, `index.ts` barrels, or `utils` /
     `common` / `helpers` / `shared` grab-bag hubs just to stay under `12` stems or `800` lines.

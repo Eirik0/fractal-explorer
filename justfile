@@ -56,7 +56,7 @@ build-server-dev:
 
 # Build release WebAssembly binaries and production GitHub Pages bundle
 [env("FRACTAL_REQUIRE_WASM", "1")]
-build-page-release: check-types-ts
+build-page-release: check-types-ui
   uv run --locked python -m tools.tasks.build_wasm --profile release --stage-dir target/wasm-stage
   npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
 
@@ -64,11 +64,11 @@ build-page-release: check-types-ts
 build-page-dev:
   uv run --locked python -m tools.tasks.build_wasm --profile dev --stage-dir target/wasm-stage
 
-# Typecheck TypeScript and build production desktop server UI bundle
-build-ui-server: check-types-ts
+# Typecheck frontend TypeScript and build production desktop server UI bundle
+build-ui-server: check-types-ui
   npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
 
-# Typecheck TypeScript and build both production UI bundles
+# Typecheck frontend TypeScript and build both production UI bundles
 build-ui: build-ui-server
   npx vite build --config fractal-explorer-ui/src/web/vite.config.ts
 
@@ -228,6 +228,11 @@ fix-format-toml:
 # Typecheck Python tooling and agent scripts
 check-types-python:
   uv run --locked basedpyright
+
+# Typecheck frontend TypeScript project without compiling the VS Code extension
+[private]
+check-types-ui:
+  npx tsc -b fractal-explorer-ui/tsconfig.json
 
 # Typecheck TypeScript composite projects
 check-types-ts:

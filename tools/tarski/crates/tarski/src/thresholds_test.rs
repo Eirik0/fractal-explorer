@@ -225,6 +225,50 @@ fn preserves_allowed_suppression_path_across_git_mv_and_rejects_duplicates() {
   drop(fs::remove_dir_all(&temp));
 }
 
+#[test]
+fn guards_binary_asset_extensions_against_s1_additions_while_allowing_tightening_and_s0() {
+  let temp = make_temp_dir("thresholds_binary_assets");
+  init_base_repo(&temp);
+
+  let base_with_assets = sample_tarski_toml().replace(
+    "banned_hub_stems = [\"utils\"]\n",
+    "banned_hub_stems = [\"utils\"]\nbinary_asset_extensions = [\".png\", \".webp\"]\n",
+  );
+  fs::write(temp.join("tarski.toml"), &base_with_assets).expect("write base assets");
+  git(&temp, &["add", "."]);
+  git_commit(&temp, "configure binary assets");
+
+  // S0-only PR may expand binary_asset_extensions.
+  let mut s0_config = sample_config();
+  s0_config.general.binary_asset_extensions =
+    vec![".png".to_owned(), ".webp".to_owned(), ".woff2".to_owned()];
+  let s0_diagnostics = check_thresholds(&temp, &s0_config, Some("HEAD")).expect("s0 binary assets");
+  assert!(s0_diagnostics.is_empty(), "S0-only PR may add asset extensions: {s0_diagnostics:?}");
+
+  // Touch Stratum S1: tightening and dot/case-equivalent spellings remain allowed.
+  fs::write(temp.join("crates/core/src/lib.rs"), "pub fn b() {}\n").expect("touch s1");
+  let mut equivalent_config = sample_config();
+  equivalent_config.general.binary_asset_extensions = vec!["PNG".to_owned()];
+  let equivalent_diagnostics =
+    check_thresholds(&temp, &equivalent_config, Some("HEAD")).expect("equivalent assets");
+  assert!(
+    equivalent_diagnostics.is_empty(),
+    "case/dot-equivalent tightening must pass on S1 PRs: {equivalent_diagnostics:?}"
+  );
+
+  // Touch Stratum S1 and add a new extension: rejected as threshold-relaxation.
+  let mut bypassed_config = sample_config();
+  bypassed_config.general.binary_asset_extensions =
+    vec![".png".to_owned(), ".webp".to_owned(), ".ts".to_owned()];
+  let bypass_diagnostics =
+    check_thresholds(&temp, &bypassed_config, Some("HEAD")).expect("bypass check");
+  assert_eq!(bypass_diagnostics.len(), 1, "{bypass_diagnostics:?}");
+  assert_eq!(bypass_diagnostics[0].file.as_str(), "tarski.toml");
+  assert_eq!(bypass_diagnostics[0].rule, "threshold-relaxation");
+  assert!(bypass_diagnostics[0].message.contains("'.ts'"), "{bypass_diagnostics:?}");
+  drop(fs::remove_dir_all(&temp));
+}
+
 struct SnapshotFile {
   bytes: Vec<u8>,
   relative_path: PathBuf,
@@ -320,6 +364,7 @@ fn sample_config() -> TarskiConfig {
       banned_barrel_filenames: vec!["index.ts".to_owned()],
       banned_extensions: vec![".js".to_owned()],
       banned_hub_stems: vec!["utils".to_owned()],
+      binary_asset_extensions: Vec::new(),
       max_dir_stems: 12,
       max_doc_fence_columns: 100,
       max_file_bytes: None,

@@ -180,4 +180,5 @@ wslview
 xattr
 xdg
 xdigit
+zoomable
 zstack

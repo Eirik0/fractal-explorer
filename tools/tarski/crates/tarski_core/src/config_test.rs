@@ -1,8 +1,15 @@
+use std::collections::BTreeSet;
+
 use super::{
+  GeneralConfig,
   ManifestConstantError,
   Stratum,
   TargetSpec,
+  TarskiConfig,
+  TopologyConfig,
   classify_stratum,
+  collect_dir_stems,
+  extract_binary_asset_extensions,
   format_manifest_constant_literal,
   glob_matches,
   line_number_at_offset,
@@ -10,6 +17,7 @@ use super::{
   resolve_manifest_dotted_key,
   strip_jsonc_comments,
 };
+use crate::diagnostics::RepoPath;
 use crate::testing::txtar::parse_txtar;
 
 #[test]
@@ -180,4 +188,70 @@ list = [1, 2]
     assert_eq!(error, expected);
     assert_eq!(error.targets_name(), targets_name);
   }
+}
+
+#[test]
+fn binary_asset_extensions_parse_match_case_insensitively_and_skip_dir_stems() {
+  let default_policy = "\
+[general]
+agents_md_hard_max_bytes = 22000
+agents_md_path = \"AGENTS.md\"
+agents_md_soft_max_bytes = 15000
+max_dir_stems = 12
+max_doc_fence_columns = 100
+waivers_path = \"tarski_waivers.toml\"
+";
+  let default_config = parse_config(default_policy, None).unwrap();
+  assert_eq!(default_config.general.binary_asset_extensions, Vec::<String>::new());
+
+  let policy_with_assets = format!(
+    "{default_policy}binary_asset_extensions = [\".ico\", \".PNG\", \"webp\", \"\", \".\"]\n"
+  );
+  let parsed = parse_config(&policy_with_assets, None).unwrap();
+  assert_eq!(parsed.general.binary_asset_extensions, vec![".ico", ".PNG", "webp", "", "."]);
+  let expected_normalized = BTreeSet::from(["ico".to_owned(), "png".to_owned(), "webp".to_owned()]);
+  assert_eq!(parsed.general.normalized_binary_asset_extensions(), expected_normalized);
+  assert_eq!(extract_binary_asset_extensions(&policy_with_assets), expected_normalized);
+  assert_eq!(extract_binary_asset_extensions("[general\nbroken = "), BTreeSet::new());
+
+  for matching in ["assets/hero.png", "assets/HERO.PNG", "assets/site.ico", "assets/tile.WEBP"] {
+    assert!(
+      parsed.general.is_binary_asset(&RepoPath::new(matching)),
+      "expected binary asset match for {matching}"
+    );
+  }
+  for non_matching in [
+    "assets/.png",
+    "assets/png",
+    "assets/hero.png.txt",
+    "assets/icon.svg",
+    "assets/trailing.",
+    "assets/code.rs",
+  ] {
+    assert!(
+      !parsed.general.is_binary_asset(&RepoPath::new(non_matching)),
+      "expected non-match for {non_matching}"
+    );
+  }
+
+  let config = TarskiConfig {
+    general: GeneralConfig {
+      binary_asset_extensions: vec![".png".to_owned(), ".woff2".to_owned()],
+      ..GeneralConfig::default()
+    },
+    topology: TopologyConfig {
+      checked_dir_roots: BTreeSet::from([RepoPath::new("ui/src")]),
+      ..TopologyConfig::default()
+    },
+    ..TarskiConfig::default()
+  };
+  let files = vec![
+    RepoPath::new("ui/src/assets/a.png"),
+    RepoPath::new("ui/src/assets/b.woff2"),
+    RepoPath::new("ui/src/mixed/view.ts"),
+    RepoPath::new("ui/src/mixed/thumb.png"),
+  ];
+  let stems = collect_dir_stems(&files, &config);
+  assert!(!stems.contains_key("ui/src/assets"));
+  assert_eq!(stems.get("ui/src/mixed"), Some(&BTreeSet::from(["view".to_owned()])));
 }

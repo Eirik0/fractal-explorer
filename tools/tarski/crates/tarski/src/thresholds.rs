@@ -10,6 +10,7 @@ use tarski_core::config::{
   ThresholdSpec,
   classify_stratum,
   extract_allowed_suppression_paths,
+  extract_binary_asset_extensions,
   parse_waiver_set,
   strip_jsonc_comments,
 };
@@ -263,7 +264,28 @@ fn compare_waivers_and_suppressions(
   if old_config_raw.is_some() || old_project_raw.is_some() {
     compare_allowed_suppression_paths(repo_root, base_ref, base_blobs, config, diagnostics)?;
   }
+  if let Some(base_config_raw) = old_config_raw {
+    compare_binary_asset_extensions(base_config_raw, config, diagnostics);
+  }
   Ok(())
+}
+
+fn compare_binary_asset_extensions(
+  old_config_raw: &str,
+  config: &TarskiConfig,
+  diagnostics: &mut Vec<Diagnostic>,
+) {
+  let old_extensions = extract_binary_asset_extensions(old_config_raw);
+  let current_extensions = config.general.normalized_binary_asset_extensions();
+  let default_config_path = RepoPath::new(DEFAULT_CONFIG_NAME);
+  for added in current_extensions.difference(&old_extensions) {
+    diagnostics.push(Diagnostic::error(
+      &default_config_path,
+      1,
+      "threshold-relaxation",
+      format!("PR touches Stratum S1 and adds binary_asset_extensions entry '.{added}'."),
+    ));
+  }
 }
 
 fn compare_allowed_suppression_paths(
