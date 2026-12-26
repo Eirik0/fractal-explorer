@@ -86,9 +86,18 @@ class FakeNode {
   public max = "";
   public step = "";
   public ariaLabel = "";
+  public alt = "";
+  public decoding = "";
+  public inputMode = "";
+  public autocomplete = "";
+  public width = 0;
+  public height = 0;
+  public tabIndex = 0;
   public checked = false;
   public disabled = false;
   public selected = false;
+  public draggable = false;
+  public spellcheck = false;
 
   constructor(tagName: string) {
     this.tagName = tagName.toUpperCase();
@@ -104,6 +113,10 @@ class FakeNode {
 
   public setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
+  }
+
+  public removeAttribute(name: string): void {
+    this.attributes.delete(name);
   }
 
   public scrollIntoView(): void {}
@@ -419,8 +432,8 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
     );
   });
 
-  void it("locks Remove Color when one or fewer palette stops remain", () => {
-    withControllerHarness(false, ({ store, removeColorButton }) => {
+  void it("locks Remove Color when one or fewer palette stops remain and mounts inline Julia map without range sliders", () => {
+    withControllerHarness(false, ({ store, settingsPane, removeColorButton }) => {
       // SAMPLE_INIT starts with a single color stop, so Remove Color must be disabled.
       assert.equal(removeColorButton.disabled, true);
       store.setPalette(
@@ -433,6 +446,19 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
       assert.equal(removeColorButton.disabled, false);
       store.setPalette([{ r: 10, g: 20, b: 30, steps: 16 }], 0);
       assert.equal(removeColorButton.disabled, true);
+
+      const fractalSection = settingsPane.querySelector("#fractal-settings");
+      assert.ok(fractalSection);
+      const fractalInputs = fractalSection.findAllByTag("input");
+      assert.equal(fractalInputs.filter(input => input.type === "range").length, 0);
+      assert.equal(
+        fractalInputs.filter(input => input.type === "text" && input.inputMode === "decimal")
+          .length,
+        2,
+      );
+      const mapImages = fractalSection.findAllByTag("img");
+      assert.equal(mapImages.length, 1);
+      assert.match(mapImages[0]?.attributes.get("src") ?? "", /mandelbrot_map\.png$/u);
     });
   });
 });

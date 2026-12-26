@@ -65,9 +65,18 @@ class FakeDomNode {
   public max = "";
   public step = "";
   public ariaLabel = "";
+  public alt = "";
+  public decoding = "";
+  public inputMode = "";
+  public autocomplete = "";
+  public width = 0;
+  public height = 0;
+  public tabIndex = 0;
   public checked = false;
   public disabled = false;
   public selected = false;
+  public draggable = false;
+  public spellcheck = false;
   public open = false;
   public focusCount = 0;
 
@@ -106,6 +115,10 @@ class FakeDomNode {
 
   public setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
+  }
+
+  public removeAttribute(name: string): void {
+    this.attributes.delete(name);
   }
 
   public showModal(): void {

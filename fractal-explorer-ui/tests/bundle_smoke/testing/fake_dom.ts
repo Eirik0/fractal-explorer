@@ -31,6 +31,9 @@ export class FakeElement {
   public inputMode = "";
   public spellcheck = false;
   public autocomplete = "";
+  public alt = "";
+  public draggable = false;
+  public decoding = "";
 
   constructor(tagName: string) {
     this.tagName = tagName.toUpperCase();

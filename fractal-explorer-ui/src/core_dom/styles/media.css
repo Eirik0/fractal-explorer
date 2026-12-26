@@ -50,8 +50,22 @@
   .status-pill > .status-pill-action,
   .palette-preview,
   .color-swatch,
-  .shortcut-key {
+  .shortcut-key,
+  .julia-map-frame {
     border-color: ButtonBorder;
+  }
+
+  .julia-map-reticle-horizontal,
+  .julia-map-reticle-vertical {
+    background: Highlight;
+  }
+
+  .julia-map-reticle-dot {
+    border-color: Highlight;
+  }
+
+  .coordinate-input[aria-invalid="true"] {
+    border-color: Mark;
   }
 
   .marquee-frame {
@@ -81,7 +95,8 @@
   .ui-interactive:focus-visible,
   .status-pill > .status-pill-dismiss:focus-visible,
   .status-pill > .status-pill-action:focus-visible,
-  .color-swatch:focus-visible {
+  .color-swatch:focus-visible,
+  .julia-map-frame:focus-visible {
     outline-color: CanvasText;
   }
 }

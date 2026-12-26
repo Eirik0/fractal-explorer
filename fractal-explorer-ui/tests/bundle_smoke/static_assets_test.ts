@@ -1,7 +1,13 @@
+// cSpell:words tEXt
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import {
+  MANDELBROT_MAP_CENTER_X,
+  MANDELBROT_MAP_CENTER_Y,
+  MANDELBROT_MAP_SPAN,
+} from "../../src/core_dom/settings/julia_map/julia_map_math.ts";
 import {
   ASSETS_DIR_URL,
   DIST_DIR_URL,
@@ -9,6 +15,37 @@ import {
   WEB_DIST_DIR_URL,
   findBuiltAssetUrl,
 } from "./testing/bundle_assets.ts";
+
+const MAP_GENERATOR_URL = new URL(
+  "../../../crates/fractal_state/examples/generate_mandelbrot_map/main.rs",
+  import.meta.url,
+);
+
+function buildExpectedMapFramingChunk(): Uint8Array {
+  const payload = Buffer.from(
+    `fractal-map-view\0${MANDELBROT_MAP_CENTER_X.toString()},${MANDELBROT_MAP_CENTER_Y.toString()},${MANDELBROT_MAP_SPAN.toString()}`,
+    "ascii",
+  );
+  const header = Buffer.alloc(8);
+  header.writeUInt32BE(payload.length, 0);
+  header.write("tEXt", 4, "ascii");
+  return Buffer.concat([header, payload]);
+}
+
+function readRustConstant(source: string, name: string): number {
+  const match = new RegExp(`^const\\s+${name}:\\s*f64\\s*=\\s*([^;]+);$`, "mu").exec(source);
+  assert.ok(match?.[1], `Missing Rust constant ${name} in generate_mandelbrot_map/main.rs`);
+  return Number(match[1].replaceAll("_", ""));
+}
+
+function assertMandelbrotMapFramingParity(assetsDirUrl: URL): void {
+  const pngFile = readdirSync(assetsDirUrl).find(
+    name => name.startsWith("mandelbrot_map-") && name.endsWith(".png"),
+  );
+  assert.ok(pngFile);
+  const pngBytes = readFileSync(new URL(pngFile, assetsDirUrl));
+  assert.ok(pngBytes.includes(buildExpectedMapFramingChunk()));
+}
 
 function assertStrictIndexHtml(html: string, assetsDirUrl: URL): void {
   assert.match(html, /viewport-fit=cover/);
@@ -43,6 +80,12 @@ void describe("Oxc production bundle static assets", () => {
     assert.match(cssText, /forced-color-adjust:\s*none/);
     assert.equal(cssText.includes("!important"), false);
 
+    assertMandelbrotMapFramingParity(ASSETS_DIR_URL);
+    const generatorSource = readFileSync(MAP_GENERATOR_URL, "utf8");
+    assert.equal(readRustConstant(generatorSource, "MAP_CENTER_X"), MANDELBROT_MAP_CENTER_X);
+    assert.equal(readRustConstant(generatorSource, "MAP_CENTER_Y"), MANDELBROT_MAP_CENTER_Y);
+    assert.equal(readRustConstant(generatorSource, "MAP_SPAN"), MANDELBROT_MAP_SPAN);
+
     const mainJs = readFileSync(findBuiltAssetUrl("index-", ".js"), "utf8");
     const workerJs = readFileSync(findBuiltAssetUrl("client-", ".js"), "utf8");
     assert.equal(mainJs.includes("Required canvas elements not found"), false);
@@ -71,6 +114,7 @@ void describe("Oxc production bundle static assets", () => {
     assert.match(serviceWorkerJs, /only-if-cached/);
     assert.equal(serviceWorkerJs.includes("blob:"), false);
 
+    assertMandelbrotMapFramingParity(WEB_ASSETS_DIR_URL);
     const webAssets = readdirSync(WEB_ASSETS_DIR_URL);
     const mainFile = webAssets.find(name => name.startsWith("main-") && name.endsWith(".js"));
     const presenterFile = webAssets.find(

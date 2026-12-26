@@ -7,18 +7,14 @@ import {
   FRACTAL_MANDELBROT,
   type FractalDescriptor,
 } from "../../core_protocol/protocol_api.ts";
-import {
-  type SliderBounds,
-  createDiv,
-  createSelectRow,
-  createSliderSetting,
-} from "./controls_dom.ts";
+import { createDiv, createSelectRow } from "./controls_dom.ts";
+import { createCoordinateInput } from "./coordinate_input_dom.ts";
+import { InlineJuliaMap } from "./julia_map/julia_map.ts";
 
 type FractalKind = FractalDescriptor["fractal"];
 
 const LABEL_MANDELBROT = "Mandelbrot";
 const LABEL_JULIA = "Julia";
-const JULIA_PARAM_BOUNDS: SliderBounds = { min: -2, max: 2, step: 0.001 };
 
 const FRACTAL_OPTIONS: readonly (readonly [FractalKind, string])[] = [
   [FRACTAL_MANDELBROT, LABEL_MANDELBROT],
@@ -44,27 +40,35 @@ export function mountFractalSettings(
     signal,
   );
 
-  const cxControl = createSliderSetting(
-    "cx:",
-    JULIA_PARAM_BOUNDS,
+  const juliaMap = new InlineJuliaMap(
     initial.lastJulia.cx,
-    cx => {
+    initial.lastJulia.cy,
+    (cx, cy) => {
+      store.setJuliaParams(cx, cy);
+    },
+    signal,
+  );
+
+  const cxControl = createCoordinateInput({
+    labelText: "cx",
+    initialValue: initial.lastJulia.cx,
+    onChange: cx => {
       store.setJuliaParams(cx, store.getSnapshot().lastJulia.cy);
     },
     signal,
-  );
+  });
 
-  const cyControl = createSliderSetting(
-    "cy:",
-    JULIA_PARAM_BOUNDS,
-    initial.lastJulia.cy,
-    cy => {
+  const cyControl = createCoordinateInput({
+    labelText: "cy",
+    initialValue: initial.lastJulia.cy,
+    onChange: cy => {
       store.setJuliaParams(store.getSnapshot().lastJulia.cx, cy);
     },
     signal,
-  );
+  });
 
-  const fractalParams = createDiv("settings-group-body", cxControl.element, cyControl.element);
+  const coordinatesGrid = createDiv("julia-coordinates", cxControl.element, cyControl.element);
+  const fractalParams = createDiv("settings-group-body", juliaMap.element, coordinatesGrid);
   fractalSettings.append(selectControl.element, fractalParams);
 
   return {
@@ -72,6 +76,10 @@ export function mountFractalSettings(
       selectControl.sync(state.fractal.fractal);
       const isJulia = state.fractal.fractal === FRACTAL_JULIA;
       fractalParams.classList.toggle("hidden", !isJulia);
+      if (!isJulia) {
+        juliaMap.cancelPending();
+      }
+      juliaMap.sync(state.lastJulia.cx, state.lastJulia.cy);
       cxControl.sync(state.lastJulia.cx);
       cyControl.sync(state.lastJulia.cy);
     },

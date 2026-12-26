@@ -139,16 +139,12 @@ export function createSliderSetting(
 ): SliderControl {
   const { min, step, sliderStep } = bounds;
   let currentMax = bounds.max;
-  const isIntegerStep = Number.isInteger(step) && step >= 1;
+  assert(Number.isInteger(step) && step >= 1, "Linear slider step must be an integer >= 1");
   assert(
-    sliderStep === undefined
-      || (isIntegerStep && Number.isInteger(sliderStep) && sliderStep >= step),
+    sliderStep === undefined || (Number.isInteger(sliderStep) && sliderStep >= step),
     "Optional sliderStep must be an integer >= step on an integer slider",
   );
-  const normalize = (raw: number): number =>
-    isIntegerStep
-      ? quantizeIntegerStep(raw, min, currentMax, step)
-      : clampNumber(raw, min, currentMax);
+  const normalize = (raw: number): number => quantizeIntegerStep(raw, min, currentMax, step);
   const quantizeSlider = (raw: number): number =>
     sliderStep !== undefined
       ? quantizeIntegerStep(raw, min, currentMax, sliderStep)

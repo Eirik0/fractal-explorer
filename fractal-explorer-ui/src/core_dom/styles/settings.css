@@ -183,3 +183,109 @@
 .checkbox-grid-option:has(input:disabled) {
   cursor: default;
 }
+
+/* Inline Mandelbrot c-Map & Julia Coordinate Inputs */
+.julia-map-frame {
+  position: relative;
+  width: 100%;
+  max-width: 240px;
+  aspect-ratio: 1;
+  margin-inline: auto;
+  overflow: hidden;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+}
+
+.julia-map-frame:focus {
+  outline: none;
+}
+
+.julia-map-frame:focus-visible {
+  outline: 2px solid var(--color-fg);
+  outline-offset: 1px;
+}
+
+.julia-map-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  user-select: none;
+}
+
+.julia-map-reticle {
+  --reticle-x: 50%;
+  --reticle-y: 50%;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.julia-map-reticle.out-of-bounds {
+  opacity: 0.45;
+}
+
+.julia-map-reticle-horizontal,
+.julia-map-reticle-vertical,
+.julia-map-reticle-dot {
+  position: absolute;
+  pointer-events: none;
+}
+
+.julia-map-reticle-horizontal {
+  top: var(--reticle-y);
+  right: 0;
+  left: 0;
+  height: 1px;
+  background: rgb(255 255 255 / 85%);
+  box-shadow: 0 0 2px rgb(0 0 0 / 90%);
+}
+
+.julia-map-reticle-vertical {
+  top: 0;
+  bottom: 0;
+  left: var(--reticle-x);
+  width: 1px;
+  background: rgb(255 255 255 / 85%);
+  box-shadow: 0 0 2px rgb(0 0 0 / 90%);
+}
+
+.julia-map-reticle-dot {
+  top: var(--reticle-y);
+  left: var(--reticle-x);
+  width: 10px;
+  height: 10px;
+  background: transparent;
+  border: 2px solid white;
+  border-radius: 50%;
+  box-shadow: 0 0 2px rgb(0 0 0 / 95%);
+  transform: translate(-50%, -50%);
+}
+
+.julia-coordinates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.coordinate-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.coordinate-input {
+  width: 100%;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8rem;
+  cursor: text;
+}
+
+.coordinate-input[aria-invalid="true"] {
+  border-color: var(--color-warn-border);
+}

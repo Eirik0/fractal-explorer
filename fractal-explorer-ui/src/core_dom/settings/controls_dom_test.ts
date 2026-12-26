@@ -335,17 +335,17 @@ void describe("controls_dom builders", () => {
 
   void it("preserves in-progress numeric input during re-entrant sync and avoids snapping log sliders", () => {
     withFakeDocument(() => {
-      let juliaSlider: ReturnType<typeof createSliderSetting> | undefined = undefined;
-      juliaSlider = createSliderSetting("cx:", { min: -2, max: 2, step: 0.001 }, -0.8, value => {
-        juliaSlider?.sync(value);
+      let opacitySlider: ReturnType<typeof createSliderSetting> | undefined = undefined;
+      opacitySlider = createSliderSetting("Opacity:", { min: 0, max: 100, step: 1 }, 40, value => {
+        opacitySlider?.sync(value);
       });
-      const [cxInput] = (juliaSlider.element as unknown as FakeControlElement).findAllByTag(
+      const [opacityInput] = (opacitySlider.element as unknown as FakeControlElement).findAllByTag(
         "input",
       );
-      assert.ok(cxInput);
-      cxInput.value = "-0";
-      cxInput.dispatch("input");
-      assert.equal(cxInput.value, "-0");
+      assert.ok(opacityInput);
+      opacityInput.value = "05";
+      opacityInput.dispatch("input");
+      assert.equal(opacityInput.value, "05");
 
       const iterSlider = createLogSliderSetting(
         "Max Iterations:",
