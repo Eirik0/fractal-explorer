@@ -269,9 +269,13 @@ void describe("resolveKeyboardCommand", () => {
       } as unknown as Viewport;
 
       let shortcutToggles = 0;
+      let resetCount = 0;
       let modalOpen = false;
       const dispose = initializeKeyboardController(transport, fakeStage, fakeViewport, {
         isModalOpen: () => modalOpen,
+        onResetView: () => {
+          resetCount += 1;
+        },
         onToggleShortcuts: () => {
           shortcutToggles += 1;
           modalOpen = !modalOpen;
@@ -378,12 +382,12 @@ void describe("resolveKeyboardCommand", () => {
       });
       assert.equal(rectReads, 1);
       assert.equal(prevented, 4);
+      assert.equal(resetCount, 1);
       assert.deepEqual(sent, [
         {
           type: CLIENT_TRANSFORM_VIEW,
           anchored: { anchorX: 1_000, anchorY: 500, deltaRotation: Math.PI / 12 },
         },
-        { type: CLIENT_RESET_VIEW },
       ]);
 
       dispose();

@@ -3,9 +3,11 @@ import { describe, it } from "node:test";
 
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import {
+  CLIENT_FRACTAL_SETTINGS,
   CLIENT_RESET_VIEW,
   CLIENT_RESIZE,
   type ClientMessage,
+  FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_SCANLINE,
   SERVER_INIT,
@@ -175,6 +177,7 @@ class FakeDomNode {
       if (
         (selector.startsWith("#") && child.id === selector.slice(1))
         || (selector.startsWith(".") && child.classList.has(selector.slice(1)))
+        || child.tagName === selector.toUpperCase()
       ) {
         matches.push(child);
       }
@@ -352,6 +355,15 @@ void describe("mountExplorerUi", () => {
       fixture.resetButton.dispatch("click");
       assert.deepEqual(messages[1], { type: CLIENT_RESET_VIEW });
 
+      const fractalSelect = fixture.settingsPane
+        .querySelector("#fractal-settings")
+        ?.querySelector("select");
+      assert.ok(fractalSelect);
+      fractalSelect.value = FRACTAL_JULIA;
+      fractalSelect.dispatch("change");
+      assert.equal(messages[2]?.type, CLIENT_FRACTAL_SETTINGS);
+      assert.deepEqual(messages[3], { type: CLIENT_RESET_VIEW });
+
       const dialog = fixture.body.querySelector("#shortcuts-dialog");
       assert.ok(dialog);
       assert.equal(dialog.open, false);
@@ -361,7 +373,7 @@ void describe("mountExplorerUi", () => {
       assert.equal(dialog.open, true);
       assert.equal(fixture.helpButton.attributes.get("aria-expanded"), "true");
       fixture.dispatchGlobalKeyDown("r");
-      assert.equal(messages.length, 2);
+      assert.equal(messages.length, 4);
 
       // Pressing ? again closes the dialog and restores focus to #viewport-stage.
       fixture.dispatchGlobalKeyDown("?");

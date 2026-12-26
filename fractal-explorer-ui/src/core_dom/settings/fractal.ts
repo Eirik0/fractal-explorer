@@ -1,6 +1,7 @@
 import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
 import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
+import { type ExplorerCommands } from "../../core_protocol/explorer_commands.ts";
 import {
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
@@ -24,7 +25,11 @@ const FRACTAL_OPTIONS: readonly (readonly [FractalKind, string])[] = [
   [FRACTAL_JULIA, LABEL_JULIA],
 ];
 
-export function mountFractalSettings(store: AppStateStore, signal: AbortSignal): AppStateView {
+export function mountFractalSettings(
+  store: AppStateStore,
+  commands: ExplorerCommands,
+  signal: AbortSignal,
+): AppStateView {
   const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
   assert(fractalSettings, "Required fractal settings element not found in the DOM");
 
@@ -34,7 +39,7 @@ export function mountFractalSettings(store: AppStateStore, signal: AbortSignal):
     FRACTAL_OPTIONS,
     initial.fractal.fractal,
     nextFractal => {
-      store.setFractalKind(nextFractal);
+      commands.setFractalKind(nextFractal);
     },
     signal,
   );

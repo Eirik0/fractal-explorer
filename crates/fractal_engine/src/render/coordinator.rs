@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use fractal_core::{CartesianSpace, Point, Rect, Size, TaskControl, ViewTransform};
+use fractal_core::{CartesianSpace, Rect, Size, TaskControl, ViewTransform, ViewportView};
 
 use super::config::RenderConfig;
 use super::frame::{
@@ -13,13 +13,13 @@ use super::frame::{
 };
 use super::pass::PASSES;
 use super::task::{RenderResult, RenderTask, RenderWork};
-use super::viewport::{INITIAL_BOUNDS, ViewportState, partition_viewport};
+use super::viewport::{ViewportState, partition_viewport};
 
 #[derive(Clone, Debug)]
 pub enum RenderCommand {
   SetSize { size: Size<u32> },
   TransformView { transform: ViewTransform },
-  SetView { center: Point<f64>, span: f64, rotation: f64 },
+  SetView { view: ViewportView },
   ResetView,
   SetConfig { config: RenderConfig },
 }
@@ -311,7 +311,7 @@ impl RenderCoordinator {
     if let Some(viewport) = &mut self.viewport {
       viewport.set_space_size(size);
     } else {
-      self.viewport = Some(ViewportState::new_space_only(size));
+      self.viewport = Some(ViewportState::new_space_only(size, self.config.fractal.default_view()));
     }
   }
 
@@ -323,11 +323,10 @@ impl RenderCoordinator {
       RenderCommand::TransformView { transform } => {
         self.update_viewport_space(|space| space.transform_view(transform))
       }
-      RenderCommand::SetView { center, span, rotation } => {
-        self.update_viewport_space(|space| space.set_view(center, span, rotation))
-      }
+      RenderCommand::SetView { view } => self.update_viewport_space(|space| space.set_view(view)),
       RenderCommand::ResetView => {
-        self.update_viewport_space(|space| space.set_bounds(INITIAL_BOUNDS))
+        let view = self.config.fractal.default_view();
+        self.update_viewport_space(|space| space.set_view(view))
       }
       RenderCommand::SetConfig { config } => {
         assert_eq!(

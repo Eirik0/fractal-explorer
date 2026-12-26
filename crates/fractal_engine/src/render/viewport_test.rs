@@ -1,6 +1,7 @@
-use fractal_core::ViewTransform;
+use fractal_core::{Point, Rect, ViewTransform};
 
 use super::*;
+use crate::fractals::Fractal;
 
 fn non_zero(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
@@ -9,7 +10,8 @@ fn non_zero(value: u32) -> NonZeroU32 {
 #[test]
 fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
   let initial_size = Size::new(32, 24);
-  let mut viewport = ViewportState::new_space_only(initial_size);
+  let initial_view = Fractal::Mandelbrot.default_view();
+  let mut viewport = ViewportState::new_space_only(initial_size, initial_view);
   assert_eq!(viewport.allocated_image_size(), None);
   assert!(viewport.image.is_none());
 
@@ -36,8 +38,8 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
   let resized = Size::new(64, 48);
   viewport.set_space_size(resized);
   assert_eq!(viewport.allocated_image_size(), None);
-  assert!(viewport.cartesian_space().transform_x(32.0).abs() < 1e-12);
-  assert!(viewport.cartesian_space().transform_y(24.0).abs() < 1e-12);
+  assert!((viewport.cartesian_space().transform_x(32.0) - initial_view.center.x).abs() < 1e-12);
+  assert!((viewport.cartesian_space().transform_y(24.0) - initial_view.center.y).abs() < 1e-12);
 
   assert!(!viewport.update_space(|space| {
     space.transform_view(ViewTransform::default());

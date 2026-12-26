@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { AppStateStore, createInitialAppState } from "../../core_protocol/app_state.ts";
+import { ExplorerCommands } from "../../core_protocol/explorer_commands.ts";
 import {
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_SCANLINE,
@@ -248,7 +249,8 @@ function withControllerHarness(
     },
   };
   const fakeViewport = { setHighDpi: (): void => {} } as unknown as Viewport;
-  const dispose = initializeSettingsController(store, transport, fakeViewport);
+  const commands = new ExplorerCommands(store, transport);
+  const dispose = initializeSettingsController(store, transport, fakeViewport, { commands });
   const overlaySection = root.querySelector("#overlay-settings");
   const fadeSection = root.querySelector("#overlay-fade-settings");
   assert.ok(overlaySection && fadeSection);

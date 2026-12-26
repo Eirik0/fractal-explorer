@@ -1,6 +1,6 @@
 import { type AppStateStore } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
-import { CLIENT_RESET_VIEW } from "../core_protocol/protocol_api.ts";
+import { ExplorerCommands } from "../core_protocol/explorer_commands.ts";
 import { type RenderTransport } from "../core_protocol/render_transport.ts";
 import { createShortcutsDialog } from "./hud/shortcuts_dialog_dom.ts";
 import { HudSurfaceCoordinator } from "./hud/surface_coordinator.ts";
@@ -27,7 +27,8 @@ export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
     options.viewportStage,
     viewport,
   );
-  const { surfaces, disposeHud } = mountHudSurfaces(options.transport);
+  const commands = new ExplorerCommands(options.store, options.transport);
+  const { surfaces, disposeHud } = mountHudSurfaces(commands);
 
   const disposeKeyboard = initializeKeyboardController(
     options.transport,
@@ -35,17 +36,18 @@ export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
     viewport,
     {
       isModalOpen: () => surfaces.hasOpenModal(),
+      onResetView: () => {
+        commands.resetView();
+      },
       onToggleShortcuts: () => {
         surfaces.toggleDialog("shortcuts");
       },
     },
   );
-  const disposeSettings = initializeSettingsController(
-    options.store,
-    options.transport,
-    viewport,
-    options.threadsNotice ? { threadsNotice: options.threadsNotice } : undefined,
-  );
+  const disposeSettings = initializeSettingsController(options.store, options.transport, viewport, {
+    commands,
+    ...(options.threadsNotice ? { threadsNotice: options.threadsNotice } : {}),
+  });
   return (): void => {
     disposeSettings();
     disposeKeyboard();
@@ -55,7 +57,7 @@ export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
   };
 }
 
-function mountHudSurfaces(transport: RenderTransport): {
+function mountHudSurfaces(commands: ExplorerCommands): {
   readonly surfaces: HudSurfaceCoordinator;
   readonly disposeHud: () => void;
 } {
@@ -72,7 +74,7 @@ function mountHudSurfaces(transport: RenderTransport): {
   resetViewButton.addEventListener(
     "click",
     () => {
-      transport.sendClientMessage({ type: CLIENT_RESET_VIEW });
+      commands.resetView();
     },
     { signal: abort.signal },
   );

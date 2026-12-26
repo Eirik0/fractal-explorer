@@ -1,10 +1,11 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
-use fractal_core::{SafeImage, ViewportPose};
+use fractal_core::{Point, SafeImage, ViewportPose};
 use proptest::prelude::*;
 
 use super::*;
+use crate::fractals::{Fractal, Julia};
 use crate::render::task::SplitWork;
 use crate::render::{FrameCursor, FrameUpdate, PassMask, RenderStrategy};
 
@@ -12,11 +13,16 @@ fn non_zero(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
 }
 
+fn default_space(size: Size<u32>, fractal: Fractal) -> CartesianSpace {
+  CartesianSpace::from_view(size, fractal.default_view())
+}
+
 fn test_coordinator(max_threads: u32, thread_count: u32) -> RenderCoordinator {
   let mut config = RenderConfig::new(non_zero(max_threads));
   config.set_thread_count(non_zero(thread_count));
+  let default_view = config.fractal.default_view();
   let mut coordinator = RenderCoordinator::new(config);
-  let mut viewport = ViewportState::new_space_only(Size::new(16, 16));
+  let mut viewport = ViewportState::new_space_only(Size::new(16, 16), default_view);
   drop(viewport.acquire_writable_image());
   coordinator.viewport = Some(viewport);
   coordinator
@@ -313,7 +319,7 @@ fn set_view_publishes_rotated_pose_acknowledges_noop_and_syncs_pending_size() {
   }
 
   let view_command =
-    RenderCommand::SetView { center: target_center, span: target_span, rotation: target_rotation };
+    RenderCommand::SetView { view: ViewportView::new(target_center, target_span, target_rotation) };
   let rotated = exec_command(&mut coordinator, &mut frame_state, 2, view_command.clone());
   assert_eq!(rotated.len(), 2);
   assert!(matches!(
@@ -333,18 +339,49 @@ fn set_view_publishes_rotated_pose_acknowledges_noop_and_syncs_pending_size() {
   else {
     panic!("changed size must drain");
   };
-  coordinator.apply_queued_command(
-    &mut batch,
-    5,
-    RenderCommand::SetView { center: Point::new(0.25, -0.25), span: 2.0, rotation: -0.4 },
-  );
+  let queued_view = ViewportView::new(Point::new(0.25, -0.25), 2.0, -0.4);
+  coordinator.apply_queued_command(&mut batch, 5, RenderCommand::SetView { view: queued_view });
   drain_active_workers(&mut coordinator);
   let assignments = coordinator.finish_batch(batch, &mut frame_state);
   assert_eq!(assignments.len(), 2);
 
-  let mut expected_space = CartesianSpace::new(resized, INITIAL_BOUNDS);
-  expected_space.set_view(Point::new(0.25, -0.25), 2.0, -0.4);
+  let expected_space = CartesianSpace::from_view(resized, queued_view);
   assert_eq!(coordinator.viewport.as_ref().unwrap().cartesian_space(), expected_space);
+}
+
+#[test]
+fn reset_view_and_cold_boot_use_per_fractal_default_views() {
+  let size = Size::new(20, 12);
+  let mut julia_config = RenderConfig::new(non_zero(2));
+  julia_config.fractal = Fractal::Julia { julia: Julia { c: Point::new(-0.8, 0.156) } };
+  let mut coordinator = RenderCoordinator::new(julia_config.clone());
+  let mut frame_state = FrameState::new();
+
+  let tasks = exec_command(&mut coordinator, &mut frame_state, 1, RenderCommand::SetSize { size });
+  assert!(!tasks.is_empty());
+  assert_eq!(
+    coordinator.viewport.as_ref().unwrap().cartesian_space(),
+    default_space(size, julia_config.fractal),
+  );
+  assert!(matches!(
+    coordinator.begin_command(2, RenderCommand::ResetView),
+    BeginCommand::AcknowledgeNoOp { seq: 2 }
+  ));
+
+  let mut mandelbrot_config = julia_config;
+  mandelbrot_config.fractal = Fractal::Mandelbrot;
+  drop(exec_command(
+    &mut coordinator,
+    &mut frame_state,
+    3,
+    RenderCommand::SetConfig { config: mandelbrot_config },
+  ));
+  let reset_tasks = exec_command(&mut coordinator, &mut frame_state, 4, RenderCommand::ResetView);
+  assert!(!reset_tasks.is_empty());
+  assert_eq!(
+    coordinator.viewport.as_ref().unwrap().cartesian_space(),
+    default_space(size, Fractal::Mandelbrot),
+  );
 }
 
 #[test]
@@ -387,7 +424,8 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
   paused_resize.pause();
   assert!(coordinator.finish_batch(paused_resize, &mut frame_state).is_empty());
   assert_eq!(coordinator.viewport.as_ref().and_then(ViewportState::allocated_image_size), None);
-  coordinator.viewport = Some(ViewportState::new_space_only(Size::new(16, 16)));
+  coordinator.viewport =
+    Some(ViewportState::new_space_only(Size::new(16, 16), Fractal::Mandelbrot.default_view()));
 
   base_config.max_iterations = 250;
   let BeginCommand::Drain { mut batch } =
@@ -427,7 +465,7 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
   let viewport = coordinator.viewport.as_ref().unwrap();
   assert_eq!(viewport.allocated_image_size(), Some(final_size));
 
-  let mut expected_space = CartesianSpace::new(Size::new(16, 16), INITIAL_BOUNDS);
+  let mut expected_space = default_space(Size::new(16, 16), Fractal::Mandelbrot);
   expected_space.set_image_size(pre_pan_size);
   expected_space.transform_view(pan);
   expected_space.set_image_size(final_size);
@@ -445,7 +483,7 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   let mut coordinator = test_coordinator(4, 4);
   coordinator.config.max_iterations = 16;
   let size = Size::new(10, 10);
-  let mut viewport = ViewportState::new_space_only(size);
+  let mut viewport = ViewportState::new_space_only(size, Fractal::Mandelbrot.default_view());
   let image = viewport.acquire_writable_image();
   coordinator.viewport = Some(viewport);
   let mut frame_state = FrameState::new();
@@ -658,7 +696,9 @@ proptest! {
             &mut frame_state,
             &mut queue,
             next_seq,
-            RenderCommand::SetView { center: Point::new(center_x, center_y), span, rotation },
+            RenderCommand::SetView {
+              view: ViewportView::new(Point::new(center_x, center_y), span, rotation),
+            },
           );
         }
         CoordTraceOp::ResetView => {

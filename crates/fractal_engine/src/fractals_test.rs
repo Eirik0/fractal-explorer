@@ -1,7 +1,18 @@
 #![forbid(unsafe_code)]
 
+use fractal_core::ViewportView;
+
 use super::model::INTERRUPT_POLL_INTERVAL;
 use super::*;
+
+#[test]
+fn per_fractal_default_views_match_canonical_framing() {
+  let mandelbrot = Fractal::Mandelbrot.default_view();
+  assert_eq!(mandelbrot, ViewportView::new(Point::new(-0.6, 0.0), 3.1, 0.0));
+
+  let julia = Fractal::Julia { julia: Julia { c: Point::new(-0.8, 0.156) } }.default_view();
+  assert_eq!(julia, ViewportView::new(Point::new(0.0, 0.0), 3.2, 0.0));
+}
 
 #[test]
 fn mandelbrot_matches_julia_at_origin() {

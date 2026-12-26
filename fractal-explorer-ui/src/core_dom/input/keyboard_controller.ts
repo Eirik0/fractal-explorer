@@ -32,6 +32,7 @@ export interface KeyboardStageMetrics {
 
 export interface KeyboardControllerOptions {
   readonly isModalOpen?: (() => boolean) | undefined;
+  readonly onResetView?: (() => void) | undefined;
   readonly onToggleShortcuts?: (() => void) | undefined;
 }
 
@@ -52,14 +53,18 @@ export function initializeKeyboardController(
     };
   };
 
+  const isModalOpen = options?.isModalOpen;
+  const onResetView = options?.onResetView;
+  const onToggleShortcuts = options?.onToggleShortcuts;
+
   globalThis.addEventListener(
     "keydown",
     (event: KeyboardEvent) => {
-      const info = extractShortcutEventInfo(event, options?.isModalOpen?.() ?? false);
+      const info = extractShortcutEventInfo(event, isModalOpen?.() ?? false);
       if (isShortcutsToggleEvent(info)) {
-        if (options?.onToggleShortcuts) {
+        if (onToggleShortcuts) {
           event.preventDefault();
-          options.onToggleShortcuts();
+          onToggleShortcuts();
         }
         return;
       }
@@ -68,7 +73,7 @@ export function initializeKeyboardController(
         return;
       }
       event.preventDefault();
-      transport.sendClientMessage(command);
+      dispatchKeyboardCommand(command, transport, onResetView);
     },
     { signal: abort.signal },
   );
@@ -100,6 +105,18 @@ export function resolveKeyboardCommand(
     return info.repeat ? undefined : { type: CLIENT_RESET_VIEW };
   }
   return resolveNavigationTransform(info.key, readStage);
+}
+
+function dispatchKeyboardCommand(
+  command: ClientMessage,
+  transport: RenderTransport,
+  onResetView: (() => void) | undefined,
+): void {
+  if (command.type === CLIENT_RESET_VIEW && onResetView) {
+    onResetView();
+    return;
+  }
+  transport.sendClientMessage(command);
 }
 
 function extractShortcutEventInfo(event: KeyboardEvent, isModalOpen: boolean): ShortcutEventInfo {

@@ -1,9 +1,7 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use fractal_core::{CartesianSpace, Point, Rect, SafeImage, SafeImageView, Size};
-
-pub(super) const INITIAL_BOUNDS: Rect<f64> = Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0));
+use fractal_core::{CartesianSpace, SafeImage, SafeImageView, Size, ViewportView};
 
 #[derive(Debug)]
 pub(super) struct ViewportState {
@@ -13,8 +11,8 @@ pub(super) struct ViewportState {
 }
 
 impl ViewportState {
-  pub(super) fn new_space_only(size: Size<u32>) -> Self {
-    Self { size, image: None, cartesian_space: CartesianSpace::new(size, INITIAL_BOUNDS) }
+  pub(super) fn new_space_only(size: Size<u32>, view: ViewportView) -> Self {
+    Self { size, image: None, cartesian_space: CartesianSpace::from_view(size, view) }
   }
 
   pub(super) fn allocated_image_size(&self) -> Option<Size<u32>> {

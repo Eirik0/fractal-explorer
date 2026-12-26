@@ -5,6 +5,7 @@ import {
 } from "../../core_protocol/app_state.ts";
 import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
+import { type ExplorerCommands } from "../../core_protocol/explorer_commands.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { createStatusPill } from "../status_pill_dom.ts";
 import { type Viewport } from "../viewport.ts";
@@ -15,6 +16,7 @@ import { mountOverlaySettings } from "./overlay.ts";
 import { mountRenderSettings } from "./render.ts";
 
 export interface SettingsControllerOptions {
+  readonly commands: ExplorerCommands;
   readonly threadsNotice?: string | undefined;
 }
 
@@ -22,7 +24,7 @@ export function initializeSettingsController(
   store: AppStateStore,
   transport: RenderTransport,
   viewport: Viewport,
-  options?: SettingsControllerOptions,
+  options: SettingsControllerOptions,
 ): () => void {
   const abort = new AbortController();
   const { signal } = abort;
@@ -32,10 +34,10 @@ export function initializeSettingsController(
 
   initializeTabs(settingsPane, signal);
 
-  const threadsNotice = options?.threadsNotice;
+  const threadsNotice = options.threadsNotice;
   const views: readonly AppStateView[] = [
     mountGeneralSettings(store, viewport, signal),
-    mountFractalSettings(store, signal),
+    mountFractalSettings(store, options.commands, signal),
     mountRenderSettings(store, signal, threadsNotice),
     mountOverlaySettings(store, signal),
     mountColorSettings(store, signal),
