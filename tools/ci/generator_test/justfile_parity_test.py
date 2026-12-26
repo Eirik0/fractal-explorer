@@ -207,6 +207,21 @@ def test_live_ci_config_workflow_sync_and_justfile_command_parity() -> None:
 
 
 @pytest.mark.live_repo
+def test_ui_build_recipes_typecheck_ui_without_vscode_extension() -> None:
+  recipes, deps, _ = _extract_just_recipes(_dump_justfile(config.REPO_ROOT / "justfile"))
+  assert any(
+    "tools/vscode-tarski/tsconfig.json" in command for command in recipes["check-types-ts"]
+  )
+  for ui_build in ("build-page-release", "build-ui-server"):
+    assert "check-types-ts" not in deps[ui_build]
+    ui_typecheck_commands = [
+      command for dep in deps[ui_build] for command in recipes[dep] if "tsc -b" in command
+    ]
+    assert ui_typecheck_commands, f"Expected UI-only tsc -b dependency on '{ui_build}'"
+    assert all("tools/vscode-tarski/" not in command for command in ui_typecheck_commands)
+
+
+@pytest.mark.live_repo
 def test_mutants_ci_cache_sharing_and_setup_rust_inputs() -> None:
   live_config = config.load_config()
   setup_rust_text = (
