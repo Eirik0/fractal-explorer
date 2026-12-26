@@ -13,9 +13,16 @@ use tarski_core::config::{
   filter_file_waivers,
   load_config_from_vfs,
   load_waivers_from_vfs,
+  peek_ignore_policy,
 };
 use tarski_core::diagnostics::{Diagnostic, RepoPath, TarskiError, TextEdit};
-use tarski_core::vfs::RepoVfs;
+use tarski_core::vfs::{
+  GITIGNORE_FILE_NAME,
+  IgnoreMatcher,
+  IgnorePolicy,
+  RepoVfs,
+  is_ignored_walk_path,
+};
 
 use crate::uri::path_to_file_uri_with_line;
 
@@ -80,11 +87,13 @@ enum SessionPolicyState {
   ManifestError { manifest_path: RepoPath, last_known_config: TarskiConfig },
 }
 
-/// Cached LSP workspace session holding an `Arc<[u8]>`-backed `RepoVfs` plus pre-parsed
-/// `TarskiConfig` and rule waivers for `O(single_file)` `didOpen` / `didChange` analysis.
+/// Cached LSP workspace session holding an `Arc<[u8]>`-backed `RepoVfs`, compiled `IgnoreMatcher`,
+/// and pre-parsed `TarskiConfig` / rule waivers for `O(single_file)` `didOpen` / `didChange`
+/// analysis.
 #[derive(Clone, Debug)]
 pub struct WorkspaceSession {
   base_vfs: RepoVfs,
+  ignore_matcher: IgnoreMatcher,
   policy: SessionPolicyState,
 }
 
@@ -94,6 +103,7 @@ impl WorkspaceSession {
   pub fn empty() -> Self {
     Self {
       base_vfs: RepoVfs::default(),
+      ignore_matcher: IgnoreMatcher::default(),
       policy: SessionPolicyState::Ready {
         config: TarskiConfig::default(),
         waivers: BTreeMap::new(),
@@ -105,8 +115,9 @@ impl WorkspaceSession {
   /// degraded manifest-error state instead of aborting the LSP `initialize` handshake.
   #[must_use]
   pub fn from_vfs_resilient(base_vfs: RepoVfs) -> Self {
+    let ignore_matcher = IgnoreMatcher::from_vfs(&base_vfs, peek_ignore_policy_from_vfs(&base_vfs));
     let policy = build_resilient_policy_state(&base_vfs, TarskiConfig::default());
-    Self { base_vfs, policy }
+    Self { base_vfs, ignore_matcher, policy }
   }
 
   #[must_use]
@@ -114,11 +125,59 @@ impl WorkspaceSession {
     &self.base_vfs
   }
 
+  /// Return `true` when saving `path` with `saved_text` changes ignore discovery rules and
+  /// requires reloading the workspace snapshot from disk instead of an in-place overlay.
+  #[must_use]
+  pub fn requires_full_reload_on_save(&self, path: &RepoPath, saved_text: &str) -> bool {
+    if is_ignored_walk_path(path) {
+      return false;
+    }
+    if path.file_name() == GITIGNORE_FILE_NAME {
+      return self.ignore_matcher.policy().uses_gitignore();
+    }
+    path.as_str() == DEFAULT_CONFIG_NAME
+      && peek_ignore_policy(saved_text) != self.ignore_matcher.policy()
+  }
+
+  /// Return `true` when an external filesystem watch event on `path` may affect workspace
+  /// analysis or ignore discovery and therefore requires reloading `base_vfs`.
+  #[must_use]
+  pub fn should_reload_on_watched_path(&self, path: &RepoPath) -> bool {
+    if is_ignored_walk_path(path) {
+      return false;
+    }
+    path.file_name() == GITIGNORE_FILE_NAME
+      || path.as_str() == DEFAULT_CONFIG_NAME
+      || !self.is_ignored_path(path)
+  }
+
+  /// Replace `base_vfs` with a disk-reloaded snapshot after `didSave`, overlaying an open
+  /// non-ignored (or already-tracked) buffer without promoting untracked ignored files.
+  pub fn apply_reloaded_vfs_after_save(
+    &mut self,
+    mut loaded: RepoVfs,
+    path: &RepoPath,
+    open_text: Option<&str>,
+  ) {
+    if let Some(text) = open_text {
+      let effective_policy = if path.as_str() == DEFAULT_CONFIG_NAME {
+        peek_ignore_policy(text)
+      } else {
+        peek_ignore_policy_from_vfs(&loaded)
+      };
+      let matcher = IgnoreMatcher::from_vfs(&loaded, effective_policy);
+      if !matcher.is_ignored_in(&loaded, path) {
+        loaded = loaded.with_overlay(path, text.as_bytes().to_vec());
+      }
+    }
+    self.update_base_vfs_resilient(loaded);
+  }
+
   /// Patch an already-tracked file inside `base_vfs` in `O(1)` memory without re-crawling disk,
   /// re-parsing cached policy/waiver manifests only when `path` is itself a policy or waiver
   /// manifest (and returning `false` when `path` is not yet tracked in `base_vfs`).
   pub fn patch_tracked_file(&mut self, path: &RepoPath, contents: Vec<u8>) -> bool {
-    if !self.base_vfs.is_file(path) {
+    if !self.base_vfs.is_file(path) || is_ignored_walk_path(path) {
       return false;
     }
     let next_vfs = self.base_vfs.with_overlay(path, contents);
@@ -134,6 +193,8 @@ impl WorkspaceSession {
   /// manifest-error state if an on-disk policy or waiver manifest currently fails decoding.
   pub fn update_base_vfs_resilient(&mut self, base_vfs: RepoVfs) {
     let fallback_config = self.active_config().clone();
+    self.ignore_matcher =
+      IgnoreMatcher::from_vfs(&base_vfs, peek_ignore_policy_from_vfs(&base_vfs));
     self.policy = build_resilient_policy_state(&base_vfs, fallback_config);
     self.base_vfs = base_vfs;
   }
@@ -157,6 +218,9 @@ impl WorkspaceSession {
     path: &RepoPath,
     text: &str,
   ) -> Result<AnalyzedDocument, TarskiError> {
+    if self.is_ignored_path(path) {
+      return Ok(AnalyzedDocument { raw_diagnostics: Vec::new(), lsp_diagnostics: Vec::new() });
+    }
     let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
     let raw_diagnostics = if self.is_policy_or_waiver_manifest(path) {
       let live_config = match load_config_from_vfs(&overlaid) {
@@ -204,6 +268,9 @@ impl WorkspaceSession {
     path: &RepoPath,
     text: &str,
   ) -> Result<Option<LspTextEdit>, TarskiError> {
+    if self.is_ignored_path(path) {
+      return Ok(None);
+    }
     let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
     let (active_config, active_waivers) = if self.is_policy_or_waiver_manifest(path) {
       let live_config = load_config_from_vfs(&overlaid)?;
@@ -231,6 +298,9 @@ impl WorkspaceSession {
     path: &RepoPath,
     text: &str,
   ) -> Result<Vec<LspDocumentLink>, TarskiError> {
+    if self.is_ignored_path(path) {
+      return Ok(Vec::new());
+    }
     let overlaid = self.base_vfs.with_overlay(path, text.as_bytes().to_vec());
     let raw_links =
       tarski_core::resolve_proof_links_in_file(&overlaid, self.active_config(), path)?;
@@ -253,6 +323,13 @@ impl WorkspaceSession {
       });
     }
     Ok(out)
+  }
+
+  /// Return `true` when `path` is ignored against `self.base_vfs`, honoring Git tracked-file
+  /// precedence via `tarski_core::vfs::IgnoreMatcher::is_ignored_in`.
+  #[must_use]
+  pub fn is_ignored_path(&self, path: &RepoPath) -> bool {
+    self.ignore_matcher.is_ignored_in(&self.base_vfs, path)
   }
 
   fn is_policy_or_waiver_manifest(&self, path: &RepoPath) -> bool {
@@ -407,6 +484,12 @@ pub fn utf16_position_to_byte_offset(source: &str, position: LspPosition) -> usi
   source.len()
 }
 
+fn peek_ignore_policy_from_vfs(vfs: &RepoVfs) -> IgnorePolicy {
+  vfs
+    .read_utf8(&RepoPath::new(DEFAULT_CONFIG_NAME))
+    .map_or(IgnorePolicy::RespectGitignore, peek_ignore_policy)
+}
+
 fn build_resilient_policy_state(
   base_vfs: &RepoVfs,
   fallback_config: TarskiConfig,
@@ -442,6 +525,9 @@ fn render_watch_globs(inputs: &WatchedInputs) -> Vec<String> {
   }
   for (dir, extension) in &inputs.flat_dir_extensions {
     globs.insert(format!("{dir}/*.{extension}"));
+  }
+  for pattern in &inputs.workspace_globs {
+    globs.insert(pattern.clone());
   }
 
   let tree_suffix = render_tree_suffix(inputs.tree_filenames, &inputs.tree_extensions);

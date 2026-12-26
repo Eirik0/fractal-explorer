@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use tarski_core::diagnostics::{Diagnostic, RepoPath, TarskiError, TextEdit};
-use tarski_core::vfs::RepoVfs;
+use tarski_core::vfs::{RepoVfs, is_ignored_walk_path};
 
 use crate::session::{
   LSP_DIAGNOSTIC_SOURCE,
@@ -246,6 +246,9 @@ impl LspServer {
 
   fn lookup_document_snapshot(&self, uri: &str) -> Option<DocumentSnapshot> {
     if let Some(open) = self.open_documents.get(uri) {
+      if self.session.is_ignored_path(&open.path) {
+        return None;
+      }
       return Some(DocumentSnapshot {
         path: open.path.clone(),
         text: open.text.clone(),
@@ -253,6 +256,9 @@ impl LspServer {
       });
     }
     let path = uri_to_repo_relative_path(&self.repo_root, uri)?;
+    if self.session.is_ignored_path(&path) {
+      return None;
+    }
     let text = self.session.base_vfs().read_utf8(&path).ok()?.to_owned();
     let analyzed = self.session.analyze_open_document_full(&path, &text).ok()?;
     Some(DocumentSnapshot { path, text, raw_diagnostics: analyzed.raw_diagnostics })
@@ -260,9 +266,15 @@ impl LspServer {
 
   fn lookup_document_text(&self, uri: &str) -> Option<(RepoPath, String)> {
     if let Some(open) = self.open_documents.get(uri) {
+      if self.session.is_ignored_path(&open.path) {
+        return None;
+      }
       return Some((open.path.clone(), open.text.clone()));
     }
     let path = uri_to_repo_relative_path(&self.repo_root, uri)?;
+    if self.session.is_ignored_path(&path) {
+      return None;
+    }
     let text = self.session.base_vfs().read_utf8(&path).ok()?.to_owned();
     Some((path, text))
   }
@@ -298,7 +310,7 @@ impl LspServer {
       "textDocument/didChange" => self.handle_did_change(params, out),
       "textDocument/didSave" => self.handle_did_save(params, out),
       "textDocument/didClose" => self.handle_did_close(params, out),
-      "workspace/didChangeWatchedFiles" => self.handle_did_change_watched_files(out),
+      "workspace/didChangeWatchedFiles" => self.handle_did_change_watched_files(params, out),
       _ => {}
     }
     None
@@ -315,6 +327,10 @@ impl LspServer {
     let Some(path) = uri_to_repo_relative_path(&self.repo_root, uri) else {
       return;
     };
+    if is_ignored_walk_path(&path) {
+      out.push(publish_raw_diagnostics(uri, version, &[]));
+      return;
+    }
 
     let (raw_diagnostics, lsp_diagnostics) = self.evaluate_s0(&path, text);
     let document =
@@ -375,13 +391,22 @@ impl LspServer {
       return;
     };
 
-    let is_open = self.open_documents.contains_key(uri);
-    if !self.session.patch_tracked_file(&path, current_text.as_bytes().to_vec())
+    let force_reload = self.session.requires_full_reload_on_save(&path, &current_text);
+    if !force_reload && self.session.is_ignored_path(&path) {
+      if let Some(document) = self.open_documents.get_mut(uri) {
+        document.text = current_text;
+        document.raw_diagnostics.clear();
+        document.lsp_diagnostics.clear();
+        out.push(publish_document_diagnostics(uri, document));
+      }
+      return;
+    }
+
+    if (force_reload || !self.session.patch_tracked_file(&path, current_text.as_bytes().to_vec()))
       && let Ok(loaded) = self.vfs_loader.load_vfs(&self.repo_root)
     {
-      let synced =
-        if is_open { loaded.with_overlay(&path, current_text.as_bytes().to_vec()) } else { loaded };
-      self.session.update_base_vfs_resilient(synced);
+      let open_text = self.open_documents.contains_key(uri).then_some(current_text.as_str());
+      self.session.apply_reloaded_vfs_after_save(loaded, &path, open_text);
     }
 
     let (raw_diagnostics, lsp_diagnostics) = self.evaluate_s0(&path, &current_text);
@@ -402,11 +427,28 @@ impl LspServer {
     out.push(publish_raw_diagnostics(uri, None, &[]));
   }
 
-  fn handle_did_change_watched_files(&mut self, out: &mut Vec<Value>) {
+  fn handle_did_change_watched_files(&mut self, params: &Value, out: &mut Vec<Value>) {
+    if self.watched_file_changes_all_ignored(params) {
+      return;
+    }
     if let Ok(fresh_vfs) = self.vfs_loader.load_vfs(&self.repo_root) {
       self.session.update_base_vfs_resilient(fresh_vfs);
     }
     self.refresh_open_documents_s0(None, out);
+  }
+
+  fn watched_file_changes_all_ignored(&self, params: &Value) -> bool {
+    let Some(changes) = params.get("changes").and_then(Value::as_array) else {
+      return false;
+    };
+    !changes.is_empty()
+      && changes.iter().all(|event| {
+        event
+          .get("uri")
+          .and_then(Value::as_str)
+          .and_then(|uri| uri_to_repo_relative_path(&self.repo_root, uri))
+          .is_some_and(|path| !self.session.should_reload_on_watched_path(&path))
+      })
   }
 
   fn refresh_open_documents_s0(&mut self, skip_uri: Option<&str>, out: &mut Vec<Value>) {

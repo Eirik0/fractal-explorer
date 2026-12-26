@@ -49,14 +49,16 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   - `.github/ci.toml` separates fine-grained check definitions (`[[jobs]]`, consumed directly by
     local `just check` / `just check-deep` / `just fix`) from coarse homogeneous GitHub Actions
     runner lanes (`[[lanes]]`, declaring explicit `runners = [...]`, `checks = [...]`,
-    `timeout_minutes`, `pr_only`, and cross-lane `needs`; disjoint-runner `[[lanes]]` blocks may
-    share `id` with a consistent `emoji` so OS-specific check subsets render under one logical lane
-    name like `rust`) and optional `[cache_warm]` main-branch cache warmers. `tools/ci/generator.py`
-    unrolls each lane statically per OS (`<lane_id>` on primary Ubuntu, `<lane_id>-<runner_id>` on
-    Windows/macOS—zero `strategy.matrix` blocks), deduplicates and conditionally gates check
-    toolchains per lane, runs independent checks to completion on warm multi-check VMs (with an
-    `if: always()` per-check `$GITHUB_STEP_SUMMARY` table), derives same-OS producer soft-`needs`
-    for `tool_deps` lanes, and compiles `.github/workflows/cache-warm.yaml` from `[cache_warm]`.
+    `timeout_minutes`, `pr_only`, optional `shards` for horizontal `0/N..(N-1)/N` matrix sharding,
+    and cross-lane `needs`; disjoint-runner `[[lanes]]` blocks may share `id` with a consistent
+    `emoji` so OS-specific check subsets render under one logical lane name like `rust`) and
+    optional `[cache_warm]` main-branch cache warmers. `tools/ci/generator.py` unrolls each lane
+    statically per OS (`<lane_id>` on primary Ubuntu, `<lane_id>-<runner_id>` on Windows/macOS—zero
+    OS `strategy.matrix` blocks, emitting `strategy.matrix.shard` only on lanes declaring
+    `shards > 1`), deduplicates and conditionally gates check toolchains per lane, runs independent
+    checks to completion on warm multi-check VMs (with an `if: always()` per-check
+    `$GITHUB_STEP_SUMMARY` table), derives same-OS producer soft-`needs` for `tool_deps` lanes, and
+    compiles `.github/workflows/cache-warm.yaml` from `[cache_warm]`.
   - `check-tarski` (`produces_tool = "tarski"`) runs only when `tools/tarski/**`,
     `rust-toolchain.toml`, `.clippy.toml`, `.config/nextest.toml`, or CI infra changes (no forced
     producer closure on non-`tarski` PRs). `tools/ci/validate.py` forbids mixing a `produces_tool`
@@ -82,15 +84,21 @@ cross-OS CI stay strictly synchronized and drop-in portable.
 
 - **Exact `X.Y.Z` 4-way toolchain parity:** Keep exact `X.Y.Z` versions synchronized across the four
   host-tool surfaces: (1) `mise.toml` + 4-OS `mise.lock` (`linux-arm64`, `linux-x64`, `macos-arm64`,
-  `windows-x64`), (2) `rust-toolchain.toml` (`clippy` + `wasm32-unknown-unknown`, with
-  `.github/actions/setup-rust/action.yaml` defaulting `toolchain` to `""`), (3) `.github/ci.toml`
-  (compiling both `ci.yaml` and `cache-warm.yaml` on `just fix`), and (4)
-  `.github/workflows/release.yaml` (plus locked Python dev tools in `pyproject.toml` + `uv.lock`).
-  `tarski` `toolchain-parity` enforces semver parity across `mise.toml`, `rust-toolchain.toml`,
-  `.github/ci.toml`, and `.github/workflows/release.yaml`, while
-  `tools/ci/config_test/parity_test.py` additionally enforces 4-OS `mise.lock`, installed tool pins,
-  `actions/cache` SHA parity with `.github/actions/setup-tarski/action.yaml`, and compiled
-  `.github/workflows/cache-warm.yaml` parity.
+  `windows-x64`), (2) `rust-toolchain.toml` (`clippy` + `wasm32-unknown-unknown`, parsed via
+  standard-library `tomllib` in `tools/ci/config.py` to project `RUST_STABLE_TOOLCHAIN`,
+  `components`, and `targets` into generated `ci.yaml` and `cache-warm.yaml`;
+  `.github/actions/setup-rust/action.yaml` requires an explicit `toolchain` input with zero Bash
+  TOML parsing, and `.github/actions/setup-tarski/action.yaml` passes bare `toolchain` +
+  `RUSTUP_TOOLCHAIN` so cache-miss fallback builds skip unnecessary `clippy`/`wasm32` downloads),
+  (3) `.github/ci.toml` (compiling both `ci.yaml` and `cache-warm.yaml` on `just fix`), and (4)
+  `.github/workflows/release.yaml` (carrying `RUST_STABLE_TOOLCHAIN` in `env:`, plus locked Python
+  dev tools in `pyproject.toml` + `uv.lock`). `tarski` `toolchain-parity` enforces exact semver
+  parity across `mise.toml`, `rust-toolchain.toml`, `.github/ci.toml`, and
+  `.github/workflows/release.yaml` (including `rust-toolchain.toml` <-> `release.yaml`
+  `RUST_STABLE_TOOLCHAIN` lockstep), while `tools/ci/config_test/parity_test.py` additionally
+  enforces 4-OS `mise.lock`, installed tool pins, `actions/cache` SHA parity with
+  `.github/actions/setup-tarski/action.yaml`, and compiled `.github/workflows/cache-warm.yaml`
+  parity.
 - **Binary-only `justfile` & `just --dump` CI parity:** Keep
   `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) and restrict every recipe
   command line to an unquoted binary name with double-quoted glob/config arguments (zero shell
@@ -121,7 +129,7 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `[[lanes]]`, Linux-only PR CI lanes plus unified local `just check-mutants` and scoped
   `just check-mutants-tarski` invoking `tools/tasks/mutants.py`), `check-embed` scoped to the host
   server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
-  `just --dump --dump-format json` in `tools/ci/generator_test.py` and `tools/ci/detect_test/` plus
+  `just --dump --dump-format json` in `tools/ci/generator_test/` and `tools/ci/detect_test/` plus
   `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
   `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root

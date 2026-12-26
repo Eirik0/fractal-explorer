@@ -12,6 +12,7 @@ max_doc_fence_columns = 100
 max_file_bytes = 46080
 max_file_lines = 800
 project_manifest_path = "project.toml"
+use_gitignore = true
 waivers_path = "tarski_waivers.toml"
 
 [framework_topology]

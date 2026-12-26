@@ -12,13 +12,16 @@ pub(super) const RELEASE_WORKFLOW_MANIFEST: &str = ".github/workflows/release.ya
 pub(super) const DENY_CONFIG_NAME: &str = "deny.toml";
 pub(super) const MISE_MANIFEST: &str = "mise.toml";
 pub(super) const RUST_TOOLCHAIN_MANIFEST: &str = "rust-toolchain.toml";
+const RUST_STABLE_TOOLCHAIN_ENV: &str = "RUST_STABLE_TOOLCHAIN";
+
+type ReleaseDocument<'a> = (&'a RepoPath, &'a str);
 
 pub(super) fn check_toolchain_and_duplicate_crate_parity(
   vfs: &RepoVfs,
   diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(), TarskiError> {
   if let Some(toolchain_path) = vfs.find_file(RUST_TOOLCHAIN_MANIFEST) {
-    verify_rust_toolchain_semver(vfs, toolchain_path, diagnostics)?;
+    verify_rust_toolchain_parity(vfs, toolchain_path, None, diagnostics)?;
   }
   if let (Some(mise_path), Some(ci_path)) =
     (vfs.find_file(MISE_MANIFEST), vfs.find_file(CI_MANIFEST))
@@ -39,8 +42,18 @@ pub(super) fn check_toolchain_parity_file(
   diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(), TarskiError> {
   match path.as_str() {
-    RUST_TOOLCHAIN_MANIFEST => verify_rust_toolchain_semver(vfs, path, diagnostics)?,
-    MISE_MANIFEST | CI_MANIFEST | RELEASE_WORKFLOW_MANIFEST => {
+    RUST_TOOLCHAIN_MANIFEST => verify_rust_toolchain_parity(vfs, path, Some(path), diagnostics)?,
+    MISE_MANIFEST | CI_MANIFEST => {
+      if let (Some(mise_path), Some(ci_path)) =
+        (vfs.find_file(MISE_MANIFEST), vfs.find_file(CI_MANIFEST))
+      {
+        verify_four_way_semver(vfs, (mise_path, ci_path), Some(path), diagnostics)?;
+      }
+    }
+    RELEASE_WORKFLOW_MANIFEST => {
+      if let Some(toolchain_path) = vfs.find_file(RUST_TOOLCHAIN_MANIFEST) {
+        verify_rust_toolchain_parity(vfs, toolchain_path, Some(path), diagnostics)?;
+      }
       if let (Some(mise_path), Some(ci_path)) =
         (vfs.find_file(MISE_MANIFEST), vfs.find_file(CI_MANIFEST))
       {
@@ -59,19 +72,21 @@ pub(super) fn check_toolchain_parity_file(
   Ok(())
 }
 
-fn verify_rust_toolchain_semver(
+fn verify_rust_toolchain_parity(
   vfs: &RepoVfs,
   toolchain_path: &RepoPath,
+  focus_file: Option<&RepoPath>,
   diagnostics: &mut Vec<Diagnostic>,
 ) -> Result<(), TarskiError> {
-  let parsed: toml::Value = toml::from_str(vfs.read_utf8(toolchain_path)?)
-    .map_err(|e| TarskiError::Parse { path: toolchain_path.clone(), message: e.to_string() })?;
+  let Some(parsed) = parse_toml_manifest(vfs, toolchain_path, focus_file)? else {
+    return Ok(());
+  };
   let channel = parsed
     .get("toolchain")
     .and_then(|t| t.get("channel"))
     .and_then(toml::Value::as_str)
     .unwrap_or_default();
-  if !is_exact_semver(channel) {
+  if !is_exact_semver(channel) && focus_file.is_none_or(|focused| focused == toolchain_path) {
     diagnostics.push(Diagnostic::error(
       toolchain_path,
       1,
@@ -80,6 +95,26 @@ fn verify_rust_toolchain_semver(
         "`rust-toolchain.toml` [toolchain].channel ('{channel}') must pin an exact `X.Y.Z` semver."
       ),
     ));
+  }
+  let Some((_release_path, release_raw)) = read_release_document(vfs, focus_file)? else {
+    return Ok(());
+  };
+  let release_channel = lookup_release_env(release_raw, RUST_STABLE_TOOLCHAIN_ENV);
+  if release_channel != Some(channel) {
+    let target = focus_file.unwrap_or(toolchain_path);
+    let actual = release_channel.unwrap_or("<missing>");
+    let mut diagnostic = Diagnostic::error(
+      target,
+      1,
+      "toolchain-parity",
+      format!(
+        "{RUST_STABLE_TOOLCHAIN_ENV} drift between `rust-toolchain.toml` ('{channel}') and `{RELEASE_WORKFLOW_MANIFEST}` ('{actual}')."
+      ),
+    );
+    if target != toolchain_path {
+      diagnostic = diagnostic.with_waiver_target(toolchain_path);
+    }
+    diagnostics.push(diagnostic);
   }
   Ok(())
 }
@@ -97,18 +132,7 @@ fn verify_four_way_semver(
   let Some(ci) = parse_toml_manifest(vfs, ci_path, focus_file)? else {
     return Ok(());
   };
-  let release_document = match vfs.find_file(RELEASE_WORKFLOW_MANIFEST) {
-    Some(release_path) => match vfs.read_utf8(release_path) {
-      Ok(raw) => Some((release_path, raw)),
-      Err(TarskiError::Parse { .. })
-        if focus_file.is_some_and(|focused| focused != release_path) =>
-      {
-        None
-      }
-      Err(error) => return Err(error),
-    },
-    None => None,
-  };
+  let release_document = read_release_document(vfs, focus_file)?;
   verify_mise_and_ci_semver(
     (mise_path, &mise),
     (ci_path, &ci),
@@ -122,7 +146,7 @@ fn verify_four_way_semver(
 fn verify_mise_and_ci_semver(
   mise_document: (&RepoPath, &toml::Value),
   ci_document: (&RepoPath, &toml::Value),
-  release_document: Option<(&RepoPath, &str)>,
+  release_document: Option<ReleaseDocument<'_>>,
   focus_file: Option<&RepoPath>,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -166,7 +190,7 @@ fn verify_mise_and_ci_semver(
 fn verify_env_version_parity(
   mise_tools: (&RepoPath, &toml::map::Map<String, toml::Value>),
   ci_document: (&RepoPath, &toml::Value),
-  release_document: Option<(&RepoPath, &str)>,
+  release_document: Option<ReleaseDocument<'_>>,
   focus_file: Option<&RepoPath>,
   diagnostics: &mut Vec<Diagnostic>,
 ) {
@@ -181,7 +205,7 @@ fn verify_env_version_parity(
     let ci_version = lookup_ci_env(ci, env_key);
     let release_drifted = check_release
       && release_document
-        .is_some_and(|(_, raw)| !raw.contains(&format!("{env_key}: \"{mise_version}\"")));
+        .is_some_and(|(_, raw)| lookup_release_env(raw, env_key) != Some(mise_version));
     let ci_drifted = mise_version != ci_version;
     if !is_exact_semver(mise_version) || ci_drifted || release_drifted {
       let emit_path = match focus_file {
@@ -298,6 +322,22 @@ fn verify_duplicate_crate_sync(
   Ok(())
 }
 
+fn read_release_document<'a>(
+  vfs: &'a RepoVfs,
+  focus_file: Option<&RepoPath>,
+) -> Result<Option<ReleaseDocument<'a>>, TarskiError> {
+  let Some(release_path) = vfs.find_file(RELEASE_WORKFLOW_MANIFEST) else {
+    return Ok(None);
+  };
+  match vfs.read_utf8(release_path) {
+    Ok(raw) => Ok(Some((release_path, raw))),
+    Err(TarskiError::Parse { .. }) if focus_file.is_some_and(|focused| focused != release_path) => {
+      Ok(None)
+    }
+    Err(error) => Err(error),
+  }
+}
+
 fn parse_toml_manifest(
   vfs: &RepoVfs,
   manifest_path: &RepoPath,
@@ -316,6 +356,39 @@ fn parse_toml_manifest(
       Err(TarskiError::Parse { path: manifest_path.clone(), message: error.to_string() })
     }
   }
+}
+
+fn lookup_release_env<'a>(raw: &'a str, key: &str) -> Option<&'a str> {
+  let mut in_env = false;
+  for raw_line in raw.lines() {
+    let line = raw_line.strip_suffix('\r').unwrap_or(raw_line);
+    if !in_env {
+      if line.trim_end() == "env:" {
+        in_env = true;
+      }
+      continue;
+    }
+    let trimmed = line.trim();
+    if trimmed.is_empty() || trimmed.starts_with('#') {
+      continue;
+    }
+    if !line.starts_with("  ") {
+      break;
+    }
+    let Some((entry_key, raw_value)) = trimmed.split_once(':') else {
+      continue;
+    };
+    if entry_key.trim() == key {
+      let without_comment = raw_value.split('#').next().unwrap_or(raw_value).trim();
+      let unquoted = without_comment
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .or_else(|| without_comment.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')))
+        .unwrap_or(without_comment);
+      return Some(unquoted);
+    }
+  }
+  None
 }
 
 fn lookup_ci_env<'a>(ci: &'a toml::Value, key: &str) -> &'a str {

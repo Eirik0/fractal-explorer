@@ -1,4 +1,4 @@
-"""Unit tests for tools.tasks.mutants diff-scoped Tier-3 mutation audit wrapper."""
+"""Subprocess invocation, env isolation, sharding, and live-repo parity tests for mutants."""
 
 import io
 import os
@@ -10,210 +10,6 @@ import pytest
 
 from tools.ci import config, git_cli
 from tools.tasks import mutants
-
-
-def test_resolve_base_ref_defaults_env_fallback_and_rejects_unsafe_refs() -> None:
-  assert mutants.resolve_base_ref(env={}) == "origin/main"
-  assert mutants.resolve_base_ref(env={"GITHUB_BASE_REF": "release-1"}) == "origin/release-1"
-  assert mutants.resolve_base_ref("HEAD~2", env={"GITHUB_BASE_REF": "main"}) == "HEAD~2"
-
-  for bad in ("", "--evil", "main;rm", "a b"):
-    with pytest.raises(ValueError, match="Invalid base Git ref"):
-      mutants.resolve_base_ref(bad)
-  with pytest.raises(ValueError, match="Invalid base Git ref"):
-    mutants.resolve_base_ref(env={"GITHUB_BASE_REF": "bad;ref"})
-
-
-def test_resolve_jobs_adaptive_bounds_and_override_precedence() -> None:
-  assert mutants.resolve_jobs(env={}, cpu_count=1) == 1
-  assert mutants.resolve_jobs(env={}, cpu_count=4) == 1
-  assert mutants.resolve_jobs(env={}, cpu_count=16) == 4
-  assert mutants.resolve_jobs(env={}, cpu_count=64) == 8
-  assert mutants.resolve_jobs(env={"CARGO_MUTANTS_JOBS": "6"}, cpu_count=64) == 6
-  assert mutants.resolve_jobs("3", env={"CARGO_MUTANTS_JOBS": "6"}, cpu_count=64) == 3
-
-  for bad in ("0", "-2", "abc"):
-    with pytest.raises(ValueError, match="Invalid --jobs value"):
-      mutants.resolve_jobs(bad, env={})
-  with pytest.raises(ValueError, match="Invalid CARGO_MUTANTS_JOBS value"):
-    mutants.resolve_jobs(env={"CARGO_MUTANTS_JOBS": "0"})
-
-
-def test_resolve_manifest_path_and_discover_workspace_manifests(tmp_path: Path) -> None:
-  assert mutants.discover_workspace_manifests(tmp_path) == ("Cargo.toml",)
-
-  (tmp_path / "Cargo.toml").write_text(
-    '[workspace]\nmembers = ["crates/*"]\n'
-    'exclude = ["tools/verifier", "tools/solo", "tools/gpu"]\n',
-    encoding="utf-8",
-  )
-  (tmp_path / "crates" / "core").mkdir(parents=True)
-  (tmp_path / "crates" / "core" / "Cargo.toml").write_text(
-    '[package]\nname = "core"\nversion = "0.1.0"\n',
-    encoding="utf-8",
-  )
-  nested_dir = tmp_path / "tools" / "verifier"
-  (nested_dir / "crates" / "checker").mkdir(parents=True)
-  (nested_dir / "Cargo.toml").write_text(
-    '[workspace]\nmembers = ["crates/checker"]\n',
-    encoding="utf-8",
-  )
-  (nested_dir / "crates" / "checker" / "Cargo.toml").write_text(
-    '[package]\nname = "checker"\nversion = "0.1.0"\n',
-    encoding="utf-8",
-  )
-  # Standalone excluded crate audited by a mutants job must not climb into excluding root Cargo.toml
-  solo_dir = tmp_path / "tools" / "solo"
-  solo_dir.mkdir(parents=True)
-  (solo_dir / "Cargo.toml").write_text(
-    '[package]\nname = "solo"\nversion = "0.1.0"\n',
-    encoding="utf-8",
-  )
-  # Non-mutated excluded crate declared in project.toml must stay excluded from mutants discovery.
-  gpu_dir = tmp_path / "tools" / "gpu"
-  gpu_dir.mkdir(parents=True)
-  (gpu_dir / "Cargo.toml").write_text(
-    '[workspace]\nmembers = ["."]\n[package]\nname = "gpu"\nversion = "0.1.0"\n',
-    encoding="utf-8",
-  )
-  (tmp_path / "project.toml").write_text(
-    "\n".join(
-      [
-        '[[targets]]\nid = "core"\ncargo_manifest = "crates/core/Cargo.toml"',
-        '[[targets]]\nid = "checker"\ncargo_manifest = "tools/verifier/crates/checker/Cargo.toml"',
-        '[[targets]]\nid = "solo"\ncargo_manifest = "tools/solo/Cargo.toml"',
-        '[[targets]]\nid = "gpu"\ncargo_manifest = "tools/gpu/Cargo.toml"',
-      ]
-    )
-    + "\n",
-    encoding="utf-8",
-  )
-  (tmp_path / ".github").mkdir(parents=True)
-  (tmp_path / ".github" / "ci.toml").write_text(
-    "\n".join(
-      [
-        '[[jobs]]\nid = "check-tests"\ntier = "check"\ntargets = ["gpu"]',
-        '[[jobs]]\nid = "check-mutants"\ntier = "mutants"\ntargets = ["core"]',
-        '[[jobs]]\nid = "check-mutants-s0"\ntier = "mutants"\ntargets = ["checker", "solo"]',
-      ]
-    )
-    + "\n",
-    encoding="utf-8",
-  )
-
-  assert mutants.discover_workspace_manifests(tmp_path) == (
-    "Cargo.toml",
-    "tools/solo/Cargo.toml",
-    "tools/verifier/Cargo.toml",
-  )
-  assert mutants.resolve_manifest_path(tmp_path, "./Cargo.toml") == "Cargo.toml"
-  assert (
-    mutants.resolve_manifest_path(tmp_path, "tools/verifier/Cargo.toml")
-    == "tools/verifier/Cargo.toml"
-  )
-  assert (
-    mutants.resolve_manifest_path(tmp_path, r"tools\verifier\Cargo.toml")
-    == "tools/verifier/Cargo.toml"
-  )
-
-  for bad in (
-    "",
-    "--flag",
-    "/etc/Cargo.toml",
-    r"\abs\Cargo.toml",
-    r"C:\repo\Cargo.toml",
-    "C:Cargo.toml",
-    "../Cargo.toml",
-    "tools/../tools/verifier/Cargo.toml",
-    "tools/verifier",
-    "tools/missing/Cargo.toml",
-  ):
-    with pytest.raises(ValueError, match=r"(Invalid manifest path|does not exist)"):
-      mutants.resolve_manifest_path(tmp_path, bad)
-
-  (tmp_path / "project.toml").write_text(
-    '[[targets]]\nid = "core"\ncargo_manifest = "crates/missing/Cargo.toml"\n',
-    encoding="utf-8",
-  )
-  with pytest.raises(ValueError, match="does not exist"):
-    mutants.discover_workspace_manifests(tmp_path)
-
-
-def test_cli_skips_empty_rust_diff_and_reports_usage_or_missing_binary(
-  tmp_path: Path,
-  monkeypatch: pytest.MonkeyPatch,
-) -> None:
-  error = io.StringIO()
-  assert mutants.run_cli(["--unknown"], repo_root=tmp_path, error_stream=error) == 2
-  assert "Usage:" in error.getvalue()
-
-  bad_jobs_error = io.StringIO()
-  assert mutants.run_cli(["--jobs", "0"], repo_root=tmp_path, error_stream=bad_jobs_error) == 1
-  assert "Invalid --jobs value" in bad_jobs_error.getvalue()
-
-  bad_manifest_error = io.StringIO()
-  assert (
-    mutants.run_cli(
-      ["--manifest-path", "../Cargo.toml"], repo_root=tmp_path, error_stream=bad_manifest_error
-    )
-    == 1
-  )
-  assert "parent traversal" in bad_manifest_error.getvalue()
-
-  def fake_empty_diff(_repo: Path, _base: str, *, manifest_path: str = "Cargo.toml") -> str:
-    _ = manifest_path
-    return ""
-
-  monkeypatch.setattr(mutants, "collect_rust_diff", fake_empty_diff)
-  out = io.StringIO()
-  assert mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, out_stream=out) == 0
-  assert "no workspace Rust diff" in out.getvalue()
-
-  def fake_non_empty_diff(_repo: Path, _base: str, *, manifest_path: str = "Cargo.toml") -> str:
-    _ = manifest_path
-    return "diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs\n"
-
-  def fake_missing_exe(name: str, **_kwargs: object) -> str:
-    if name == "cargo-mutants":
-      message = "missing cargo-mutants"
-      raise FileNotFoundError(message)
-    return "/usr/bin/cargo"
-
-  monkeypatch.setattr(mutants, "collect_rust_diff", fake_non_empty_diff)
-  monkeypatch.setattr(git_cli, "resolve_executable", fake_missing_exe)
-  missing_error = io.StringIO()
-  assert (
-    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, error_stream=missing_error) == 1
-  )
-  assert "Install cargo-mutants locally" in missing_error.getvalue()
-  assert "--version" not in missing_error.getvalue()
-
-  ci_dir = tmp_path / ".github"
-  ci_dir.mkdir(parents=True, exist_ok=True)
-  (ci_dir / "ci.toml").write_text(
-    '[toolchains.cargo-mutants]\nwith = { tool = "cargo-mutants@27.1.0" }\n',
-    encoding="utf-8",
-  )
-  pinned_missing_error = io.StringIO()
-  assert (
-    mutants.run_cli(
-      ["--base", "origin/main"], repo_root=tmp_path, error_stream=pinned_missing_error
-    )
-    == 1
-  )
-  assert "cargo install --locked cargo-mutants --version 27.1.0" in pinned_missing_error.getvalue()
-
-  def fake_missing_cargo(name: str, **_kwargs: object) -> str:
-    message = f"Required executable '{name}' was not found in absolute PATH directories"
-    raise FileNotFoundError(message)
-
-  monkeypatch.setattr(git_cli, "resolve_executable", fake_missing_cargo)
-  missing_cargo_error = io.StringIO()
-  assert (
-    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, error_stream=missing_cargo_error)
-    == 1
-  )
-  assert "Install cargo-mutants locally" not in missing_cargo_error.getvalue()
 
 
 def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_codes(
@@ -277,7 +73,7 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
   monkeypatch.setattr(git_cli, "resolve_executable", fake_resolve)
   monkeypatch.setattr(mutants.subprocess, "run", fake_run)
 
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=4) == 0
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, mutants.RunOptions(jobs=4)) == 0
   assert captured_commands[0][:3] == ["/opt/bin/cargo", "mutants", "--in-diff"]
   assert captured_commands[0][4:] == ["-j", "4", "--jobserver=true"]
   assert captured_working_dirs == [tmp_path]
@@ -288,7 +84,7 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
     'output = "target/mutants.out"\ntest_tool = "nextest"\n',
     encoding="utf-8",
   )
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=4) == 0
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, mutants.RunOptions(jobs=4)) == 0
   assert captured_commands[1][4:] == [
     "-j",
     "4",
@@ -297,7 +93,7 @@ def test_collect_rust_diff_and_run_cargo_mutants_pass_temp_diff_and_map_exit_cod
   ]
 
   next_exit = 2
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2) == 2
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, mutants.RunOptions(jobs=2)) == 2
 
 
 def test_nested_manifest_scopes_relative_diff_cwd_and_workspace_output_dir(
@@ -368,18 +164,12 @@ def test_nested_manifest_scopes_relative_diff_cwd_and_workspace_output_dir(
     return subprocess.CompletedProcess(command, 0)
 
   monkeypatch.setenv("GIT_DIR", str(tmp_path / "dirty.git"))
+  monkeypatch.setenv("CARGO_INCREMENTAL", "0")
   monkeypatch.setattr(git_cli, "resolve_executable", fake_resolve)
   monkeypatch.setattr(mutants.subprocess, "run", fake_run)
 
-  assert (
-    mutants.run_cargo_mutants(
-      tmp_path,
-      diff_text,
-      manifest_path=nested_manifest,
-      jobs=2,
-    )
-    == 0
-  )
+  nested_options = mutants.RunOptions(manifest_path=nested_manifest, jobs=2)
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, nested_options) == 0
   assert invocations[0][:2] == (["/opt/bin/cargo", "mutants", "--version"], tmp_path)
   assert invocations[1][1] == nested_root
   assert invocations[1][0][-3:] == [
@@ -391,21 +181,16 @@ def test_nested_manifest_scopes_relative_diff_cwd_and_workspace_output_dir(
   assert isinstance(raw_env, dict)
   mutants_env = cast("dict[str, str]", raw_env)
   assert "GIT_DIR" not in mutants_env
-  assert mutants_env["GIT_CONFIG_NOSYSTEM"] == "1"
-  assert mutants_env["GIT_CONFIG_GLOBAL"] == os.devnull
+  assert (
+    mutants_env["CARGO_INCREMENTAL"],
+    mutants_env["GIT_CONFIG_NOSYSTEM"],
+    mutants_env["GIT_CONFIG_GLOBAL"],
+  ) == ("1", "1", os.devnull)
 
   # Sub-workspace with its own nextest.toml still receives --fail-fast without --config-file.
   (nested_root / ".config").mkdir(parents=True)
   (nested_root / ".config" / "nextest.toml").write_text("[profile.default]\n", encoding="utf-8")
-  assert (
-    mutants.run_cargo_mutants(
-      tmp_path,
-      diff_text,
-      manifest_path=nested_manifest,
-      jobs=2,
-    )
-    == 0
-  )
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, nested_options) == 0
   assert invocations[3][0][4:] == [
     "-j",
     "2",
@@ -414,7 +199,7 @@ def test_nested_manifest_scopes_relative_diff_cwd_and_workspace_output_dir(
   ]
 
 
-def test_in_place_mode_omits_jobs_strips_env_and_rejects_parallel_jobs(
+def test_in_place_mode_enables_incremental_forwards_shard_and_rejects_parallel_jobs(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -432,30 +217,47 @@ def test_in_place_mode_omits_jobs_strips_env_and_rejects_parallel_jobs(
     return subprocess.CompletedProcess(command, 0)
 
   monkeypatch.setenv("CARGO_MUTANTS_JOBS", "4")
+  monkeypatch.setenv("CARGO_INCREMENTAL", "0")
+  monkeypatch.setenv("CARGO_MUTANTS_SHARD", "1/4")
   monkeypatch.setattr(git_cli, "resolve_executable", fake_resolve)
   monkeypatch.setattr(mutants.subprocess, "run", fake_run)
 
   diff_text = "diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs\n+pub fn z() {}\n"
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, in_place=True) == 0
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, mutants.RunOptions(in_place=True)) == 0
   assert invocations[0][0][4:] == [
     "--in-place",
+    "--shard",
+    "1/4",
+    "--sharding",
+    "round-robin",
     "--jobserver=true",
     "--cargo-test-arg=--fail-fast",
   ]
   assert "-j" not in invocations[0][0]
   raw_env = invocations[0][1]
   assert isinstance(raw_env, dict)
-  assert "CARGO_MUTANTS_JOBS" not in cast("dict[str, str]", raw_env)
+  in_place_env = cast("dict[str, str]", raw_env)
+  assert "CARGO_MUTANTS_JOBS" not in in_place_env
+  assert in_place_env["CARGO_INCREMENTAL"] == "1"
 
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=1, in_place=True) == 0
+  assert (
+    mutants.run_cargo_mutants(
+      tmp_path, diff_text, mutants.RunOptions(jobs=1, in_place=True, shard="3/4")
+    )
+    == 0
+  )
   assert invocations[1][0][4:] == [
     "--in-place",
+    "--shard",
+    "3/4",
+    "--sharding",
+    "round-robin",
     "--jobserver=true",
     "--cargo-test-arg=--fail-fast",
   ]
 
   with pytest.raises(ValueError, match="--in-place cannot be combined with jobs > 1"):
-    mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2, in_place=True)
+    mutants.run_cargo_mutants(tmp_path, diff_text, mutants.RunOptions(jobs=2, in_place=True))
 
   def fake_diff(_repo: Path, _base: str, *, manifest_path: str = "Cargo.toml") -> str:
     _ = manifest_path
@@ -535,8 +337,7 @@ def test_run_cargo_mutants_blocks_rooted_and_traversal_output_dirs(
       mutants.run_cargo_mutants(
         tmp_path,
         diff_text,
-        manifest_path="tools/rooted/Cargo.toml",
-        jobs=2,
+        mutants.RunOptions(manifest_path="tools/rooted/Cargo.toml", jobs=2),
       )
       == 0
     )
@@ -599,126 +400,6 @@ def test_collect_rust_diff_real_git_relative_paths_for_nested_workspace(tmp_path
   assert "sub_pkg" not in root_diff
 
 
-def test_cli_multi_workspace_short_circuiting_and_explicit_manifest_isolation(
-  tmp_path: Path,
-  monkeypatch: pytest.MonkeyPatch,
-) -> None:
-  (tmp_path / "Cargo.toml").write_text(
-    '[workspace]\nmembers = ["crates/root"]\nexclude = ["tools/verifier"]\n',
-    encoding="utf-8",
-  )
-  (tmp_path / "crates" / "root").mkdir(parents=True)
-  (tmp_path / "crates" / "root" / "Cargo.toml").write_text(
-    '[package]\nname = "root"\nversion = "0.1.0"\n',
-    encoding="utf-8",
-  )
-  nested_dir = tmp_path / "tools" / "verifier"
-  (nested_dir / "crates" / "checker").mkdir(parents=True)
-  (nested_dir / "Cargo.toml").write_text(
-    '[workspace]\nmembers = ["crates/checker"]\n',
-    encoding="utf-8",
-  )
-  (nested_dir / "crates" / "checker" / "Cargo.toml").write_text(
-    '[package]\nname = "checker"\nversion = "0.1.0"\n',
-    encoding="utf-8",
-  )
-  (tmp_path / "project.toml").write_text(
-    '[[targets]]\nid = "root"\ncargo_manifest = "crates/root/Cargo.toml"\n'
-    '[[targets]]\nid = "checker"\ncargo_manifest = "tools/verifier/crates/checker/Cargo.toml"\n',
-    encoding="utf-8",
-  )
-  (tmp_path / ".github").mkdir(parents=True)
-  (tmp_path / ".github" / "ci.toml").write_text(
-    '[[jobs]]\nid = "m1"\ntier = "mutants"\ntargets = ["root"]\n'
-    '[[jobs]]\nid = "m2"\ntier = "mutants"\ntargets = ["checker"]\n',
-    encoding="utf-8",
-  )
-
-  diffs_by_manifest: dict[str, str] = {
-    "Cargo.toml": "",
-    "tools/verifier/Cargo.toml": "",
-  }
-  status_by_manifest: dict[str, int] = {
-    "Cargo.toml": 0,
-    "tools/verifier/Cargo.toml": 0,
-  }
-  audited: list[str] = []
-
-  def fake_collect(_repo: Path, _base: str, *, manifest_path: str = "Cargo.toml") -> str:
-    return diffs_by_manifest[manifest_path]
-
-  def fake_run(
-    _repo: Path,
-    _diff: str,
-    *,
-    manifest_path: str = "Cargo.toml",
-    jobs: int | None = None,
-    in_place: bool = False,
-  ) -> int:
-    _ = (jobs, in_place)
-    audited.append(manifest_path)
-    return status_by_manifest[manifest_path]
-
-  monkeypatch.setattr(mutants, "collect_rust_diff", fake_collect)
-  monkeypatch.setattr(mutants, "run_cargo_mutants", fake_run)
-
-  # Both workspaces empty -> skip both cleanly.
-  both_empty_out = io.StringIO()
-  assert (
-    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, out_stream=both_empty_out) == 0
-  )
-  assert audited == []
-  assert "Cargo.toml" in both_empty_out.getvalue()
-  assert "tools/verifier/Cargo.toml" in both_empty_out.getvalue()
-
-  # Root empty, nested non-empty -> audit only nested workspace.
-  diffs_by_manifest["tools/verifier/Cargo.toml"] = "diff --git a/crates/checker/src/lib.rs\n"
-  nested_only_out = io.StringIO()
-  assert (
-    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, out_stream=nested_only_out) == 0
-  )
-  assert audited == ["tools/verifier/Cargo.toml"]
-  assert "check-mutants (Cargo.toml): no workspace Rust diff" in nested_only_out.getvalue()
-
-  # Both non-empty, second fails -> audits both, logs exit code, and returns 1.
-  audited.clear()
-  diffs_by_manifest["Cargo.toml"] = "diff --git a/crates/root/src/lib.rs\n"
-  status_by_manifest["tools/verifier/Cargo.toml"] = 2
-  fail_error = io.StringIO()
-  assert (
-    mutants.run_cli(
-      ["--base", "origin/main"],
-      repo_root=tmp_path,
-      out_stream=io.StringIO(),
-      error_stream=fail_error,
-    )
-    == 1
-  )
-  assert audited == ["Cargo.toml", "tools/verifier/Cargo.toml"]
-  assert "exited with code 2" in fail_error.getvalue()
-
-  # Both non-empty, first fails -> returns 1 immediately.
-  audited.clear()
-  status_by_manifest["Cargo.toml"] = 1
-  status_by_manifest["tools/verifier/Cargo.toml"] = 0
-  assert (
-    mutants.run_cli(["--base", "origin/main"], repo_root=tmp_path, out_stream=io.StringIO()) == 1
-  )
-  assert audited == ["Cargo.toml"]
-
-  # Explicit --manifest-path audits only the requested workspace even when root has a diff.
-  audited.clear()
-  assert (
-    mutants.run_cli(
-      ["--base", "origin/main", "--manifest-path", "tools/verifier/Cargo.toml"],
-      repo_root=tmp_path,
-      out_stream=io.StringIO(),
-    )
-    == 0
-  )
-  assert audited == ["tools/verifier/Cargo.toml"]
-
-
 def test_run_cargo_mutants_enforces_pinned_version_parity_with_ci_toml(
   tmp_path: Path,
   monkeypatch: pytest.MonkeyPatch,
@@ -747,7 +428,7 @@ def test_run_cargo_mutants_enforces_pinned_version_parity_with_ci_toml(
   monkeypatch.setattr(mutants.subprocess, "run", fake_run)
 
   diff_text = "diff --git a/crates/core/src/lib.rs b/crates/core/src/lib.rs\n"
-  assert mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2) == 0
+  assert mutants.run_cargo_mutants(tmp_path, diff_text, mutants.RunOptions(jobs=2)) == 0
   assert invoked_commands[0] == ["/opt/bin/cargo", "mutants", "--version"]
   assert "--in-diff" in invoked_commands[1]
 
@@ -756,7 +437,7 @@ def test_run_cargo_mutants_enforces_pinned_version_parity_with_ci_toml(
     RuntimeError,
     match=r"local '26\.0\.0' != pinned '27\.1\.0'.*--version 27\.1\.0",
   ):
-    mutants.run_cargo_mutants(tmp_path, diff_text, jobs=2)
+    mutants.run_cargo_mutants(tmp_path, diff_text, mutants.RunOptions(jobs=2))
 
 
 @pytest.mark.live_repo

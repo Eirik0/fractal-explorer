@@ -59,7 +59,7 @@ CHECKOUT_ACTION = CommentedScalar(
   value="actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
   comment="v7.0.1",
 )
-SETUP_TARSKI_ACTION = "$/.github/actions/setup-tarski"
+SETUP_TARSKI_ACTION = ci_config.SETUP_TARSKI_ACTION
 
 type YamlItem = str | dict[str, YamlValue]
 type YamlValue = (
@@ -144,6 +144,15 @@ def render_workflow(
     },
   }
   outputs_block = "\n".join(dump_yaml({"outputs": outputs_map}, indent=4))
+  if (
+    any("tarski" in job.tool_deps for job in config.jobs)
+    and ci_config.RUST_STABLE_TOOLCHAIN_ENV not in config.env
+  ):
+    message = (
+      f"Jobs consuming tool_deps 'tarski' require {ci_config.RUST_STABLE_TOOLCHAIN_ENV} "
+      f"from {ci_config.RUST_TOOLCHAIN_PATH}"
+    )
+    raise ValueError(message)
   jobs_block = "\n\n".join(
     "\n".join(dump_yaml({leg.yaml_id: _build_lane_leg_dict(leg, jobs_by_id)}, indent=2))
     for leg in legs
@@ -283,13 +292,23 @@ def _build_lane_leg_dict(
   lane = leg.lane
   checks = tuple(jobs_by_id[check_id] for check_id in lane.checks)
   needs, if_expression = _build_lane_needs_and_if(leg)
+  job_name = (
+    f"{lane.emoji} {lane.id} / {leg.runner.name} (${{{{ matrix.shard }}}})"
+    if lane.shards > 1
+    else f"{lane.emoji} {lane.id} / {leg.runner.name}"
+  )
   spec: dict[str, YamlValue] = {
-    "name": f"{lane.emoji} {lane.id} / {leg.runner.name}",
+    "name": job_name,
     "runs-on": leg.runner.os,
     "timeout-minutes": lane.timeout_minutes,
     "needs": needs,
     "if": if_expression,
   }
+  if lane.shards > 1:
+    spec["strategy"] = {
+      "fail-fast": False,
+      "matrix": {"shard": [f"{index}/{lane.shards}" for index in range(lane.shards)]},
+    }
   lane_env = _build_lane_env(leg, checks)
   if lane_env:
     spec["env"] = lane_env
@@ -362,6 +381,7 @@ def _build_setup_tarski_restore_step() -> dict[str, YamlValue]:
     "name": "🏛️ Set up prebuilt tarski",
     "id": "setup-tarski",
     "uses": SETUP_TARSKI_ACTION,
+    "with": {"toolchain": ci_config.RUST_STABLE_TOOLCHAIN_EXPRESSION},
   }
 
 

@@ -373,3 +373,402 @@ fn did_save_patches_tracked_files_without_disk_reload_and_refreshes_peer_open_do
   );
   assert_eq!(loads.get(), 2, "saving untracked path must fall back to load_vfs");
 }
+
+fn init_gitignore_server(out: &mut Vec<Value>) -> (LspServer, Rc<Cell<usize>>) {
+  let vfs = RepoVfs::from_utf8_memory([
+    ("tarski.toml", POLICY),
+    (".gitignore", "generated/\n"),
+    ("docs/proofs/math_01_demo.md", "# Demo\n\n## Alpha Theorem\n\nBody.\n"),
+    ("src/lib.rs", "// TODO: tracked violation\npub fn alpha() {}\n"),
+    ("src/lib_test.rs", "#[test]\nfn ok() {}\n"),
+    ("src/scratch_test.rs", "#[test]\nfn ok() {}\n"),
+  ]);
+  let (loader, loads) = StaticVfsLoader::new(vfs);
+  let mut server = LspServer::new(Path::new(r"\\?\C:\repo"), Box::new(loader));
+  server.handle_message(
+    &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "rootUri": "file:///C:/repo" } }),
+    out,
+  );
+  (server, loads)
+}
+
+#[test]
+fn ignores_venv_documents_across_lsp_requests_without_mutating_base_vfs() {
+  let mut out = Vec::new();
+  let (mut server, loads) = init_gitignore_server(&mut out);
+  let watch_globs =
+    out[0]["result"]["capabilities"]["experimental"]["watchGlobs"].as_array().unwrap();
+  assert!(watch_globs.iter().any(|g| g == "**/.gitignore"));
+  assert!(!watch_globs.iter().any(|g| g == ".gitignore"));
+  assert_eq!(loads.get(), 1);
+  out.clear();
+
+  let venv_uri = "file:///C:/repo/.venv/Lib/site-packages/basedpyright/package.json";
+  server.handle_message(
+    &make_did_open_message(venv_uri, "{\"dependencies\": {\"bad\": \"1.0.0\"}}\n"),
+    &mut out,
+  );
+  assert_eq!(out.len(), 1);
+  assert_eq!(out[0]["params"]["uri"], venv_uri);
+  assert_eq!(out[0]["params"]["diagnostics"], json!([]));
+  assert!(
+    !server.session.base_vfs().is_file(&tarski_core::diagnostics::RepoPath::new(
+      ".venv/Lib/site-packages/basedpyright/package.json"
+    )),
+    "didOpen on ignored .venv file must not mutate base_vfs"
+  );
+  out.clear();
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "textDocument/didChange",
+      "params": {
+        "textDocument": { "uri": venv_uri, "version": 2 },
+        "contentChanges": [{ "text": "{}\n" }]
+      }
+    }),
+    &mut out,
+  );
+  assert!(out.is_empty(), "didChange on ignored doc must be a no-op: {out:?}");
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "textDocument/didSave",
+      "params": { "textDocument": { "uri": venv_uri }, "text": "{}\n" }
+    }),
+    &mut out,
+  );
+  assert!(out.is_empty(), "didSave on ignored doc must not reload or publish: {out:?}");
+  assert_eq!(loads.get(), 1);
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "id": 2,
+      "method": "textDocument/codeAction",
+      "params": {
+        "textDocument": { "uri": venv_uri },
+        "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 0, "character": 0 } },
+        "context": { "diagnostics": [] }
+      }
+    }),
+    &mut out,
+  );
+  assert_eq!(out[0]["result"], json!([]));
+  out.clear();
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "id": 3,
+      "method": "textDocument/documentLink",
+      "params": { "textDocument": { "uri": venv_uri } }
+    }),
+    &mut out,
+  );
+  assert_eq!(out[0]["result"], json!([]));
+}
+
+fn send_did_save(server: &mut LspServer, uri: &str, out: &mut Vec<Value>) {
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "textDocument/didSave",
+      "params": { "textDocument": { "uri": uri } }
+    }),
+    out,
+  );
+}
+
+#[test]
+fn reloads_workspace_and_refreshes_open_peers_when_gitignore_is_saved() {
+  let mut out = Vec::new();
+  let (mut server, loads) = init_gitignore_server(&mut out);
+  out.clear();
+
+  let tracked_uri = "file:///C:/repo/src/lib.rs";
+  let untracked_uri = "file:///C:/repo/src/scratch.rs";
+  server.handle_message(
+    &make_did_open_message(tracked_uri, "// TODO: tracked violation\npub fn alpha() {}\n"),
+    &mut out,
+  );
+  server.handle_message(
+    &make_did_open_message(untracked_uri, "// TODO: untracked violation\npub fn beta() {}\n"),
+    &mut out,
+  );
+  assert_ne!(out[0]["params"]["diagnostics"], json!([]));
+  assert_ne!(out[1]["params"]["diagnostics"], json!([]));
+  out.clear();
+
+  let gitignore_uri = "file:///C:/repo/.gitignore";
+  server.handle_message(
+    &make_did_open_message(gitignore_uri, "generated/\nsrc/lib.rs\nsrc/scratch.rs\n"),
+    &mut out,
+  );
+  out.clear();
+  send_did_save(&mut server, gitignore_uri, &mut out);
+  assert_eq!(loads.get(), 2, "saving .gitignore must reload WorkspaceSession");
+  let cleared_untracked = out
+    .iter()
+    .find(|message| message["params"]["uri"] == untracked_uri)
+    .expect("reloading .gitignore must refresh untracked open peer");
+  assert_eq!(cleared_untracked["params"]["diagnostics"], json!([]));
+  let kept_tracked = out
+    .iter()
+    .find(|message| message["params"]["uri"] == tracked_uri)
+    .expect("reloading .gitignore must refresh tracked open peer");
+  assert_ne!(
+    kept_tracked["params"]["diagnostics"],
+    json!([]),
+    "Git-tracked file already in base_vfs must remain checked despite matching .gitignore"
+  );
+}
+
+#[test]
+fn keeps_incremental_buffers_synced_across_gitignore_ignore_and_unignore_cycles() {
+  let mut out = Vec::new();
+  let (mut server, _) = init_gitignore_server(&mut out);
+  out.clear();
+
+  let scratch_uri = "file:///C:/repo/src/scratch.rs";
+  let generated_uri = "file:///C:/repo/generated/dirty.rs";
+  let gitignore_uri = "file:///C:/repo/.gitignore";
+  server.handle_message(
+    &make_did_open_message(scratch_uri, "// TODO: untracked violation\npub fn beta() {}\n"),
+    &mut out,
+  );
+  server.handle_message(
+    &make_did_open_message(generated_uri, "// TODO: initially gitignored\npub fn gen() {}\n"),
+    &mut out,
+  );
+  assert_ne!(out[0]["params"]["diagnostics"], json!([]));
+  assert_eq!(out[1]["params"]["diagnostics"], json!([]));
+  server.handle_message(
+    &make_did_open_message(gitignore_uri, "generated/\nsrc/scratch.rs\n"),
+    &mut out,
+  );
+  out.clear();
+  send_did_save(&mut server, gitignore_uri, &mut out);
+  out.clear();
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "textDocument/didChange",
+      "params": {
+        "textDocument": { "uri": scratch_uri, "version": 2 },
+        "contentChanges": [{
+          "range": { "start": { "line": 0, "character": 0 }, "end": { "line": 1, "character": 0 } },
+          "text": ""
+        }]
+      }
+    }),
+    &mut out,
+  );
+  assert_eq!(out[0]["params"]["diagnostics"], json!([]));
+  out.clear();
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "textDocument/didChange",
+      "params": {
+        "textDocument": { "uri": gitignore_uri, "version": 2 },
+        "contentChanges": [{ "text": "" }]
+      }
+    }),
+    &mut out,
+  );
+  out.clear();
+  send_did_save(&mut server, gitignore_uri, &mut out);
+
+  let unignored_scratch = out
+    .iter()
+    .find(|message| message["params"]["uri"] == scratch_uri)
+    .expect("un-ignoring scratch_uri must re-analyze synced text");
+  assert_eq!(
+    unignored_scratch["params"]["diagnostics"],
+    json!([]),
+    "incremental deletion made while ignored must remain synced after un-ignoring"
+  );
+  let unignored_gen = out
+    .iter()
+    .find(|message| message["params"]["uri"] == generated_uri)
+    .expect("tab opened while dynamically gitignored must activate when un-ignored");
+  assert_ne!(unignored_gen["params"]["diagnostics"], json!([]));
+}
+
+#[test]
+fn skips_watched_file_reload_only_when_every_file_event_is_an_untracked_ignored_path() {
+  let mut out = Vec::new();
+  let (mut server, loads) = init_gitignore_server(&mut out);
+  out.clear();
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "workspace/didChangeWatchedFiles",
+      "params": {
+        "changes": [
+          { "uri": "file:///C:/repo/generated/a.rs", "type": 1 },
+          { "uri": "file:///C:/repo/.venv/pkg/index.py", "type": 2 },
+          { "uri": "file:///C:/repo/node_modules/pkg/.gitignore", "type": 1 }
+        ]
+      }
+    }),
+    &mut out,
+  );
+  assert_eq!(loads.get(), 1, "all-ignored FileEvent batch must skip disk reload");
+  assert_eq!(out, Vec::<Value>::new());
+
+  for (label, params) in [
+    ("empty changes fallback", json!({ "changes": [] })),
+    ("missing changes array", json!({})),
+    (
+      "mixed ignored and live file",
+      json!({
+        "changes": [
+          { "uri": "file:///C:/repo/generated/a.rs", "type": 2 },
+          { "uri": "file:///C:/repo/src/lib.rs", "type": 2 }
+        ]
+      }),
+    ),
+    (
+      "nested gitignore inside ignored dir",
+      json!({ "changes": [{ "uri": "file:///C:/repo/generated/.gitignore", "type": 2 }] }),
+    ),
+    (
+      "tarski.toml change",
+      json!({ "changes": [{ "uri": "file:///C:/repo/tarski.toml", "type": 2 }] }),
+    ),
+    ("outside repo URI", json!({ "changes": [{ "uri": "file:///C:/elsewhere/a.rs", "type": 2 }] })),
+    ("malformed event without uri", json!({ "changes": [{ "type": 2 }] })),
+  ] {
+    let before = loads.get();
+    server.handle_message(
+      &json!({
+        "jsonrpc": "2.0",
+        "method": "workspace/didChangeWatchedFiles",
+        "params": params
+      }),
+      &mut out,
+    );
+    assert_eq!(loads.get(), before + 1, "{label} must trigger workspace reload");
+  }
+}
+
+#[test]
+fn applies_ignore_policy_on_tarski_toml_save_and_reloads_when_tarski_toml_is_watched() {
+  let mut out = Vec::new();
+  let (mut server, _) = init_gitignore_server(&mut out);
+  out.clear();
+
+  let policy_uri = "file:///C:/repo/tarski.toml";
+  let disabled_policy = format!("{POLICY}use_gitignore = false\n");
+  server.handle_message(&make_did_open_message(policy_uri, &disabled_policy), &mut out);
+  out.clear();
+  send_did_save(&mut server, policy_uri, &mut out);
+  assert!(
+    !server.session.is_ignored_path(&tarski_core::diagnostics::RepoPath::new("generated/foo.rs")),
+    "saving open tarski.toml with use_gitignore = false must apply SkipGitignore on session"
+  );
+
+  let (skip_loader, _) = StaticVfsLoader::new(RepoVfs::from_utf8_memory([
+    ("tarski.toml", disabled_policy.as_str()),
+    (".gitignore", "*.log\n"),
+  ]));
+  let mut skip_server = LspServer::new(Path::new(r"\\?\C:\repo"), Box::new(skip_loader));
+  skip_server.handle_message(
+    &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "rootUri": "file:///C:/repo" } }),
+    &mut out,
+  );
+  let extra_uri = "file:///C:/repo/src/new_untracked.rs";
+  skip_server.handle_message(&make_did_open_message(extra_uri, "pub fn ok() {}\n"), &mut out);
+  send_did_save(&mut skip_server, extra_uri, &mut out);
+  assert!(
+    !skip_server.session.is_ignored_path(&tarski_core::diagnostics::RepoPath::new("app.log")),
+    "saving a non-manifest file must preserve loaded ignore_policy"
+  );
+  assert!(
+    skip_server
+      .session
+      .base_vfs()
+      .is_file(&tarski_core::diagnostics::RepoPath::new("src/new_untracked.rs")),
+    "saving an open non-ignored file must overlay it onto reloaded base_vfs"
+  );
+
+  let (toml_ignored_loader, toml_ignored_loads) =
+    StaticVfsLoader::new(RepoVfs::from_utf8_memory([(".gitignore", "*.toml\n")]));
+  let mut toml_ignored_server =
+    LspServer::new(Path::new(r"\\?\C:\repo"), Box::new(toml_ignored_loader));
+  toml_ignored_server.handle_message(
+    &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "rootUri": "file:///C:/repo" } }),
+    &mut out,
+  );
+  toml_ignored_server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "workspace/didChangeWatchedFiles",
+      "params": { "changes": [{ "uri": "file:///C:/repo/tarski.toml", "type": 1 }] }
+    }),
+    &mut out,
+  );
+  assert_eq!(
+    toml_ignored_loads.get(),
+    2,
+    "creating tarski.toml must still trigger reload even when .gitignore matches *.toml"
+  );
+}
+
+#[test]
+fn reloads_on_ignored_manifest_or_nested_gitignore_save_without_promoting_untracked_files() {
+  let mut out = Vec::new();
+  let (loader, loads) = StaticVfsLoader::new(RepoVfs::from_utf8_memory([(
+    ".gitignore",
+    "dist/*\n!dist/keep.rs\n*.toml\n",
+  )]));
+  let mut server = LspServer::new(Path::new(r"\\?\C:\repo"), Box::new(loader));
+  server.handle_message(
+    &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "rootUri": "file:///C:/repo" } }),
+    &mut out,
+  );
+  out.clear();
+
+  let nested_gitignore_uri = "file:///C:/repo/dist/.gitignore";
+  server.handle_message(&make_did_open_message(nested_gitignore_uri, "!keep.rs\n"), &mut out);
+  out.clear();
+  send_did_save(&mut server, nested_gitignore_uri, &mut out);
+  assert_eq!(loads.get(), 2, "saving ignored nested .gitignore must trigger workspace reload");
+  assert!(
+    !server.session.base_vfs().is_file(&tarski_core::diagnostics::RepoPath::new("dist/.gitignore")),
+    "saving ignored nested .gitignore must not promote it into base_vfs as tracked"
+  );
+
+  let policy_uri = "file:///C:/repo/tarski.toml";
+  let disabled_policy = format!("{POLICY}use_gitignore = false\n");
+  server.handle_message(&make_did_open_message(policy_uri, &disabled_policy), &mut out);
+  out.clear();
+  send_did_save(&mut server, policy_uri, &mut out);
+  assert_eq!(loads.get(), 3, "saving ignored tarski.toml with policy toggle must trigger reload");
+  assert!(
+    !server.session.is_ignored_path(&tarski_core::diagnostics::RepoPath::new("dist/drop.rs"))
+  );
+  assert!(
+    server.session.base_vfs().is_file(&tarski_core::diagnostics::RepoPath::new("tarski.toml"))
+  );
+
+  server.handle_message(
+    &json!({
+      "jsonrpc": "2.0",
+      "method": "textDocument/didSave",
+      "params": {
+        "textDocument": { "uri": "file:///C:/repo/.venv/.gitignore" },
+        "text": "*.log\n"
+      }
+    }),
+    &mut out,
+  );
+  assert_eq!(loads.get(), 3, "didSave on .gitignore inside IGNORED_WALK_DIRS must never reload");
+}

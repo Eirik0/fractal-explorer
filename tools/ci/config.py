@@ -32,6 +32,11 @@ from tools.ci.validate import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_CONFIG_PATH = REPO_ROOT / ".github" / "ci.toml"
+RUST_TOOLCHAIN_PATH = "rust-toolchain.toml"
+RUST_STABLE_TOOLCHAIN_ENV = "RUST_STABLE_TOOLCHAIN"
+RUST_STABLE_TOOLCHAIN_EXPRESSION = f"${{{{ env.{RUST_STABLE_TOOLCHAIN_ENV} }}}}"
+SETUP_RUST_ACTION = "$/.github/actions/setup-rust"
+SETUP_TARSKI_ACTION = "$/.github/actions/setup-tarski"
 
 VALID_JOB_TIERS = frozenset({"check", "deep", "mutants"})
 RESERVED_WORKFLOW_JOB_IDS = frozenset({"determine-which-jobs", "ci-gate"})
@@ -54,7 +59,7 @@ ALLOWED_JOB_KEYS = frozenset(
   }
 )
 ALLOWED_LANE_KEYS = frozenset(
-  {"checks", "emoji", "env", "id", "needs", "pr_only", "runners", "timeout_minutes"}
+  {"checks", "emoji", "env", "id", "needs", "pr_only", "runners", "shards", "timeout_minutes"}
 )
 ALLOWED_CACHE_WARM_KEYS = frozenset({"branches", "env", "jobs", "name", "paths"})
 ALLOWED_CACHE_WARM_JOB_KEYS = frozenset(
@@ -101,7 +106,8 @@ def parse_config(
     load_toml_object(raw_toml), resolved_dir, config_name, resolved_root
   )
   targets = load_project_targets(resolved_root, project_toml)
-  context = _build_parse_context(raw, targets, resolved_root)
+  rust_toolchain = _load_rust_toolchain(resolved_root)
+  context = _build_parse_context(raw, targets, resolved_root, rust_toolchain)
 
   always_trigger = tuple(cast("list[str]", raw["always_trigger_paths"]))
   for pattern in always_trigger:
@@ -124,7 +130,7 @@ def parse_config(
   lanes = tuple(_parse_lane(entry, known_runners) for entry in raw_lanes)
 
   cache_warm = _parse_cache_warm(raw.get("cache_warm"), known_runners, context)
-  raw_env = dict(cast("dict[str, str]", raw["env"]))
+  raw_env = _resolve_env(raw, rust_toolchain, config_name)
 
   _check_unused_context_entries(context, config_name)
   producers = validate_jobs_and_tools(jobs, targets)
@@ -143,6 +149,13 @@ def parse_config(
     lanes=lanes,
     cache_warm=cache_warm,
   )
+
+
+@dataclasses.dataclass(frozen=True)
+class _RustToolchainSpec:
+  channel: str
+  components: tuple[str, ...] = ()
+  targets: tuple[str, ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -201,15 +214,74 @@ def _merge_included_tables(
   return merged, tuple(included_paths)
 
 
+def _load_rust_toolchain(repo_root: Path) -> _RustToolchainSpec | None:
+  toolchain_path = repo_root / RUST_TOOLCHAIN_PATH
+  if not toolchain_path.is_file():
+    return None
+  raw = load_toml_object(toolchain_path.read_text(encoding="utf-8"))
+  section = raw.get("toolchain")
+  table = cast("dict[str, object]", section) if isinstance(section, dict) else None
+  if table is None:
+    message = f"{RUST_TOOLCHAIN_PATH} must declare a [toolchain] table"
+    raise ValueError(message)
+  channel = table.get("channel")
+  if not isinstance(channel, str) or not channel.strip():
+    message = f"{RUST_TOOLCHAIN_PATH} [toolchain].channel must be a non-empty string"
+    raise ValueError(message)
+  return _RustToolchainSpec(
+    channel=channel.strip(),
+    components=_parse_rust_toolchain_list(table, "components"),
+    targets=_parse_rust_toolchain_list(table, "targets"),
+  )
+
+
+def _parse_rust_toolchain_list(table: dict[str, object], field: str) -> tuple[str, ...]:
+  raw_items = table.get(field)
+  if raw_items is None:
+    return ()
+  items = cast("list[object]", raw_items) if isinstance(raw_items, list) else None
+  if items is None:
+    message = f"{RUST_TOOLCHAIN_PATH} [toolchain].{field} must be a list of non-empty strings"
+    raise ValueError(message)
+  entries: list[str] = []
+  for item in items:
+    if not isinstance(item, str) or not item.strip():
+      message = f"{RUST_TOOLCHAIN_PATH} [toolchain].{field} must be a list of non-empty strings"
+      raise ValueError(message)
+    cleaned = item.strip()
+    if cleaned not in entries:
+      entries.append(cleaned)
+  return tuple(entries)
+
+
+def _resolve_env(
+  raw: dict[str, object],
+  rust_toolchain: _RustToolchainSpec | None,
+  config_name: str,
+) -> dict[str, str]:
+  env_map = dict(cast("dict[str, str]", raw["env"]))
+  if RUST_STABLE_TOOLCHAIN_ENV in env_map:
+    message = (
+      f"{config_name} must not declare env.{RUST_STABLE_TOOLCHAIN_ENV}; "
+      f"it is projected automatically from {RUST_TOOLCHAIN_PATH}"
+    )
+    raise ValueError(message)
+  if rust_toolchain is not None:
+    env_map[RUST_STABLE_TOOLCHAIN_ENV] = rust_toolchain.channel
+    return dict(sorted(env_map.items()))
+  return env_map
+
+
 def _build_parse_context(
   raw: dict[str, object],
   targets: dict[str, TargetNode],
   repo_root: Path,
+  rust_toolchain: _RustToolchainSpec | None,
 ) -> _ParseContext:
   raw_toolchains = cast("dict[str, dict[str, object]]", raw["toolchains"])
   raw_groups = cast("dict[str, list[str]]", raw.get("path_groups", {}))
   return _ParseContext(
-    toolchains=_parse_toolchain_definitions(raw_toolchains, repo_root),
+    toolchains=_parse_toolchain_definitions(raw_toolchains, repo_root, rust_toolchain),
     used_toolchains=set(),
     path_groups={name: tuple(entries) for name, entries in raw_groups.items()},
     used_groups=set(),
@@ -221,18 +293,75 @@ def _build_parse_context(
 def _parse_toolchain_definitions(
   raw_toolchains: dict[str, dict[str, object]],
   repo_root: Path,
+  rust_toolchain: _RustToolchainSpec | None,
 ) -> dict[str, ToolchainSpec]:
   definitions: dict[str, ToolchainSpec] = {}
   for key, entry in raw_toolchains.items():
     uses = str(entry["uses"])
     _validate_action_uses(f"Toolchain '{key}'", uses, repo_root)
     raw_with = cast("dict[str, str]", entry.get("with", {}))
+    with_args = _project_rust_toolchain_args(key, uses, dict(raw_with), rust_toolchain)
     raw_comment = entry.get("comment")
     comment = str(raw_comment) if raw_comment is not None else None
     definitions[key] = ToolchainSpec(
-      id=key, name=str(entry["name"]), uses=uses, with_args=dict(raw_with), comment=comment
+      id=key, name=str(entry["name"]), uses=uses, with_args=with_args, comment=comment
     )
   return definitions
+
+
+def _project_rust_toolchain_args(
+  key: str,
+  uses: str,
+  with_args: dict[str, str],
+  rust_toolchain: _RustToolchainSpec | None,
+) -> dict[str, str]:
+  if uses == SETUP_RUST_ACTION and not with_args.get("toolchain", "").strip():
+    if rust_toolchain is None:
+      message = (
+        f"Toolchain '{key}' uses '{uses}' without explicit 'toolchain', "
+        f"but {RUST_TOOLCHAIN_PATH} is missing"
+      )
+      raise ValueError(message)
+    projected: dict[str, str] = {"toolchain": RUST_STABLE_TOOLCHAIN_EXPRESSION}
+    merged_components = _merge_csv_entries(
+      with_args.get("components", ""), rust_toolchain.components
+    )
+    if merged_components:
+      projected["components"] = merged_components
+    merged_targets = _merge_csv_entries(with_args.get("targets", ""), rust_toolchain.targets)
+    if merged_targets:
+      projected["targets"] = merged_targets
+    extra_args = {
+      arg_key: arg_value
+      for arg_key, arg_value in with_args.items()
+      if arg_key not in {"toolchain", "components", "targets"}
+    }
+    return {**projected, **extra_args}
+  if (
+    uses == SETUP_TARSKI_ACTION
+    and with_args.get("mode", "restore") != "save"
+    and not with_args.get("toolchain", "").strip()
+  ):
+    if rust_toolchain is None:
+      message = (
+        f"Toolchain '{key}' uses '{uses}' without explicit 'toolchain', "
+        f"but {RUST_TOOLCHAIN_PATH} is missing"
+      )
+      raise ValueError(message)
+    extra_args = {
+      arg_key: arg_value for arg_key, arg_value in with_args.items() if arg_key != "toolchain"
+    }
+    return {"toolchain": RUST_STABLE_TOOLCHAIN_EXPRESSION, **extra_args}
+  return with_args
+
+
+def _merge_csv_entries(explicit_csv: str, default_items: tuple[str, ...]) -> str:
+  merged: list[str] = []
+  for item in (*explicit_csv.split(","), *default_items):
+    cleaned = item.strip()
+    if cleaned and cleaned not in merged:
+      merged.append(cleaned)
+  return ",".join(merged)
 
 
 def _parse_matrix_os(raw_matrix: list[dict[str, str]]) -> tuple[MatrixOs, ...]:
@@ -379,7 +508,13 @@ def _parse_lane(raw_lane: dict[str, object], known_runners: set[str]) -> LaneSpe
 
   runners = _parse_unique_items(f"Lane '{lane_id}'", raw_lane, "runners", known_runners)
   checks = _parse_unique_items(f"Lane '{lane_id}'", raw_lane, "checks")
-  timeout = _parse_positive_timeout(f"Lane '{lane_id}'", raw_lane.get("timeout_minutes"))
+  timeout = _parse_positive_int(
+    f"Lane '{lane_id}'",
+    "timeout_minutes",
+    raw_lane.get("timeout_minutes"),
+    DEFAULT_JOB_TIMEOUT_MINUTES,
+  )
+  shards = _parse_positive_int(f"Lane '{lane_id}'", "shards", raw_lane.get("shards"), 1)
   return LaneSpec(
     id=lane_id,
     emoji=str(raw_lane["emoji"]),
@@ -388,6 +523,7 @@ def _parse_lane(raw_lane: dict[str, object], known_runners: set[str]) -> LaneSpe
     needs=tuple(cast("list[str]", raw_lane.get("needs", []))),
     timeout_minutes=timeout,
     pr_only=bool(raw_lane.get("pr_only", False)),
+    shards=shards,
     env=_parse_env_mapping(f"Lane '{lane_id}'", raw_lane.get("env")),
   )
 
@@ -438,7 +574,12 @@ def _parse_cache_warm_job(
     raise ValueError(message)
 
   runners = _parse_unique_items(f"cache_warm job '{job_id}'", raw_job, "runners", known_runners)
-  timeout = _parse_positive_timeout(f"cache_warm job '{job_id}'", raw_job.get("timeout_minutes"))
+  timeout = _parse_positive_int(
+    f"cache_warm job '{job_id}'",
+    "timeout_minutes",
+    raw_job.get("timeout_minutes"),
+    DEFAULT_JOB_TIMEOUT_MINUTES,
+  )
   raw_toolchains = cast("list[str]", raw_job.get("toolchains", []))
   raw_caches = cast("list[dict[str, object]]", raw_job.get("caches", []))
   return CacheWarmJobSpec(
@@ -538,12 +679,17 @@ def _parse_unique_items(
   return tuple(raw_items)
 
 
-def _parse_positive_timeout(owner_label: str, raw_timeout: object) -> int:
-  timeout = DEFAULT_JOB_TIMEOUT_MINUTES if raw_timeout is None else raw_timeout
-  if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
-    message = f"{owner_label} timeout_minutes must be a positive integer (got {timeout!r})"
+def _parse_positive_int(
+  owner_label: str,
+  field_name: str,
+  raw_value: object,
+  default: int,
+) -> int:
+  value = default if raw_value is None else raw_value
+  if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    message = f"{owner_label} {field_name} must be a positive integer (got {value!r})"
     raise ValueError(message)
-  return timeout
+  return value
 
 
 def _parse_env_mapping(owner_label: str, raw_env: object) -> dict[str, str]:

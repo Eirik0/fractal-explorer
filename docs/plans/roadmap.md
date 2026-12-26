@@ -41,6 +41,16 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
       `env_var`, `bin_path`, `bin_path_windows`). Omit/delete this item if `tarski` extracts to
       standalone `mise`-installed releases first.
 
+- [ ] **Expand `proptest` property suites across `tools/tarski/` parsers and codecs:** Extend
+      `tools/tarski/`'s `[dev-dependencies]` `proptest` coverage beyond
+      `tools/tarski/crates/tarski_core/src/vfs/gitignore.rs` to the remaining hand-written parsers
+      and byte/UTF-16 codecs (`tools/tarski/crates/tarski_core/src/lang/css/parser.rs`,
+      `tools/tarski/crates/tarski_core/src/lang/html/parser.rs`,
+      `tools/tarski/crates/tarski_core/src/rules/text_fix.rs`,
+      `tools/tarski/crates/tarski_lsp/src/session.rs` UTF-8 <-> UTF-16 & `apply_content_change`, and
+      `tools/tarski/crates/tarski_lsp/src/transport.rs`), keeping every suite bounded under
+      `prop-case-bound` and `test-prop-tail-band`.
+
 ---
 
 ## Phase 4 — Rotational Camera, Rich Navigation, HUD/Status Bars, & Cost Stealing

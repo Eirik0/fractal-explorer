@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 
 use tarski_core::config::load_config_from_vfs;
 use tarski_core::diagnostics::TarskiError;
-use tarski_core::vfs::{RepoVfs, scan_empty_dirs_on_disk};
+use tarski_core::vfs::{IgnorePolicy, RepoVfs, scan_empty_dirs_on_disk};
 use tarski_lsp::server::{LspServer, VfsLoader};
 
-use crate::repo_io::discover_repo_files;
+use crate::repo_io::{discover_repo_files, peek_ignore_policy_on_disk};
 
 pub(crate) fn run_lsp_stdio(
   repo_root: &Path,
@@ -27,10 +27,15 @@ struct DiskVfsLoader;
 
 impl VfsLoader for DiskVfsLoader {
   fn load_vfs(&mut self, repo_root: &Path) -> Result<RepoVfs, TarskiError> {
-    let files = discover_repo_files(repo_root)?;
+    let ignore_policy = peek_ignore_policy_on_disk(repo_root);
+    let files = discover_repo_files(repo_root, ignore_policy)?;
     let vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
     let empty_dirs = match load_config_from_vfs(&vfs) {
-      Ok(config) => scan_empty_dirs_on_disk(repo_root, &config.topology.checked_dir_roots)?,
+      Ok(config) => scan_empty_dirs_on_disk(
+        repo_root,
+        &config.topology.checked_dir_roots,
+        IgnorePolicy::from_use_gitignore(config.general.use_gitignore),
+      )?,
       Err(TarskiError::Parse { .. }) => Vec::new(),
       Err(error) => return Err(error),
     };

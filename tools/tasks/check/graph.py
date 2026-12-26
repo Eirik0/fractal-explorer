@@ -380,6 +380,7 @@ def _resolve_ci_generator_inputs(config: CiConfig, all_files: tuple[str, ...]) -
     *config.always_trigger_paths,
     ".github/workflows/**",
     "pyproject.toml",
+    "rust-toolchain.toml",
     "uv.lock",
   )
   return tuple(sorted(set(detect.match_files(ci_patterns, all_files))))

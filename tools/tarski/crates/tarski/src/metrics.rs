@@ -20,7 +20,7 @@ use tarski_core::config::{
 use tarski_core::diagnostics::{RepoPath, TarskiError, normalize_relative_path};
 use tarski_core::rules::{has_cfg_test_attributes, is_test_like_path, item_is_cfg_test};
 use tarski_core::topology::collect_static_import_pairs;
-use tarski_core::vfs::RepoVfs;
+use tarski_core::vfs::{IgnorePolicy, RepoVfs};
 
 use crate::repo_io::{discover_repo_files, run_git_stdout};
 
@@ -35,7 +35,8 @@ type LargeModuleRow = (usize, RepoPath);
 type CoChangeRow = (usize, RepoPath, RepoPath);
 
 pub(crate) fn run_metrics(repo_root: &Path, config: &TarskiConfig) -> Result<String, TarskiError> {
-  let files = discover_repo_files(repo_root)?;
+  let ignore_policy = IgnorePolicy::from_use_gitignore(config.general.use_gitignore);
+  let files = discover_repo_files(repo_root, ignore_policy)?;
   let vfs = RepoVfs::from_disk_paths(repo_root, &files)?;
   let live_files: BTreeSet<&RepoPath> = files.iter().collect();
   let static_pairs = collect_static_import_pairs(&vfs);

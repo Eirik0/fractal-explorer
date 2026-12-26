@@ -21,25 +21,39 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock`, `deny.toml`, and
   `Path::new` across analyzers, zero `Deref`/blanket `From<&str>`/`PartialEq<str>`, `is_file`/
   `read_bytes`/`read_utf8` and single-file entrypoints `check_file`, `fix_file_in_vfs`,
   `resolve_proof_links_in_file`, and `select_non_overlapping_edits` take `&RepoPath` directly, and
-  `find_file(&str) -> Option<&RepoPath>` resolves raw repo-relative probes without allocating),
-  `TarskiError`, `config/naming.rs` (single-tier `[naming]` with `allowed_compounds`,
-  `allowed_directories`, and monotonic additive `[[naming.scoped]]` validated against
-  `string | string[]` replacement hints), `config/waivers.rs` (`waivers_path` / `stale-waiver` /
-  `WaiverMap`), `TarskiConfig::{is_policy_manifest, is_policy_or_waiver_manifest}`, semantic
-  `WatchedInputs` (`watched_inputs`), and sole public verification entrypoints (`check_vfs`,
-  `check_vfs_raw`, `check_vfs_domains`, `check_file`, `fix_vfs_domains`, `fix_file_in_vfs`)
-  returning `Diagnostic` records with optional UTF-8 `ByteSpan` highlights and non-overlapping
-  `TextEdit` records.
+  `find_file(&str) -> Option<&RepoPath>` resolves raw repo-relative probes without allocating, and
+  `[general].use_gitignore` (default `true`, parsed solely in `config.rs` via `peek_ignore_policy`
+  and injected as `IgnorePolicy` into `vfs.rs` disk walkers and standalone `IgnoreMatcher::from_vfs`
+  rather than stored on `RepoVfs`) drives a zero-dependency ASCII `fnmatch` `.gitignore` matcher in
+  `vfs/gitignore.rs` wrapped by `vfs::IgnoreMatcher` (`matches_rule` + snapshot-scoped
+  `is_ignored_in` enforcing Git tracked-file precedence while always pruning `.git` and
+  `IGNORED_WALK_DIRS` via `is_ignored_walk_path`), `TarskiError`, `config/naming.rs` (single-tier
+  `[naming]` with `allowed_compounds`, `allowed_directories`, and monotonic additive
+  `[[naming.scoped]]` validated against `string | string[]` replacement hints), `config/waivers.rs`
+  (`waivers_path` / `stale-waiver` / `WaiverMap`),
+  `TarskiConfig::{is_policy_manifest, is_policy_or_waiver_manifest}`, semantic `WatchedInputs`
+  (`watched_inputs`, including `**/.gitignore` when `use_gitignore = true`), and sole public
+  verification entrypoints (`check_vfs`, `check_vfs_raw`, `check_vfs_domains`, `check_file`,
+  `fix_vfs_domains`, `fix_file_in_vfs`) returning `Diagnostic` records with optional UTF-8
+  `ByteSpan` highlights and non-overlapping `TextEdit` records (keeping `check_file` and
+  `check_vfs_raw` in 100% parity over files present in `RepoVfs` while skipping absent paths).
 - **`tarski_lsp` (`tools/tarski/crates/tarski_lsp/`):** Zero-dependency JSON-RPC 2.0
   `Content-Length` `stdio` Language Server (`LspServer`, `transport`, `uri`, `WorkspaceSession`,
-  `OpenDocumentState`, and `DocumentSnapshot`) combining `RepoVfs::with_overlay(...)`, exact UTF-8
-  <-> UTF-16 range translation, `publishDiagnostics` (scoping open-document diagnostics strictly to
-  `open_documents`, evaluating Rust, TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and
-  dictionaries synchronously on `didOpen`/`didChange`/`didSave` with zero `.venv` or subprocess
-  dependency, patching tracked files `O(1)` in memory on `didSave` while refreshing peer open
-  buffers, and advertising `tarski_core::watched_inputs`-derived `experimental.watchGlobs` +
-  `experimental.ignoredDirs` at `initialize`), `quickfix` + `source.fixAll.tarski` CodeActions, and
-  clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s.
+  `OpenDocumentState`, and `DocumentSnapshot`) combining `RepoVfs::with_overlay(...)`,
+  `IgnoreMatcher` derived from `base_vfs`'s `tarski.toml`, exact UTF-8 <-> UTF-16 range translation,
+  `publishDiagnostics` (scoping open-document diagnostics strictly to `open_documents`,
+  short-circuiting `IGNORED_WALK_DIRS` and untracked `.gitignore` paths via
+  `WorkspaceSession::is_ignored_path` while keeping dynamically `.gitignore`-ignored tabs synced
+  through incremental `didChange`/`didSave` edits, honoring Git tracked-file precedence for files
+  already tracked in `base_vfs`, skipping full disk reloads on `workspace/didChangeWatchedFiles`
+  when `WorkspaceSession::should_reload_on_watched_path` is `false` for every `FileEvent`,
+  evaluating Rust, TypeScript, Python, CSS, HTML, TOML, JSON/JSONC, Markdown, and dictionaries
+  synchronously on `didOpen`/`didChange`/`didSave` with zero `.venv` or subprocess dependency,
+  patching tracked files `O(1)` in memory on `didSave` while reloading `WorkspaceSession` via
+  `apply_reloaded_vfs_after_save` on active `.gitignore` or `use_gitignore` policy saves and
+  refreshing peer open buffers, and advertising `tarski_core::watched_inputs`-derived
+  `experimental.watchGlobs` + `experimental.ignoredDirs` at `initialize`), `quickfix` +
+  `source.fixAll.tarski` CodeActions, and clickable `<id>#<slug>` `proof-ref:` `DocumentLink`s.
 - **`tarski` (`tools/tarski/crates/tarski/`):** Single `[[bin]]` host exposing `check`
   (`--domain=<all|topology|proofs|rust|ts|python|css|html>[,...]`,
   `--format=human|agent-jsonl|github` with automatic `github` annotation output under
@@ -49,11 +63,15 @@ workspace (`#![forbid(unsafe_code)]`, own `Cargo.lock`, `deny.toml`, and
   `manifest_constants` scalar dotted keys validated by `manifest_freshness`), `metrics`, and
   `digest`.
 - **`tools/vscode-tarski/` & `tools/tasks/package_vsix.py`:** Zero-dependency VS Code client
-  (`vscode.d.ts` + `editor_host.ts` `EditorHost` seam, `tarski.enable` / `serverPath` / `trace`)
-  spawning an isolated shadow copy of the prebuilt `tarski` binary (preventing Windows `LNK1104`
-  locks during `S0` rebuilds, hot-reloading on binary updates, and standing by quietly when unbuilt
-  without invoking `cargo`), packaged and installed locally via `just package-vsix` /
-  `just install-vsix` and verified across 3 OSes via `just check-tests-vsix`.
+  (`vscode.d.ts` + `editor_host.ts` `EditorHost` seam, `tarski.enable` / `serverPath` / `trace`,
+  filtering `experimental.ignoredDirs` across file watchers and open/change/save/close/CodeAction/
+  DocumentLink requests so `.venv`/`node_modules`/`target` buffers never cross JSON-RPC, and
+  forwarding debounced bounded LSP `FileEvent[]` URIs capped at 64 with `{ changes: [] }` overflow
+  fallback for server-side `.gitignore` filtering) spawning an isolated shadow copy of the prebuilt
+  `tarski` binary (preventing Windows `LNK1104` locks during `S0` rebuilds, hot-reloading on binary
+  updates, and standing by quietly when unbuilt without invoking `cargo`), packaged and installed
+  locally via `just package-vsix` / `just install-vsix` and verified across 3 OSes via
+  `just check-tests-vsix`.
 
 ## Core `check_vfs_raw` + `check_file` + `ByteSpan` / `TextEdit` Invariants
 

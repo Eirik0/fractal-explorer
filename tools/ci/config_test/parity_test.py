@@ -1,14 +1,11 @@
 """Live-repository 4-way toolchain, lockfile, cache-warm, and action SHA-pinning parity tests."""
 
-import os
-import shutil
-import subprocess
 from pathlib import Path
 from typing import cast
 
 import pytest
 
-from tools.ci import config, decoders
+from tools.ci import config, decoders, generator
 
 
 REQUIRED_MISE_PLATFORMS = ("linux-arm64", "linux-x64", "macos-arm64", "windows-x64")
@@ -79,125 +76,152 @@ def _index_mise_lock(lock_path: Path) -> dict[str, dict[str, object]]:
   return {str(entry["backend"]): entry for entries in raw_tools.values() for entry in entries}
 
 
-def _find_bash_binary() -> str | None:
-  if os.name != "nt":
-    return shutil.which("bash")
-  roots: list[Path] = []
-  git_exe = shutil.which("git")
-  if git_exe is not None:
-    roots.extend(Path(git_exe).resolve().parents)
-  exec_process = subprocess.run(["git", "--exec-path"], check=False, capture_output=True, text=True)
-  if exec_process.returncode == 0 and exec_process.stdout.strip():
-    roots.extend(Path(exec_process.stdout.strip()).resolve().parents)
-  for parent in roots:
-    for relative_path in ("bin/bash.exe", "usr/bin/bash.exe"):
-      candidate = parent / relative_path
-      if candidate.is_file():
-        return str(candidate)
-  return None
-
-
-def _extract_setup_rust_resolve_script(action_text: str) -> str:
-  marker = "      run: |\n"
-  start = action_text.index(marker) + len(marker)
-  lines: list[str] = []
-  for raw_line in action_text[start:].splitlines():
-    if raw_line.startswith("        "):
-      lines.append(raw_line.removeprefix("        "))
-    elif raw_line.strip():
-      break
-  return "\n".join(lines) + "\n"
-
-
 @pytest.mark.live_repo
-def test_setup_rust_action_resolves_single_and_multiline_rust_toolchain_toml(
+def test_setup_rust_action_is_declarative_and_projects_rust_toolchain_toml(
   tmp_path: Path,
 ) -> None:
-  bash_bin = _find_bash_binary()
-  assert bash_bin is not None
-  action_text = (config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml").read_text(
-    encoding="utf-8"
+  setup_rust_text = (
+    config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml"
+  ).read_text(encoding="utf-8")
+  assert "rust-toolchain.toml" not in setup_rust_text
+  assert "shell: bash" not in setup_rust_text
+  assert "steps.resolve" not in setup_rust_text
+  expected_toolchain_input = (
+    "  toolchain:\n    description: Rust toolchain channel or pinned date\n    required: true\n"
   )
-  script = _extract_setup_rust_resolve_script(action_text)
+  assert expected_toolchain_input in setup_rust_text
+  assert "toolchain: ${{ inputs.toolchain }}" in setup_rust_text
+  assert "components: ${{ inputs.components }}" in setup_rust_text
+  assert "targets: ${{ inputs.targets }}" in setup_rust_text
+  assert "RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}" in setup_rust_text
 
-  rust_toolchain = decoders.load_toml_object(
-    (config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
-  )
-  toolchain_table = cast("dict[str, object]", rust_toolchain["toolchain"])
-  expected_channel = str(toolchain_table["channel"])
+  setup_tarski_text = (
+    config.REPO_ROOT / ".github" / "actions" / "setup-tarski" / "action.yaml"
+  ).read_text(encoding="utf-8")
+  assert "toolchain: ${{ inputs.toolchain }}" in setup_tarski_text
+  assert "RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}" in setup_tarski_text
+  assert "TARSKI_MODE: ${{ inputs.mode }}" in setup_tarski_text
+  assert "TARSKI_TOOLCHAIN: ${{ inputs.toolchain }}" in setup_tarski_text
+  assert "components:" not in setup_tarski_text
+  assert "targets:" not in setup_tarski_text
 
-  live_out = tmp_path / "live_out.txt"
-  live_result = subprocess.run(
-    [bash_bin, "-c", script],
-    cwd=config.REPO_ROOT,
-    env={
-      **os.environ,
-      "INPUT_TOOLCHAIN": "",
-      "INPUT_COMPONENTS": "rustfmt",
-      "INPUT_TARGETS": "",
-      "GITHUB_OUTPUT": str(live_out),
-    },
-    check=False,
-    capture_output=True,
-    text=True,
-  )
-  assert live_result.returncode == 0, live_result.stderr
-  assert live_out.read_text(encoding="utf-8").splitlines() == [
-    f"toolchain={expected_channel}",
-    "components=rustfmt,clippy",
-    "targets=wasm32-unknown-unknown",
-  ]
-
-  nightly_out = tmp_path / "nightly_out.txt"
-  nightly_result = subprocess.run(
-    [bash_bin, "-c", script],
-    cwd=config.REPO_ROOT,
-    env={
-      **os.environ,
-      "INPUT_TOOLCHAIN": "nightly-2026-12-03",
-      "INPUT_COMPONENTS": "miri,rust-src",
-      "INPUT_TARGETS": "wasm32-unknown-unknown",
-      "GITHUB_OUTPUT": str(nightly_out),
-    },
-    check=False,
-    capture_output=True,
-    text=True,
-  )
-  assert nightly_result.returncode == 0, nightly_result.stderr
-  assert nightly_out.read_text(encoding="utf-8").splitlines() == [
-    "toolchain=nightly-2026-12-03",
-    "components=miri,rust-src",
-    "targets=wasm32-unknown-unknown",
-  ]
-
-  multi_dir = tmp_path / "multiline"
-  multi_dir.mkdir()
-  (multi_dir / "rust-toolchain.toml").write_text(
-    '[toolchain]\nchannel = "1.100.1"\ncomponents = [\n  "clippy",\n  "miri",\n]\n'
+  for action in ("setup-rust", "setup-tarski"):
+    action_dir = tmp_path / ".github" / "actions" / action
+    action_dir.mkdir(parents=True)
+    (action_dir / "action.yaml").write_text(f"name: {action}\n", encoding="utf-8")
+  (tmp_path / ".github" / "ci.toml").write_text("", encoding="utf-8")
+  (tmp_path / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+  (tmp_path / "rust-toolchain.toml").write_text(
+    '[toolchain]\nchannel = "1.100.1"\ncomponents = [\n  "clippy",\n  "rustfmt",\n]\n'
     'targets = [\n  "wasm32-unknown-unknown",\n]\n',
     encoding="utf-8",
   )
-  multi_out = tmp_path / "multi_out.txt"
-  multi_result = subprocess.run(
-    [bash_bin, "-c", script],
-    cwd=multi_dir,
-    env={
-      **os.environ,
-      "INPUT_TOOLCHAIN": "",
-      "INPUT_COMPONENTS": "",
-      "INPUT_TARGETS": "",
-      "GITHUB_OUTPUT": str(multi_out),
-    },
-    check=False,
-    capture_output=True,
-    text=True,
+  parsed = config.parse_config(
+    """
+name = "Projection CI"
+always_trigger_paths = [".github/ci.toml"]
+
+[env]
+CARGO_TERM_COLOR = "always"
+
+[toolchains.rust]
+name = "Setup Rust"
+uses = "$/.github/actions/setup-rust"
+
+[toolchains.rust-extra]
+name = "Setup Rust Extra"
+uses = "$/.github/actions/setup-rust"
+with = { components = "llvm-tools-preview", cache = "false" }
+
+[toolchains.rust-nightly]
+name = "Setup Nightly"
+uses = "$/.github/actions/setup-rust"
+with = { toolchain = "nightly-2026-12-03", components = "miri", cache = "false" }
+
+[toolchains.warm-tarski]
+name = "Warm tarski"
+uses = "$/.github/actions/setup-tarski"
+with = { toolchain = "", save-cargo-cache = "true" }
+
+[[matrix_os]]
+name = "ubuntu"
+os = "ubuntu-latest"
+
+[[jobs]]
+id = "check-s0"
+emoji = "🏛️"
+toolchains = ["rust", "rust-extra", "rust-nightly"]
+produces_tool = "tarski"
+paths = ["Cargo.toml"]
+step_name = "S0"
+run = ["echo ok"]
+
+[[jobs]]
+id = "check-consumer"
+emoji = "📏"
+tool_deps = ["tarski"]
+paths = ["Cargo.toml"]
+step_name = "Consumer"
+run = ["echo ok"]
+
+[[lanes]]
+id = "s0-tarski"
+emoji = "🏛️"
+runners = ["ubuntu"]
+checks = ["check-s0"]
+
+[[lanes]]
+id = "tarski"
+emoji = "🧭"
+runners = ["ubuntu"]
+checks = ["check-consumer"]
+
+[cache_warm]
+name = "Cache Warm"
+branches = ["main"]
+env = ["RUST_STABLE_TOOLCHAIN"]
+paths = ["Cargo.toml", "rust-toolchain.toml"]
+
+[[cache_warm.jobs]]
+id = "warm-tarski"
+emoji = "🍳"
+runners = ["ubuntu"]
+toolchains = ["warm-tarski"]
+""",
+    repo_root=tmp_path,
+    project_toml="",
   )
-  assert multi_result.returncode == 0, multi_result.stderr
-  assert multi_out.read_text(encoding="utf-8").splitlines() == [
-    "toolchain=1.100.1",
-    "components=clippy,miri",
-    "targets=wasm32-unknown-unknown",
-  ]
+  assert parsed.env["RUST_STABLE_TOOLCHAIN"] == "1.100.1"
+  by_id = {toolchain.id: toolchain.with_args for toolchain in parsed.jobs[0].toolchains}
+  assert by_id["rust"] == {
+    "toolchain": "${{ env.RUST_STABLE_TOOLCHAIN }}",
+    "components": "clippy,rustfmt",
+    "targets": "wasm32-unknown-unknown",
+  }
+  assert by_id["rust-extra"] == {
+    "toolchain": "${{ env.RUST_STABLE_TOOLCHAIN }}",
+    "components": "llvm-tools-preview,clippy,rustfmt",
+    "targets": "wasm32-unknown-unknown",
+    "cache": "false",
+  }
+  assert by_id["rust-nightly"] == {
+    "toolchain": "nightly-2026-12-03",
+    "components": "miri",
+    "cache": "false",
+  }
+  rendered_ci = generator.render_workflow(parsed)
+  assert "RUST_STABLE_TOOLCHAIN: 1.100.1\n" in rendered_ci
+  assert (
+    "uses: $/.github/actions/setup-tarski\n        with:\n"
+    "          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}\n" in rendered_ci
+  )
+  rendered_warm = generator.render_cache_warm_workflow(parsed)
+  assert "RUST_STABLE_TOOLCHAIN: 1.100.1\n" in rendered_warm
+  assert (
+    "uses: $/.github/actions/setup-tarski\n        with:\n"
+    "          toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}\n"
+    '          save-cargo-cache: "true"\n' in rendered_warm
+  )
 
 
 @pytest.mark.live_repo
@@ -207,22 +231,9 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
     (config.REPO_ROOT / "rust-toolchain.toml").read_text(encoding="utf-8")
   )
   toolchain_table = cast("dict[str, object]", rust_toolchain["toolchain"])
-  assert _is_exact_semver(str(toolchain_table["channel"]))
+  rust_channel = str(toolchain_table["channel"])
+  assert _is_exact_semver(rust_channel)
   assert "wasm32-unknown-unknown" in cast("list[str]", toolchain_table["targets"])
-
-  setup_rust_text = (
-    config.REPO_ROOT / ".github" / "actions" / "setup-rust" / "action.yaml"
-  ).read_text(encoding="utf-8")
-  expected_toolchain_input = (
-    "  toolchain:\n"
-    "    description: Rust toolchain channel or pinned date (empty inherits rust-toolchain.toml)\n"
-    "    required: false\n"
-    '    default: ""\n'
-  )
-  assert expected_toolchain_input in setup_rust_text
-  assert "toolchain: ${{ steps.resolve.outputs.toolchain }}" in setup_rust_text
-  assert "components: ${{ steps.resolve.outputs.components }}" in setup_rust_text
-  assert "targets: ${{ steps.resolve.outputs.targets }}" in setup_rust_text
 
   mise_config = decoders.load_toml_object(
     (config.REPO_ROOT / "mise.toml").read_text(encoding="utf-8")
@@ -257,6 +268,9 @@ def test_four_way_exact_semver_toolchain_and_lockfile_parity() -> None:
     live_config.env["PYTHON_VERSION"] == mise_tools["core:python"] == release_env["PYTHON_VERSION"]
   )
   assert live_config.env["RUST_NIGHTLY_TOOLCHAIN"] == release_env["RUST_NIGHTLY_TOOLCHAIN"]
+  assert (
+    live_config.env["RUST_STABLE_TOOLCHAIN"] == rust_channel == release_env["RUST_STABLE_TOOLCHAIN"]
+  )
   assert live_config.env["UV_VERSION"] == mise_tools["aqua:astral-sh/uv"]
 
   installed_tools = {
@@ -301,6 +315,7 @@ def test_cache_warm_workflow_toolchain_and_cache_key_parity() -> None:
   cache_warm_env = _extract_top_level_yaml_env(cache_warm_path)
   assert live_config.env["PYTHON_VERSION"] == cache_warm_env["PYTHON_VERSION"]
   assert live_config.env["RUST_NIGHTLY_TOOLCHAIN"] == cache_warm_env["RUST_NIGHTLY_TOOLCHAIN"]
+  assert live_config.env["RUST_STABLE_TOOLCHAIN"] == cache_warm_env["RUST_STABLE_TOOLCHAIN"]
 
   cache_warm_normalized = " ".join(cache_warm_path.read_text(encoding="utf-8").split())
   toolchain_map = {

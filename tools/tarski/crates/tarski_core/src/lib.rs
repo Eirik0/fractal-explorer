@@ -46,7 +46,7 @@ use self::diagnostics::{
   select_non_overlapping_edits,
 };
 pub use self::rules::{CheckDomain, ProofRefLink};
-use self::vfs::{IGNORED_WALK_DIRS, RepoVfs};
+use self::vfs::{GITIGNORE_WATCH_GLOB, IGNORED_WALK_DIRS, RepoVfs};
 
 /// Result of bounded fixed-point `TextEdit` convergence across a `RepoVfs` snapshot.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -65,6 +65,7 @@ pub struct WatchedInputs {
   pub flat_dir_extensions: BTreeSet<(RepoPath, &'static str)>,
   pub tree_roots: BTreeSet<RepoPath>,
   pub workspace_wide_trees: bool,
+  pub workspace_globs: BTreeSet<String>,
   pub target_path_globs: BTreeSet<String>,
   pub tree_filenames: &'static [&'static str],
   pub tree_extensions: Vec<&'static str>,
@@ -262,6 +263,9 @@ pub fn resolve_proof_links_in_file(
   config: &TarskiConfig,
   path: &RepoPath,
 ) -> Result<Vec<ProofRefLink>, TarskiError> {
+  if !vfs.is_file(path) {
+    return Ok(Vec::new());
+  }
   rules::proof_links::resolve_proof_links_in_file(vfs, config, path)
 }
 
@@ -304,12 +308,18 @@ pub fn watched_inputs(config: &TarskiConfig) -> WatchedInputs {
   tree_extensions.sort_unstable();
   tree_extensions.dedup();
 
+  let mut workspace_globs = BTreeSet::new();
+  if general.use_gitignore {
+    workspace_globs.insert(GITIGNORE_WATCH_GLOB.to_owned());
+  }
+
   WatchedInputs {
     exact_files,
     markdown_dirs,
     flat_dir_extensions,
     tree_roots,
     workspace_wide_trees,
+    workspace_globs,
     target_path_globs,
     tree_filenames: topology::TREE_WATCHED_FILENAMES,
     tree_extensions,
@@ -335,6 +345,7 @@ fn collect_watched_exact_files(
     max_file_bytes: _,
     max_file_lines: _,
     project_manifest_path,
+    use_gitignore: _,
     waivers_path,
   } = general;
   let TopologyConfig {

@@ -186,7 +186,7 @@ uses = "$/.github/actions/setup-tarski"
 [cache_warm]
 name = "Cache Warm"
 branches = ["main"]
-env = ["RUST_NIGHTLY_TOOLCHAIN"]
+env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]
 paths = ["Cargo.toml", "rust-toolchain.toml", "src/**"]
 
 [[cache_warm.jobs]]
@@ -269,11 +269,24 @@ run = ['cargo +"$RUST_NIGHTLY_TOOLCHAIN" miri setup']
       r"hashFiles input 'src/\*\*' is not covered",
     ),
     (
-      valid_warm.replace('env = ["RUST_NIGHTLY_TOOLCHAIN"]', "env = []"),
+      valid_warm.replace(
+        'env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]',
+        'env = ["RUST_STABLE_TOOLCHAIN"]',
+      ),
       "references env 'RUST_NIGHTLY_TOOLCHAIN' missing from cache_warm.env",
     ),
     (
-      valid_warm.replace('env = ["RUST_NIGHTLY_TOOLCHAIN"]', 'env = ["NO_SUCH_ENV"]'),
+      valid_warm.replace(
+        'env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]',
+        'env = ["RUST_NIGHTLY_TOOLCHAIN"]',
+      ),
+      "references env 'RUST_STABLE_TOOLCHAIN' missing from cache_warm.env",
+    ),
+    (
+      valid_warm.replace(
+        'env = ["RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]',
+        'env = ["NO_SUCH_ENV"]',
+      ),
       "unknown top-level env key 'NO_SUCH_ENV'",
     ),
     (
@@ -408,3 +421,70 @@ checks = ["check-consumer"]
   )
   with pytest.raises(ValueError, match="declares conflicting emojis"):
     config.parse_config(emoji_drift_toml, repo_root=tmp_path, project_toml="")
+
+
+def test_validate_lanes_enforces_shard_invariants(tmp_path: Path) -> None:
+  _prepare_repo(tmp_path)
+  sharded_toml = (
+    BASE_TOML
+    + """
+[[lanes]]
+id = "s0-tarski"
+emoji = "🏛️"
+runners = ["ubuntu"]
+checks = ["check-s0"]
+
+[[lanes]]
+id = "python"
+emoji = "🐍"
+runners = ["ubuntu"]
+shards = 4
+env = { CARGO_MUTANTS_SHARD = "${{ matrix.shard }}" }
+checks = ["check-other"]
+
+[[lanes]]
+id = "pytest"
+emoji = "🧫"
+runners = ["ubuntu"]
+checks = ["check-consumer"]
+"""
+  )
+  parsed = config.parse_config(sharded_toml, repo_root=tmp_path, project_toml="")
+  lanes_by_id = {lane.id: lane for lane in parsed.lanes}
+  assert lanes_by_id["python"].shards == 4
+
+  with pytest.raises(ValueError, match="shards must be a positive integer"):
+    config.parse_config(
+      sharded_toml.replace("shards = 4", "shards = 0"),
+      repo_root=tmp_path,
+      project_toml="",
+    )
+
+  with pytest.raises(ValueError, match="shards must be a positive integer"):
+    config.parse_config(
+      sharded_toml.replace("shards = 4", "shards = true"),
+      repo_root=tmp_path,
+      project_toml="",
+    )
+
+  with pytest.raises(ValueError, match="without wiring '\\$\\{\\{ matrix\\.shard \\}\\}'"):
+    config.parse_config(
+      sharded_toml.replace('env = { CARGO_MUTANTS_SHARD = "${{ matrix.shard }}" }\n', ""),
+      repo_root=tmp_path,
+      project_toml="",
+    )
+
+  with pytest.raises(ValueError, match="without declaring shards > 1"):
+    config.parse_config(
+      sharded_toml.replace("shards = 4\n", ""),
+      repo_root=tmp_path,
+      project_toml="",
+    )
+
+  producer_sharded_toml = sharded_toml.replace(
+    'id = "s0-tarski"\nemoji = "🏛️"\nrunners = ["ubuntu"]\nchecks = ["check-s0"]',
+    'id = "s0-tarski"\nemoji = "🏛️"\nrunners = ["ubuntu"]\nshards = 2\n'
+    'env = { CI_SHARD = "${{ matrix.shard }}" }\nchecks = ["check-s0"]',
+  )
+  with pytest.raises(ValueError, match="cannot declare shards = 2 on a produces_tool lane"):
+    config.parse_config(producer_sharded_toml, repo_root=tmp_path, project_toml="")

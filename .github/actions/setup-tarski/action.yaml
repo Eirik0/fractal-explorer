@@ -12,6 +12,11 @@ inputs:
       Whether to save the tarski-debug Cargo cache on a fallback build (enabled by cache-warm)
     required: false
     default: "false"
+  toolchain:
+    description:
+      Pinned Rust stable toolchain for cache-miss fallback builds (required when mode is "restore")
+    required: false
+    default: ""
 
 runs:
   using: "composite"
@@ -22,11 +27,21 @@ runs:
       env:
         RUNNER_OS_KIND: ${{ runner.os }}
         RUNNER_ARCH_KIND: ${{ runner.arch }}
+        TARSKI_MODE: ${{ inputs.mode }}
+        TARSKI_TOOLCHAIN: ${{ inputs.toolchain }}
         TARSKI_INPUT_HASH:
           ${{ hashFiles('tools/tarski/Cargo.toml', 'tools/tarski/Cargo.lock',
           'tools/tarski/.cargo/config.toml', 'tools/tarski/crates/**', 'rust-toolchain.toml') }}
       run: |
         set -u
+        if [[ "$TARSKI_MODE" != "restore" && "$TARSKI_MODE" != "save" ]]; then
+          echo "::error::inputs.mode must be 'restore' or 'save' (got '$TARSKI_MODE')" >&2
+          exit 1
+        fi
+        if [[ "$TARSKI_MODE" == "restore" && -z "$TARSKI_TOOLCHAIN" ]]; then
+          echo "::error::inputs.toolchain is required when setup-tarski runs in restore mode" >&2
+          exit 1
+        fi
         if [[ "$RUNNER_OS_KIND" == "Windows" ]]; then
           bin_path="tools/tarski/target/debug/tarski.exe"
         else
@@ -47,12 +62,15 @@ runs:
       if: inputs.mode == 'restore' && steps.restore.outputs.cache-hit != 'true'
       uses: $/.github/actions/setup-rust
       with:
+        toolchain: ${{ inputs.toolchain }}
         cache-shared-key: tarski-debug
         cache-save: ${{ inputs.save-cargo-cache }}
         cache-workspaces: tools/tarski -> target
     - name: 🔨 Build prebuilt tarski binary (cache miss fallback)
       if: inputs.mode == 'restore' && steps.restore.outputs.cache-hit != 'true'
       shell: bash
+      env:
+        RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
       run: cargo build --locked --manifest-path tools/tarski/Cargo.toml --bin tarski
     - name: 🔎 Probe existing tarski binary cache entry
       if: inputs.mode == 'save'

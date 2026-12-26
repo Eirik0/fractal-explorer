@@ -169,3 +169,65 @@ fn standalone_rust_toolchain_toml_has_batch_and_check_file_parity() {
   assert_eq!(batch[0].rule, "toolchain-parity");
   assert_eq!(batch, single, "batch and check_file must match for standalone rust-toolchain.toml");
 }
+
+#[test]
+fn enforces_rust_stable_toolchain_lockstep_between_rust_toolchain_toml_and_release_yaml() {
+  let toolchain_path = RepoPath::new("rust-toolchain.toml");
+  let release_path = RepoPath::new(".github/workflows/release.yaml");
+
+  let synced = RepoVfs::from_utf8_memory([
+    ("tarski.toml", MINIMAL_POLICY),
+    ("rust-toolchain.toml", "[toolchain]\nchannel = \"1.100.1\"\n"),
+    (
+      ".github/workflows/release.yaml",
+      "env:\n\n  # pinned Rust stable channel\n  RUST_STABLE_TOOLCHAIN: \"1.100.1\"\njobs:\n  build:\n    runs-on: ubuntu-latest\n",
+    ),
+  ]);
+  let config = crate::config::load_config_from_vfs(&synced).expect("load cfg");
+  assert_eq!(crate::check_file(&synced, &config, &toolchain_path).unwrap(), Vec::new());
+  assert_eq!(crate::check_file(&synced, &config, &release_path).unwrap(), Vec::new());
+  assert_eq!(crate::check_vfs_raw(&synced, &config).unwrap(), Vec::new());
+
+  let drifted = synced.with_overlay(
+    &release_path,
+    b"env:\n  RUST_STABLE_TOOLCHAIN: \"1.99.0\"\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+      .to_vec(),
+  );
+  let batch = crate::check_vfs_raw(&drifted, &config).unwrap();
+  assert_eq!(batch.len(), 1, "{batch:?}");
+  assert_eq!(batch[0].file, toolchain_path);
+  assert_eq!(batch[0].rule, "toolchain-parity");
+  assert!(batch[0].message.contains("RUST_STABLE_TOOLCHAIN"));
+
+  let toolchain_single = crate::check_file(&drifted, &config, &toolchain_path).unwrap();
+  assert_eq!(toolchain_single, batch);
+
+  let release_single = crate::check_file(&drifted, &config, &release_path).unwrap();
+  assert_eq!(release_single.len(), 1, "{release_single:?}");
+  assert_eq!(release_single[0].file, release_path);
+  assert_eq!(release_single[0].waiver_target.as_ref(), Some(&toolchain_path));
+  assert!(release_single[0].message.contains("RUST_STABLE_TOOLCHAIN"));
+
+  let commented_out = synced.with_overlay(
+    &release_path,
+    b"env:\n  # RUST_STABLE_TOOLCHAIN: \"1.100.1\"\njobs:\n  build:\n    runs-on: ubuntu-latest\n"
+      .to_vec(),
+  );
+  let missing_diagnostics = crate::check_file(&commented_out, &config, &release_path).unwrap();
+  assert_eq!(missing_diagnostics.len(), 1, "{missing_diagnostics:?}");
+  assert!(missing_diagnostics[0].message.contains("<missing>"));
+
+  let broken_peer = synced.with_overlay(&toolchain_path, b"[toolchain\nbroken = ".to_vec());
+  assert_eq!(crate::check_file(&broken_peer, &config, &release_path).unwrap(), Vec::new());
+
+  let binary_release = synced.with_overlay(&release_path, vec![0xff, 0xfe]);
+  assert_eq!(crate::check_file(&binary_release, &config, &toolchain_path).unwrap(), Vec::new());
+  assert!(matches!(
+    crate::check_file(&binary_release, &config, &release_path),
+    Err(TarskiError::Parse { ref path, .. }) if path == &release_path
+  ));
+  assert!(matches!(
+    crate::check_vfs_raw(&binary_release, &config),
+    Err(TarskiError::Parse { ref path, .. }) if path == &release_path
+  ));
+}
