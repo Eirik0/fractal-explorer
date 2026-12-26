@@ -211,6 +211,8 @@ def _validate_lane_checks(
       message = f"Lane '{lane.id}' references unknown check '{check_id}'"
       raise ValueError(message)
 
+  _validate_lane_shards(lane, jobs_by_id)
+
   for check_id in lane.checks:
     for tool_id in jobs_by_id[check_id].tool_deps:
       producer_id = producers.get(tool_id)
@@ -230,6 +232,25 @@ def _validate_lane_checks(
         f"non-consumer(s) {non_consumers}; split them into separate lanes"
       )
       raise ValueError(message)
+
+
+def _validate_lane_shards(lane: LaneSpec, jobs_by_id: Mapping[str, JobSpec]) -> None:
+  if lane.shards > 1 and any(
+    jobs_by_id[check_id].produces_tool is not None for check_id in lane.checks
+  ):
+    message = f"Lane '{lane.id}' cannot declare shards = {lane.shards} on a produces_tool lane"
+    raise ValueError(message)
+
+  references_shard = any("matrix.shard" in value for value in lane.env.values())
+  if lane.shards > 1 and not references_shard:
+    message = (
+      f"Lane '{lane.id}' declares shards = {lane.shards} without wiring "
+      "'${{ matrix.shard }}' in lane env"
+    )
+    raise ValueError(message)
+  if lane.shards == 1 and references_shard:
+    message = f"Lane '{lane.id}' references 'matrix.shard' in env without declaring shards > 1"
+    raise ValueError(message)
 
 
 def _validate_lane_dag(legs: tuple[ExpandedLaneLeg, ...]) -> None:

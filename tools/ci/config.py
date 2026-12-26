@@ -59,7 +59,7 @@ ALLOWED_JOB_KEYS = frozenset(
   }
 )
 ALLOWED_LANE_KEYS = frozenset(
-  {"checks", "emoji", "env", "id", "needs", "pr_only", "runners", "timeout_minutes"}
+  {"checks", "emoji", "env", "id", "needs", "pr_only", "runners", "shards", "timeout_minutes"}
 )
 ALLOWED_CACHE_WARM_KEYS = frozenset({"branches", "env", "jobs", "name", "paths"})
 ALLOWED_CACHE_WARM_JOB_KEYS = frozenset(
@@ -508,7 +508,13 @@ def _parse_lane(raw_lane: dict[str, object], known_runners: set[str]) -> LaneSpe
 
   runners = _parse_unique_items(f"Lane '{lane_id}'", raw_lane, "runners", known_runners)
   checks = _parse_unique_items(f"Lane '{lane_id}'", raw_lane, "checks")
-  timeout = _parse_positive_timeout(f"Lane '{lane_id}'", raw_lane.get("timeout_minutes"))
+  timeout = _parse_positive_int(
+    f"Lane '{lane_id}'",
+    "timeout_minutes",
+    raw_lane.get("timeout_minutes"),
+    DEFAULT_JOB_TIMEOUT_MINUTES,
+  )
+  shards = _parse_positive_int(f"Lane '{lane_id}'", "shards", raw_lane.get("shards"), 1)
   return LaneSpec(
     id=lane_id,
     emoji=str(raw_lane["emoji"]),
@@ -517,6 +523,7 @@ def _parse_lane(raw_lane: dict[str, object], known_runners: set[str]) -> LaneSpe
     needs=tuple(cast("list[str]", raw_lane.get("needs", []))),
     timeout_minutes=timeout,
     pr_only=bool(raw_lane.get("pr_only", False)),
+    shards=shards,
     env=_parse_env_mapping(f"Lane '{lane_id}'", raw_lane.get("env")),
   )
 
@@ -567,7 +574,12 @@ def _parse_cache_warm_job(
     raise ValueError(message)
 
   runners = _parse_unique_items(f"cache_warm job '{job_id}'", raw_job, "runners", known_runners)
-  timeout = _parse_positive_timeout(f"cache_warm job '{job_id}'", raw_job.get("timeout_minutes"))
+  timeout = _parse_positive_int(
+    f"cache_warm job '{job_id}'",
+    "timeout_minutes",
+    raw_job.get("timeout_minutes"),
+    DEFAULT_JOB_TIMEOUT_MINUTES,
+  )
   raw_toolchains = cast("list[str]", raw_job.get("toolchains", []))
   raw_caches = cast("list[dict[str, object]]", raw_job.get("caches", []))
   return CacheWarmJobSpec(
@@ -667,12 +679,17 @@ def _parse_unique_items(
   return tuple(raw_items)
 
 
-def _parse_positive_timeout(owner_label: str, raw_timeout: object) -> int:
-  timeout = DEFAULT_JOB_TIMEOUT_MINUTES if raw_timeout is None else raw_timeout
-  if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout < 1:
-    message = f"{owner_label} timeout_minutes must be a positive integer (got {timeout!r})"
+def _parse_positive_int(
+  owner_label: str,
+  field_name: str,
+  raw_value: object,
+  default: int,
+) -> int:
+  value = default if raw_value is None else raw_value
+  if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+    message = f"{owner_label} {field_name} must be a positive integer (got {value!r})"
     raise ValueError(message)
-  return timeout
+  return value
 
 
 def _parse_env_mapping(owner_label: str, raw_env: object) -> dict[str, str]:

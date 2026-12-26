@@ -21,16 +21,29 @@ MAX_ADAPTIVE_JOBS = 8
 ADAPTIVE_CPU_DIVISOR = 4
 WINDOWS_DRIVE_PREFIX_LEN = 2
 JOBS_ENV_VAR = "CARGO_MUTANTS_JOBS"
+SHARD_ENV_VAR = "CARGO_MUTANTS_SHARD"
 USAGE = (
   "Usage: python -m tools.tasks.mutants "
-  "[--base <git-ref>] [--jobs <count>] [--manifest-path <Cargo.toml>] [--in-place]"
+  "[--base <git-ref>] [--jobs <count>] [--manifest-path <Cargo.toml>] "
+  "[--shard <k/n>] [--in-place]"
 )
+
+
+@dataclasses.dataclass(frozen=True)
+class RunOptions:
+  """Execution options for a single workspace `cargo-mutants` invocation."""
+
+  manifest_path: str = DEFAULT_MANIFEST_PATH
+  jobs: int | None = None
+  in_place: bool = False
+  shard: str | None = None
 
 
 class _MutantsArgs(argparse.Namespace):
   base: str | None = None
   jobs: str | None = None
   manifest_path: str | None = None
+  shard: str | None = None
   in_place: bool = False
 
 
@@ -57,13 +70,14 @@ def run_cli(
   try:
     base_ref = resolve_base_ref(parsed.base)
     jobs = _resolve_mode_jobs(parsed.jobs, in_place=parsed.in_place, jobs_label="--jobs")
+    shard = resolve_shard(parsed.shard)
     manifests = (
       (resolve_manifest_path(resolved_root, parsed.manifest_path),)
       if parsed.manifest_path is not None
       else discover_workspace_manifests(resolved_root)
     )
-    options = _AuditOptions(base_ref=base_ref, jobs=jobs)
-    return _audit_workspaces(resolved_root, manifests, options, (stdout, stderr))
+    options = RunOptions(jobs=jobs, in_place=jobs is None, shard=shard)
+    return _audit_workspaces(resolved_root, manifests, base_ref, options, (stdout, stderr))
   except _UsageError as error:
     stderr.write(f"check-mutants error: {error}\n")
     return 2
@@ -158,17 +172,21 @@ def collect_rust_diff(
 def run_cargo_mutants(
   repo_root: Path,
   diff_text: str,
-  *,
-  manifest_path: str = DEFAULT_MANIFEST_PATH,
-  jobs: int | None = None,
-  in_place: bool = False,
+  options: RunOptions | None = None,
 ) -> int:
   """Invoke cargo-mutants --in-diff for a Cargo workspace and return its exit code."""
-  normalized_manifest = _normalize_manifest_path(manifest_path)
+  resolved_options = RunOptions() if options is None else options
+  normalized_manifest = _normalize_manifest_path(resolved_options.manifest_path)
   workspace_root = (repo_root / normalized_manifest).parent
-  resolved_jobs = _resolve_mode_jobs(jobs, in_place=in_place, jobs_label="jobs")
+  resolved_jobs = _resolve_mode_jobs(
+    resolved_options.jobs, in_place=resolved_options.in_place, jobs_label="jobs"
+  )
+  resolved_shard = resolve_shard(resolved_options.shard)
   parallel_args: tuple[str, ...] = (
     ("--in-place",) if resolved_jobs is None else ("-j", str(resolved_jobs))
+  )
+  shard_args: tuple[str, ...] = (
+    ("--shard", resolved_shard, "--sharding", "round-robin") if resolved_shard is not None else ()
   )
   cargo_exe = git_cli.resolve_executable("cargo")
   _ = git_cli.resolve_executable("cargo-mutants")
@@ -176,7 +194,7 @@ def run_cargo_mutants(
   mutants_config = _load_mutants_config(workspace_root)
   _ensure_output_dir(workspace_root, mutants_config)
   nextest_args = _nextest_args(repo_root, workspace_root, mutants_config)
-  run_env = _build_mutants_env(in_place=in_place)
+  run_env = _build_mutants_env(in_place=resolved_options.in_place)
 
   with tempfile.TemporaryDirectory(prefix="repo_mutants_") as temp_dir:
     diff_path = Path(temp_dir) / "branch.diff"
@@ -188,6 +206,7 @@ def run_cargo_mutants(
         "--in-diff",
         str(diff_path),
         *parallel_args,
+        *shard_args,
         "--jobserver=true",
         *nextest_args,
       ],
@@ -217,6 +236,21 @@ def resolve_jobs(
   return min(MAX_ADAPTIVE_JOBS, max(1, effective_cpus // ADAPTIVE_CPU_DIVISOR))
 
 
+def resolve_shard(
+  shard_override: str | None = None,
+  *,
+  env: Mapping[str, str] | None = None,
+) -> str | None:
+  """Resolve 0-indexed cargo-mutants shard `<k>/<n>` (`--shard` > `CARGO_MUTANTS_SHARD`)."""
+  if shard_override is not None:
+    return _parse_shard(shard_override, "--shard")
+  source_env = os.environ if env is None else env
+  raw_env = source_env.get(SHARD_ENV_VAR, "").strip()
+  if raw_env:
+    return _parse_shard(raw_env, SHARD_ENV_VAR)
+  return None
+
+
 def read_pinned_mutants_version(repo_root: Path) -> str | None:
   """Read the exact pinned cargo-mutants version from .github/ci.toml if configured."""
   ci_toml = repo_root / ".github" / "ci.toml"
@@ -235,12 +269,6 @@ def read_pinned_mutants_version(repo_root: Path) -> str | None:
 
 class _UsageError(ValueError):
   pass
-
-
-@dataclasses.dataclass(frozen=True)
-class _AuditOptions:
-  base_ref: str
-  jobs: int | None
 
 
 def _resolve_mode_jobs(
@@ -262,15 +290,16 @@ def _resolve_mode_jobs(
 def _audit_workspaces(
   repo_root: Path,
   manifests: Sequence[str],
-  options: _AuditOptions,
+  base_ref: str,
+  options: RunOptions,
   streams: tuple[TextIO, TextIO],
 ) -> int:
   stdout, stderr = streams
   for manifest in manifests:
-    diff_text = collect_rust_diff(repo_root, options.base_ref, manifest_path=manifest)
+    diff_text = collect_rust_diff(repo_root, base_ref, manifest_path=manifest)
     if not diff_text.strip():
       stdout.write(
-        f"check-mutants ({manifest}): no workspace Rust diff against '{options.base_ref}'; "
+        f"check-mutants ({manifest}): no workspace Rust diff against '{base_ref}'; "
         "skipping mutation audit.\n"
       )
       stdout.flush()
@@ -278,9 +307,7 @@ def _audit_workspaces(
     status = run_cargo_mutants(
       repo_root,
       diff_text,
-      manifest_path=manifest,
-      jobs=options.jobs,
-      in_place=options.jobs is None,
+      dataclasses.replace(options, manifest_path=manifest),
     )
     if status != 0:
       stderr.write(f"check-mutants ({manifest}): cargo-mutants exited with code {status}.\n")
@@ -476,6 +503,9 @@ def _build_mutants_env(*, in_place: bool = False) -> dict[str, str]:
     and not (in_place and key == JOBS_ENV_VAR)
     and not (os.name == "nt" and value == "")
   }
+  # Override Swatinem/rust-cache's CARGO_INCREMENTAL=0 so repeated single-file mutant edits reuse
+  # clean CGUs; mutation jobs run read-only caches (cache-save = false) and never upload target/.
+  env["CARGO_INCREMENTAL"] = "1"
   env["GIT_CONFIG_GLOBAL"] = os.devnull
   env["GIT_CONFIG_NOSYSTEM"] = "1"
   return env
@@ -548,11 +578,24 @@ def _parse_positive_jobs(raw: str | int, source: str) -> int:
   return parsed
 
 
+def _parse_shard(raw: str, source: str) -> str:
+  cleaned = raw.strip()
+  left, separator, right = cleaned.partition("/")
+  if separator == "/" and left.isascii() and left.isdigit() and right.isascii() and right.isdigit():
+    index = int(left)
+    total = int(right)
+    if total >= 1 and 0 <= index < total:
+      return f"{index}/{total}"
+  message = f"Invalid {source} value '{raw}': expected <k>/<n> with 0 <= k < n"
+  raise ValueError(message)
+
+
 def _parse_args(argv: Sequence[str], stderr: TextIO) -> _MutantsArgs | None:
   parser = argparse.ArgumentParser(prog="python -m tools.tasks.mutants", add_help=False)
   parser.add_argument("--base", default=None)
   parser.add_argument("--jobs", default=None)
   parser.add_argument("--manifest-path", default=None)
+  parser.add_argument("--shard", default=None)
   parser.add_argument("--in-place", action="store_true", default=False)
   try:
     return parser.parse_args(argv, namespace=_MutantsArgs())

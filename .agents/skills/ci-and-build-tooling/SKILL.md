@@ -49,14 +49,16 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   - `.github/ci.toml` separates fine-grained check definitions (`[[jobs]]`, consumed directly by
     local `just check` / `just check-deep` / `just fix`) from coarse homogeneous GitHub Actions
     runner lanes (`[[lanes]]`, declaring explicit `runners = [...]`, `checks = [...]`,
-    `timeout_minutes`, `pr_only`, and cross-lane `needs`; disjoint-runner `[[lanes]]` blocks may
-    share `id` with a consistent `emoji` so OS-specific check subsets render under one logical lane
-    name like `rust`) and optional `[cache_warm]` main-branch cache warmers. `tools/ci/generator.py`
-    unrolls each lane statically per OS (`<lane_id>` on primary Ubuntu, `<lane_id>-<runner_id>` on
-    Windows/macOS—zero `strategy.matrix` blocks), deduplicates and conditionally gates check
-    toolchains per lane, runs independent checks to completion on warm multi-check VMs (with an
-    `if: always()` per-check `$GITHUB_STEP_SUMMARY` table), derives same-OS producer soft-`needs`
-    for `tool_deps` lanes, and compiles `.github/workflows/cache-warm.yaml` from `[cache_warm]`.
+    `timeout_minutes`, `pr_only`, optional `shards` for horizontal `0/N..(N-1)/N` matrix sharding,
+    and cross-lane `needs`; disjoint-runner `[[lanes]]` blocks may share `id` with a consistent
+    `emoji` so OS-specific check subsets render under one logical lane name like `rust`) and
+    optional `[cache_warm]` main-branch cache warmers. `tools/ci/generator.py` unrolls each lane
+    statically per OS (`<lane_id>` on primary Ubuntu, `<lane_id>-<runner_id>` on Windows/macOS—zero
+    OS `strategy.matrix` blocks, emitting `strategy.matrix.shard` only on lanes declaring
+    `shards > 1`), deduplicates and conditionally gates check toolchains per lane, runs independent
+    checks to completion on warm multi-check VMs (with an `if: always()` per-check
+    `$GITHUB_STEP_SUMMARY` table), derives same-OS producer soft-`needs` for `tool_deps` lanes, and
+    compiles `.github/workflows/cache-warm.yaml` from `[cache_warm]`.
   - `check-tarski` (`produces_tool = "tarski"`) runs only when `tools/tarski/**`,
     `rust-toolchain.toml`, `.clippy.toml`, `.config/nextest.toml`, or CI infra changes (no forced
     producer closure on non-`tarski` PRs). `tools/ci/validate.py` forbids mixing a `produces_tool`

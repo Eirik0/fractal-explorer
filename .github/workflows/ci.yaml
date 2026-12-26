@@ -1350,7 +1350,7 @@ jobs:
           uv run --locked python -m tools.tasks.mutants --manifest-path Cargo.toml
 
   s0-mutants:
-    name: 🧬 s0-mutants / 🐧 ubuntu
+    name: 🧬 s0-mutants / 🐧 ubuntu (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs:
@@ -1361,6 +1361,16 @@ jobs:
       !cancelled() &&
       needs.determine-which-jobs.outputs.lane-s0-mutants == 'true' &&
       (needs.s0-tarski.result == 'success' || needs.determine-which-jobs.outputs.lane-s0-tarski != 'true')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard:
+          - 0/4
+          - 1/4
+          - 2/4
+          - 3/4
+    env:
+      CARGO_MUTANTS_SHARD: ${{ matrix.shard }}
     steps:
       - name: 🛒 Checkout repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

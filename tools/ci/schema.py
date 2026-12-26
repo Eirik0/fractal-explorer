@@ -61,6 +61,7 @@ class LaneSpec:
   needs: tuple[str, ...] = ()
   timeout_minutes: int = DEFAULT_JOB_TIMEOUT_MINUTES
   pr_only: bool = False
+  shards: int = 1
   env: dict[str, str] = dataclasses.field(default_factory=dict)
 
 

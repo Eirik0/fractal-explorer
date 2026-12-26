@@ -129,6 +129,8 @@ runners = ["ubuntu"]
 needs = ["s0-tarski"]
 timeout_minutes = 30
 pr_only = true
+shards = 4
+env = { CARGO_MUTANTS_SHARD = "${{ matrix.shard }}" }
 checks = ["check-mutants-tarski"]
 
 # --- Main-Branch Cache Warmer (.github/workflows/cache-warm.yaml) ---

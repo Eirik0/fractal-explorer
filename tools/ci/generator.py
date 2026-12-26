@@ -292,13 +292,23 @@ def _build_lane_leg_dict(
   lane = leg.lane
   checks = tuple(jobs_by_id[check_id] for check_id in lane.checks)
   needs, if_expression = _build_lane_needs_and_if(leg)
+  job_name = (
+    f"{lane.emoji} {lane.id} / {leg.runner.name} (${{{{ matrix.shard }}}})"
+    if lane.shards > 1
+    else f"{lane.emoji} {lane.id} / {leg.runner.name}"
+  )
   spec: dict[str, YamlValue] = {
-    "name": f"{lane.emoji} {lane.id} / {leg.runner.name}",
+    "name": job_name,
     "runs-on": leg.runner.os,
     "timeout-minutes": lane.timeout_minutes,
     "needs": needs,
     "if": if_expression,
   }
+  if lane.shards > 1:
+    spec["strategy"] = {
+      "fail-fast": False,
+      "matrix": {"shard": [f"{index}/{lane.shards}" for index in range(lane.shards)]},
+    }
   lane_env = _build_lane_env(leg, checks)
   if lane_env:
     spec["env"] = lane_env

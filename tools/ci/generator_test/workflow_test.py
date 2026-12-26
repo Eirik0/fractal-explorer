@@ -61,7 +61,21 @@ def test_render_workflow_lane_packing_invariants() -> None:
   legs = schema.expand_lane_legs(live_config)
   rendered_yaml = generator.render_workflow(live_config)
   assert "\n  push:\n" not in rendered_yaml
-  assert "\n    strategy:\n" not in rendered_yaml
+  assert "runs-on: ${{ matrix." not in rendered_yaml
+  assert rendered_yaml.count("\n    strategy:\n") == 1
+  assert "name: 🧬 s0-mutants / 🐧 ubuntu (${{ matrix.shard }})\n" in rendered_yaml
+  expected_shard_matrix = (
+    "    strategy:\n"
+    "      fail-fast: false\n"
+    "      matrix:\n"
+    "        shard:\n"
+    "          - 0/4\n"
+    "          - 1/4\n"
+    "          - 2/4\n"
+    "          - 3/4\n"
+  )
+  assert expected_shard_matrix in rendered_yaml
+  assert "      CARGO_MUTANTS_SHARD: ${{ matrix.shard }}\n" in rendered_yaml
   assert "actions/upload-artifact" not in rendered_yaml
   assert "actions/download-artifact" not in rendered_yaml
   assert "fetch-depth: ${{ github.event_name != 'pull_request' && 1 || 0 }}" in rendered_yaml

@@ -16,6 +16,7 @@ hypothesis_settings.load_profile("s0_hermetic")
 _ISOLATED_ENV_PREFIXES = ("GIT_",)
 _ISOLATED_ENV_KEYS = (
   "CARGO_MUTANTS_JOBS",
+  "CARGO_MUTANTS_SHARD",
   "GITHUB_BASE_REF",
   "GITHUB_OUTPUT",
   "GITHUB_REPOSITORY",
