@@ -33,13 +33,15 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `worker_transport.ts`,
   `fractal-explorer-ui/src/server/{connection_controller.ts,main.ts,workers/**}`,
   `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`,
-  `fractal-explorer-ui/src/core_dom/input/**`,
-  `fractal-explorer-ui/src/core_dom/status_pill_dom.ts`, and
-  `fractal-explorer-ui/src/core_dom/settings/*.ts`. Do not spend review findings on subjective
-  identifier-naming nitpicks that are already governed mechanically by Stratum `S0` `[naming]`
-  (`identifier-subword`, `filename-reserved-test-segment`) and `.cspell.json` (`minWordLength: 3`);
-  restrict naming findings strictly to genuine wire/contract mismatches or misleading semantic
-  inversions.
+  `fractal-explorer-ui/src/core_protocol/explorer_commands.ts`,
+  `fractal-explorer-ui/src/core_dom/{explorer_ui.ts,safe_url.ts,status_pill_dom.ts}`,
+  `fractal-explorer-ui/src/core_dom/{hud/**,input/**,settings/**}`, and
+  `crates/fractal_core/src/cartesian_space.rs` (`ViewportView`) and
+  `crates/fractal_engine/src/fractals/model.rs` (`Fractal::default_view`). Do not spend review
+  findings on subjective identifier-naming nitpicks that are already governed mechanically by
+  Stratum `S0` `[naming]` (`identifier-subword`, `filename-reserved-test-segment`) and
+  `.cspell.json` (`minWordLength: 3`); restrict naming findings strictly to genuine wire/contract
+  mismatches or misleading semantic inversions.
 
 ## systems-concurrency-math
 
@@ -70,31 +72,44 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   zero `worker.terminate()`), `LinearMemoryViews` refresh across `memory.grow`, `256 MiB`
   `governedMaxPixels` negotiation, `stepCooperativeSlice` + `ackCooperativeFrame` cooperative
   fallback, `CartesianSpace` Tell-Don't-Ask mutation surface
-  (`transform_view`/`set_view`/`set_bounds`/`set_image_size`, with `set_view` and `set_image_size`
-  sharing `scale_envelope` clamping so representable centers survive cross-DPR poses), opaque
-  `RotatedRow` scanline hoisting (keeping unrotated `rotation == 0.0` on the row-hoisted `cy` SIMD
-  fast path and rotated views on plain `*`/`+` with zero software `libm::fma`), square-pixel, upward
-  `+Im(c)`, resize, and 4-corner `f64` ULP-floor math, and require Tier-3 diff-scoped
+  (`from_view`/`transform_view`/`set_view`/`set_image_size`, with `from_view`, `set_view`, and
+  `set_image_size` sharing `scale_envelope` clamping so representable centers survive cross-DPR
+  poses, and `RenderCoordinator` initializing and resetting views via `Fractal::default_view`),
+  opaque `RotatedRow` scanline hoisting (keeping unrotated `rotation == 0.0` on the row-hoisted `cy`
+  SIMD fast path and rotated views on plain `*`/`+` with zero software `libm::fma`), square-pixel,
+  upward `+Im(c)`, resize, and 4-corner `f64` ULP-floor math, and require Tier-3 diff-scoped
   `just check-mutants` before Round-1 `review-loop` when non-trivial numerical, concurrency, kernel,
   or wire-validation logic changes under `crates/`.
 
 ## ui-layout-css-a11y
 
-- **Viewport stage, rich navigation, & 5-tab settings drawer:** Keep `#viewport-stage`
+- **Viewport stage, HUD surfaces, rich navigation, & 5-tab settings drawer:** Keep `#viewport-stage`
   (`tabindex="0"`) wrapping `#fractal-canvas` (`object-fit: cover`), `#overlay-canvas`, and
   `.marquee-overlay` (`--z-marquee`, CSP-safe `--marquee-*` custom properties in
   `core_dom/input/marquee_dom.ts`, with pure wheel/pinch/rotation/marquee math and `MarqueeRect` in
   `core_dom/input/gesture_math.ts`, `Ctrl+Drag` center-anchored rotation suppressing `contextmenu`
   strictly when `event.ctrlKey` is true so physical right-click stays untouched, and shared input
-  test shims in `core_dom/input/testing/fake_dom.ts`), keep `Viewport` minimal (zero unnecessary
-  getters/setters; derive stage metrics from `#viewport-stage` + `Viewport.getScale()`), keep
-  keyboard shortcuts focus-scoped in two tiers (block all shortcuts including `R` on editable form
-  controls `INPUT`/`SELECT`/`TEXTAREA`/`contentEditable`, and additionally block canvas navigation
-  `Arrows`, `+`/`-`, `[`/`]`, and `Home` when focus is on `<button>`, `<a>`, or inside
-  `#settings-pane`), keep the `General`, `Fractal`, `Render`, `Overlay`, and `Colors` tabs
-  layout-stable when adding/removing palette stops or switching Mandelbrot/Julia parameters, keeping
-  client-only theme/overlay toggles out of `fractal_state` wire messages and isolating
-  `fractal-explorer-ui/src/core_worker/`, `fractal-explorer-ui/src/server/workers/**`, and
+  test shims in `core_dom/input/testing/fake_dom.ts`), keep `core_dom/styles/` modular with
+  `--z-hud` (zero `chrome` identifiers), keep `mountExplorerUi` (`core_dom/explorer_ui.ts`)
+  registering marquee `Escape` cancellation before `HudSurfaceCoordinator` (`core_dom/hud/`) so
+  cancelling a marquee never dismisses an open panel while non-modal panels stay pinned on canvas
+  clicks and the `?` shortcuts modal (`shortcuts_dialog_dom.ts` + `shortcut_registry.ts`) restores
+  focus cleanly on close, keep `Viewport` minimal (zero unnecessary getters/setters; derive stage
+  metrics from `#viewport-stage` + `Viewport.getScale()`), keep keyboard shortcuts focus-scoped in
+  two tiers (block all shortcuts including `R` and `?` on editable form controls
+  `INPUT`/`SELECT`/`TEXTAREA`/`contentEditable`, block canvas commands while a modal dialog is open,
+  and additionally block canvas navigation `Arrows`, `+`/`-`, `[`/`]`, and `Home` when focus is on
+  `<button>`, `<a>`, or inside `.ui-panel` / `<dialog>`), keep the `General`, `Fractal`, `Render`,
+  `Overlay`, and `Colors` tabs layout-stable when adding/removing palette stops or switching
+  Mandelbrot/Julia parameters (routing fractal switches through `ExplorerCommands.setFractalKind` so
+  `CLIENT_FRACTAL_SETTINGS` precedes `CLIENT_RESET_VIEW` while live `cx`/`cy` updates preserve the
+  Julia camera pose; keeping zero TS escape-time math by backing `settings/julia_map/` with a static
+  Rust-rendered `mandelbrot_map.png` loaded via `toSafeUrl()` + `setAttribute("src", ...)`, CSS
+  `--reticle-*` crosshair, rAF-coalesced `<= 1` `store.setJuliaParams` per frame, 1-axis
+  `Arrow`/`Shift+Arrow` fine nudging, and compact decimal `cx`/`cy` inputs in
+  `settings/coordinate_input_dom.ts` with zero 1D range sliders), keeping client-only theme/overlay
+  toggles out of `fractal_state` wire messages and isolating `fractal-explorer-ui/src/core_worker/`,
+  `fractal-explorer-ui/src/server/workers/**`, and
   `fractal-explorer-ui/src/web/{runtime/**,workers/**}` from DOM globals while keeping
   `prefers-reduced-motion` `fadeDurationMs: 0` overlay defaults, live contextual reconnect
   `.status-pill` feedback on `src/server/`, and `Threads: 1` fallback sliders disabled with inline +

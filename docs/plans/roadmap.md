@@ -33,6 +33,17 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
 
 ## Next S0 / S2 Maintenance PR
 
+- [ ] **Exempt binary raster/font assets (`.png`, `.webp`, `.ico`, `.woff2`) from `tarski`
+      `file-budget` and `dir-stems`:** Exempt static binary media and font assets from
+      `tools/tarski`'s text-oriented `46,080`-byte `file-budget` and `12`-stem `dir-stems` gates
+      ahead of `4b` PR 2's Preset Gallery thumbnail directories
+      (`core_dom/hud/presets/{mandelbrot,julia}/*.png`).
+
+- [ ] **Decouple `tools/vscode-tarski/tsconfig.json` from `just page` / `just run`:** Run UI-only
+      `npx tsc -b fractal-explorer-ui/tsconfig.json` inside `build-page-release` and
+      `build-ui-server` (while `check-types-ts` continues typechecking both UI and
+      `tools/vscode-tarski/tsconfig.json`) so local app runs never compile the VS Code extension.
+
 - [ ] **Declarative `[prebuilt_tools.<id>]` in `tools/ci` (triggered on `N >= 2` workspace-built
       `S0` binaries or external `tools/ci` adoption before standalone `tarski` extraction):**
       Replace the 4 hardcoded `"tarski"` hooks in `tools/ci/schema.py` (`SUPPORTED_PREBUILT_TOOLS`)
@@ -63,18 +74,30 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `ViewportPose`/`RotatedRow`, grouped optional `TransformView`/`SetView`, direct single-surface
       deferred zero-black resize, and `#viewport-stage` pinch/wheel/marquee/`Ctrl+Drag`/keyboard
       controls.
-- [ ] **Mandelbrot-to-Julia picker, curated Preset Gallery, & `?` shortcut cheat-sheet (`4b`):**
-  - Add an isolated-preview **Mandelbrot-to-Julia picker** (supporting tap/reticle selection on
-    touchscreens plus string coordinate inputs), a curated **Preset Gallery** backed by
-    resize-invariant `SetView`, and a `?` shortcut cheat-sheet.
+- [x] **HUD surface coordinator, `?` shortcut modal, per-fractal default views, & inline live
+      Mandelbrot $c$-map (`4b` PR 1):** Modular `core_dom/styles/`, unified `mountExplorerUi`,
+      `HudSurfaceCoordinator` (`--z-hud`), `?` shortcuts modal, `Fractal::default_view` +
+      `ExplorerCommands`, Rust-rendered `240x240` grayscale `mandelbrot_map.png` loaded via
+      `toSafeUrl()`, inline rAF-coalesced 2D Mandelbrot pad with `Arrow`/`Shift+Arrow` nudging, and
+      compact decimal `cx`/`cy` inputs.
+- [ ] **Curated Preset Gallery (`4b` PR 2, after next `S0` Maintenance PR):**
+  - Add a pure `const` Rust preset catalog in `crates/fractal_state/src/presets.rs` (~20 strictly
+    geometric presets: 10 deep `10^-4..10^-12` `f64` Mandelbrot landmarks + 10 Julia varieties
+    including full-precision Golden-Mean Siegel Disk $\varphi - 1$, compile-time `const` invariant
+    checks, `ServerInit.presets`), a dev-only Rust `16x` AA RGB PNG thumbnail generator (lifting and
+    generalizing `crates/fractal_state/examples/generate_mandelbrot_map/` into a shared asset
+    generator or evaluating a dev-only PNG crate rather than duplicating the custom PNG/DEFLATE
+    codec), and a Preset Gallery panel (`core_dom/hud/presets/{mandelbrot,julia}/*.png`, family
+    filter pills, always stay-open on click across all viewports) backed by resize-invariant
+    `SetView`.
 - [ ] **Scalable top HUD bar, bottom status bar, `Ctrl+Z` Undo/Redo, & AA accessibility / mobile
       polish (`4c`):**
-  - Split chrome into a compact **top-left HUD action bar** (`Settings`, `Presets`, `Undo`/`Redo` on
-    coalesced settle checkpoints—decoupled from browser `history.pushState`—`Reset`, `Julia Pick`,
-    `Nucleus Find`, `Share`, `Save`, collapsing secondary actions into `"More"` on narrow screens)
-    and a **bottom status bar** (phase-aware progress/ETA, shared non-modal toast feedback, and
-    optional collapsible coordinate/magnification readout), respecting `100dvh` and
-    `env(safe-area-inset-*)`.
+  - Split HUD into a compact **top-left HUD action bar** (`Settings`, `Presets`, `Undo`/`Redo` on
+    coalesced settle checkpoints—decoupled from browser `history.pushState`—`Reset`, `Nucleus Find`,
+    `Share`, `Save`, collapsing secondary actions into `"More"` on narrow screens; evaluate
+    promoting `Fractal` from a settings tab to a top-level HUD panel) and a **bottom status bar**
+    (phase-aware progress/ETA, shared non-modal toast feedback, and optional collapsible
+    coordinate/magnification readout), respecting `100dvh` and `env(safe-area-inset-*)`.
   - Implement full WAI-ARIA `tablist`/`tab`/`tabpanel` roving `tabindex`, `aria-expanded` and
     `Escape` focus return, `<fieldset>` group labels, `aria-pressed` swatches, milestone-only
     `aria-live` announcements, `--z-*` stacking-context tokens (`isolation: isolate`),
@@ -222,8 +245,9 @@ platforms, and stream multi-gigapixel exports without RAM blowups or premature s
     `#![forbid(unsafe_code)]` pure-Rust `png` crate in native host crates (`fractal_server`, Phase 7
     `fractal_desktop`, and Phase 11 CLI `fractal_gpu`—keeping OS persistence and streamed PNG export
     helpers Tokio-free for shared reuse, verified by exact Rust PNG round-trip decode tests in
-    `just check`) and native browser `CompressionStream("deflate")` /
-    `OffscreenCanvas.convertToBlob` on `fractal_wasm`.
+    `just check`, and exposing a shared-library `fractal_explorer render` CLI subcommand directly on
+    `fractal_server` so releases stay at 1 binary per OS in Phase 6) and native browser
+    `CompressionStream("deflate")` / `OffscreenCanvas.convertToBlob` on `fractal_wasm`.
   - On `fractal_server`, stream Save-Only exports **directly to disk** inside a dedicated export
     directory (`--output-dir` CLI override, accepting only sanitized `[A-Za-z0-9_-]` filename stems
     over WebSocket via `.png.part` + `sync_all` + atomic rename and incrementing the server's
@@ -256,8 +280,9 @@ incrementally.
     or active overlay/palette animations—generalizing cleanly to separate-thread fixed-timestep
     physics for future `game-template` rewrites), uploading `SafeImage`'s `64x64` dirty tiles
     directly via `queue.write_texture(...)` onto a persistent `GPUTexture` with zero
-    WebSocket/JS/WebView overhead, plus a headless CLI batch-export mode reusing Phase 6's streamed
-    `png` exporter.
+    WebSocket/JS/WebView overhead, while inheriting the shared-library `render` CLI subcommand from
+    Phase 6 so multi-OS releases remain strictly 1–2 binaries per OS (`fractal_explorer` +
+    `fractal_desktop`) with no third standalone CLI binary.
 - [ ] **Shared-device native Rust GUI, pure-Rust state/design-token contracts, & host-parity sync:**
   - Composite the native desktop UI on the **same `wgpu::Device` + `wgpu::Queue`** (eliminating GPU
     contention when Phase 11 plugs `< 16 ms` time-sliced `wgpu` compute into the same persistent
