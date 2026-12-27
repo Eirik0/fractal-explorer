@@ -63,6 +63,12 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
       `tools/tarski/crates/tarski_lsp/src/transport.rs`), keeping every suite bounded under
       `prop-case-bound` and `test-prop-tail-band`.
 
+- [ ] **Enforce Oxlint `no-restricted-globals` (`document`, `window`) on pure `core_dom/` helpers:**
+      Extend the worker `eslint/no-restricted-globals` override in `.oxlintrc.json` to pure DOM-free
+      `core_dom/` helpers (`*_format.ts`, `*_math.ts`, `shortcut_registry.ts`, `touch_gesture.ts`)
+      so bare `document`/`window` reads fail statically across untested branches as well as pure
+      Node tests.
+
 ---
 
 ## Phase 4 — Rotational Camera, Rich Navigation, HUD/Status Bars, & Cost Stealing
@@ -99,24 +105,53 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       hooks on `HudSurfaceCoordinator`, `>= 24–44px` coarse-pointer targets, and a `~45dvh` mobile
       bottom peek-sheet on `<= 640px` viewports (keeping `#presets-panel` open on mobile preset taps
       and offsetting `.status-pill` via `body.hud-panel-open`).
-- [ ] **Scalable top HUD bar, `Ctrl+Z` Undo/Redo, & bottom status bar (`4c-2`):**
-  - Split top-left HUD into a compact action bar (`Settings`, `Presets`, `Undo`/`Redo` on
-    gesture-settled and discrete checkpoints—decoupled from browser `history.pushState`—and `Reset`,
-    keeping `Fractal` inside the 5-tab `Settings` drawer and deferring `"More"` narrow overflow
-    until Phase 6 adds `Share`/`Save` and Phase 9 adds `Nucleus Find`).
-  - Unify 20-word binary frame / `WasmFrameSlot` header decoding into a state-change-throttled
-    `WorkerRenderStatus` snapshot (replacing `WORKER_RENDER_ACTIVITY` across both `fractal_server`
-    and `fractal_wasm`) and mount a **bottom status bar** (honest pass-milestone status reserving
-    numeric `%`/ETA for `4f`, unified non-modal toast/status feedback backed by a single visible
-    milestone-only `role="status"` / `aria-live="polite"` region for AA status-message parity, and
-    an optional collapsible coordinate/magnification readout) plugging directly into `4c-1`'s mobile
-    peek-sheet shell.
-- [ ] **4K `fractal_server` streaming & `FramePresenter` hot-path optimization (`4d`):** Profile 4K
-      and mobile Native-DPI rendering/streaming end-to-end; land server `encode_frame_into` buffer
-      reuse, `#blitTile` zero-subarray cleanup, profile-led resolution-matched coarse-pass rendering
-      (`64x64..2x2` across mobile Native-DPI and 4K), and empirical `putImageData` optimizations on
-      the direct single-surface `FramePresenter`, keeping flat `Box<[AtomicU32]>` `SafeImage` while
-      profiling fast-pan `strong_count > 1` contention before adding any bounded 2-slot pool.
+- [x] **Auto-hiding progress bar, opt-in Diagnostics panel, glass theme controls, & Overlay tab
+      reorganization (`4c-2`):** Control-plane 12-pass sample-coverage tracking (`[u8; PASS_COUNT]`
+      packed into 3 `u32` words) across 23-word (92-byte) binary frames and 28-word
+      `SharedFrameSlot` headers (shared `encode_frame_header_words`, single-pass tear-free
+      `FrameCursor::poll` hoisted behind the coarse-pass gate, zero hot-path atomics), shared
+      `decodeFrameHeader` across `frame_decoder.ts` and `wasm_frame_slot.ts`, unified `PASS_SPECS`
+      verified against Rust `PASSES`, shared `WorkerRenderStatusTracker` + 4-line
+      `isWorkerRenderStatus` emitting state-change-throttled `WorkerRenderStatus` (`tag 4`,
+      replacing `WORKER_RENDER_ACTIVITY` across `fractal_server` and `fractal_wasm` with orthogonal
+      `RenderProgressState` (`"empty"` / `"restarting"` / `"progress"`) + optional
+      `ViewportTelemetry` so live drags stream continuously and zero frame buffers stay pinned),
+      pure `core_dom/hud/render_status_format.ts` formatting, intermediary `core_dom/hud_shell.ts`
+      (`createExplorerHudShell` owning boot-to-ready `StatusBarDom`, `WakeLockController`, and
+      single-pass status fan-out while wrapping stateless `mountExplorerUi`), pre-`ServerInit`
+      bottom-center `core_dom/hud/status_bar_dom.ts` composing sibling `status_alerts_dom.ts`
+      (deleting `status_pill_dom.ts` and dropping Undo/Redo in favor of Presets and Phase 6
+      Bookmarks/Share links) with a `pointer-events: none` `360×24 px` steep-exponential
+      (`5% -> 100%`) translucent red-to-green glass telescoping progress bar that shows immediately
+      on render start, holds settled emerald for `0.6 s` before fading out (staying visible while
+      `Paused`, lifting as a slim `18px` strip above `4c-1`'s `~45dvh` mobile peek-sheet), stacks
+      clickable notices and toasts above it, and announces `Ready at <pass>` once via one
+      milestone-only ARIA live region; an opt-in title-free Diagnostics panel
+      (`core_dom/hud/diagnostics_panel_dom.ts`, `D` shortcut and Activity icon trigger in
+      `#canvas-controls`, registered with `HudSurfaceCoordinator`, lazy-flushed on open with
+      dirty-checked viewport/pass updates and scroll restoration) displaying **Viewport** (`Center`
+      as complex `a ± bi`, superscript scientific `Scale`, `Angle`, and `Resolution`) and **Render**
+      (live status summary plus a compact 3-column per-pass progress grid); plus title-free Presets
+      (`aria-label="Presets"` matching `#settings-pane`), two-section `Fractal` (`Fractal` +
+      `Parameters` with centered `Mandelbrot c-map` title), symmetric desktop panel gutters
+      (removing `scrollbar-gutter: stable` and reclaiming full desktop panel height),
+      `General -> Panel Theme` sliders (`Opacity 0–100%` default `50%`, `Blur 0–16 px` default
+      `4 px`, adaptive `Text Shadow 0–100%` default `80%`, `Border 0–100%` default `20%`,
+      translucent `--color-active-bg`), and `Overlay` tab reorganization (`Live Workers` ->
+      `Motion & Events` -> `Style` with `By Thread` default and descriptive labels).
+- [ ] **Immediate 2-layer 2D reprojection, uniform progressive streaming, & 4K `FramePresenter`
+      optimization (`4d`):** Replace the coarse-pass publication hold (`starts_with_coarse_pass()`
+      in `FrameCursor::poll`) with a two-layer `FramePresenter` (`#committed` + `committedPose`
+      affine-reprojected to `#targetPose` at 120–240 Hz underneath an `alpha = 0` `#progressive`
+      surface receiving opaque newly computed tiles, promoted on full-pass coverage) paired with
+      parallel `alpha = 0` `SafeImage` strip clearing on new renders (eliminating stale-pose
+      `FloodFill` interior bleed and drag-cancellation livelock even when `1/4096`–`1/64` are
+      disabled) and pass/tile `frame_notify` wake-ups (eliminating `8 ms` `ACTIVE_PROGRESS_INTERVAL`
+      slack); profile 4K and mobile Native-DPI rendering/streaming end-to-end and land server
+      `encode_frame_into` buffer reuse, `#blitTile` zero-subarray cleanup, profile-led
+      resolution-matched coarse-pass rendering (`64x64..2x2`), and empirical `putImageData` /
+      `drawImage` optimizations while profiling fast-pan `strong_count > 1` contention before adding
+      any bounded 2-slot `SafeImage` pool.
 - [ ] **Deterministic headless browser E2E smoke suite (Tier-2 `just check-deep` + Linux CI)
       (`4e`):**
   - Add a deterministic headless browser E2E smoke test suite covering live canvas boot, Worker /
@@ -128,9 +163,11 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
   - Add gradient-bar stop selection/reordering and cyclic phase offset/animation (enforcing
     `prefers-reduced-motion` and a `<= 3 Hz` photosensitive flash-rate cap), reuse `1x` interior
     masks to skip interior allocation/traversal on `4x`–`4096x`, and guide `Renderer` work stealing
-    and ETA with a **`u64` summed-area table** (`128 x 64 = 64 KiB`, immune to `u32` overflow past
-    `262k` iterations) tracking actual executed loop steps (excluding 0-step cardioid/bulb
-    shortcuts) plus parent-to-child exponentially weighted moving-average rate inheritance.
+    and ETA (upgrading `4c-2`'s multi-tier status bar overall `%` from sample-weighted to
+    iteration-cost-weighted) with a **`u64` summed-area table** (`128 x 64 = 64 KiB`, immune to
+    `u32` overflow past `262k` iterations) tracking actual executed loop steps (excluding 0-step
+    cardioid/bulb shortcuts) plus parent-to-child exponentially weighted moving-average rate
+    inheritance.
 - [ ] **Early escape-time fractals (`Burning Ship`, `Tricorn`) & `effectiveStrategy` (including
       Cantor-dust Julia `Scanline` auto-fallback) (`4g`):**
   - Add register-resident scalar + SIMD escape-time kernels for **Burning Ship** (upright conjugated
@@ -318,8 +355,8 @@ incrementally.
     scroll panes, `AccessKit`) and a minimal hand-rolled WGSL instanced SDF 2D widget layer (closest
     to `game-template`'s custom canvas widgets), while keeping `fractal-explorer-ui`'s lean zero-dep
     HTML/CSS/TS UI intact for `page` and `server`.
-  - Keep authoritative commands, presets, undo/redo, persistence (`fractal_state::schema`), and
-    validation in pure Rust `fractal_state`, project a compact shared design-token contract
+  - Keep authoritative commands, presets, persistence (`fractal_state::schema`), and validation in
+    pure Rust `fractal_state`, project a compact shared design-token contract
     (`tarski emit-contracts` -> CSS variables + Rust `Theme` struct) instead of building a custom
     CSS engine, wire desktop checks into `just` and CI, and update
     `wire-protocol-and-fractals/SKILL.md` and `.agents/review_overlay.md` so Phases 8–11 land across
@@ -443,10 +480,10 @@ host without WebSocket VRAM round-trips, `128 MiB` overflows, or TDR driver rese
     directly inside Phase 7's `fractal_desktop` (on its existing `wgpu::Device` + persistent
     `GPUTexture` without browser `128 MiB` storage-buffer caps) alongside headless CLI,
     multi-gigapixel exports, and `just check-deep` shader parity CI tests.
-  - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (2D display
-    reprojection stays deliberately deferred from `4a` to this WebGPU blit shader, consuming the
-    80-byte frame header's `ack_seq` + `ViewportPose` `3x3` affine matrix for 120–240 Hz gestures
-    and 32-bit integer **2D storage textures** for 120 FPS `1x` re-shading, exempt from `128 MiB`
+  - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (extending
+    `4d`'s 2D `OffscreenCanvas` reprojection to a GPU blit shader consuming the 92-byte frame
+    header's `ack_seq` + `ViewportPose` `3x3` affine matrix for 120–240 Hz gestures and 32-bit
+    integer **2D storage textures** for 120 FPS `1x` re-shading, exempt from `128 MiB`
     storage-buffer caps), swapping dedicated 2D / WebGPU `<canvas>` elements inside
     `<div id="viewport-stage">` for seamless GPU toggling and `device.lost` CPU fallback.
 - [ ] **Spatial `512x512` + `< 16 ms` TDR-paced slicing, uniform-XOR Veltkamp `df64`, `FloatExp32`

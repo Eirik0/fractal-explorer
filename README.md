@@ -23,11 +23,15 @@ occupied) to an `OffscreenCanvas` inside a Web Worker:
   center-anchored rotation, two-finger pinch pan/zoom/rotation, `Shift+Drag` marquee zoom,
   double-click / touch double-tap (`2x` in) and `Alt+dblclick` / two-finger single-tap (`0.5x` out)
   zoom, cursor-centered scroll-wheel and touchpad-pinch zooming, keyboard navigation (`Arrows`,
-  `+`/`-`, `[`/`]`, `R`/`Home`, `P` preset gallery, `?` shortcuts modal), optional native HiDPI
-  (`devicePixelRatio`) rendering, a curated Preset Gallery with Mandelbrot/Julia filter pills, and
-  live settings for fractal selection (with per-fractal canonical default views, an inline live
-  Mandelbrot $c$-map, and decimal Julia inputs), thread count, iterations, UI theme, and cyclic RGB
-  color palettes.
+  `+`/`-`, `[`/`]`, `R`/`Home`, `P` preset gallery, `D` diagnostics panel, `?` shortcuts modal),
+  optional native HiDPI (`devicePixelRatio`) rendering, a curated Preset Gallery with
+  Mandelbrot/Julia filter pills, an opt-in Diagnostics panel (complex `Center` `a ± bi`, superscript
+  scientific `Scale`, `Angle`, pixel `Resolution`, live render status, and a 3-column per-pass
+  progress grid), a standalone bottom-center auto-hiding telescoping red-to-green glass progress bar
+  (with stacked non-modal connection/fallback notices and ephemeral toasts), and live settings for
+  fractal selection (with per-fractal canonical default views, a dedicated `Parameters` section
+  hosting an inline live Mandelbrot $c$-map and decimal Julia inputs), thread count, iterations,
+  customizable frosted-glass UI theme, and cyclic RGB color palettes.
 
 ## Prerequisites
 
@@ -116,19 +120,34 @@ launch:
   zoom (`Escape` to cancel), `+`/`-` keys, or two-finger pinch on touchscreens.
 - **Rotate:** `Ctrl+Drag` around the canvas center, two-finger twist on touchscreens (simultaneous
   pan, zoom, and rotation), or `[`/`]` keys.
-- **Presets (`P` or grid icon):** Toggle the curated Preset Gallery (24 strictly geometric
-  Mandelbrot and Julia landmarks with `All`/`Mandelbrot`/`Julia` filter pills and static `16x` RGB
-  thumbnails; stays open until dismissed via `Escape`, `P`, or `✕`—docking into a `~45dvh` bottom
-  peek-sheet on compact mobile viewports `<= 640px`—and restores scroll position on reopen).
+- **Presets (`P` or grid icon):** Toggle the title-free curated Preset Gallery (24 strictly
+  geometric Mandelbrot and Julia landmarks with `All`/`Mandelbrot`/`Julia` filter pills and static
+  `16x` RGB thumbnails; stays open until dismissed via `Escape`, `P`, or the Presets button—docking
+  into a `~45dvh` bottom peek-sheet on compact mobile viewports `<= 640px`—and restores scroll
+  position on reopen).
+- **Diagnostics (`D` or pulse icon):** Toggle the title-free Diagnostics panel (docking alongside
+  Settings/Presets on desktop or into the `~45dvh` mobile bottom peek-sheet on `<= 640px`, with
+  scroll restoration) displaying selectable **Viewport** telemetry—complex `Center` (`a + bi` /
+  `a - bi` with adaptive precision), superscript scientific `Scale` (e.g. `6.0×10⁻⁶`), `Angle`, and
+  `Resolution`—plus live **Render** status and a compact 3-column per-pass completion grid.
 - **Reset View (`R`, `Home`, or reset icon):** Recenter and reset zoom and rotation to the active
   fractal's canonical default view.
 - **Shortcuts (`?`):** Toggle the keyboard and gesture shortcuts cheat-sheet modal (`Escape` cancels
   an active marquee or closes an open dialog/panel).
+- **Auto-Hiding Progress Bar & Alerts:** Anchored bottom-center (`pointer-events: none` on the
+  progress pill so it never intercepts canvas drags, lifting as a slim `18px` strip above open
+  mobile peek-sheets), rendering a `360×24 px` steep-exponential translucent red-to-green glass
+  telescoping pass meter with box-free floating `%` while active, holding bright settled emerald for
+  `0.6 s` before fading out automatically (staying visible if paused mid-render), announcing
+  `Ready at <pass>` milestones once via a single ARIA live region, and stacking clickable
+  connection/fallback notices and ephemeral toasts cleanly above it.
 - **Settings (gear icon, WAI-ARIA `tablist` supporting `ArrowLeft`/`ArrowRight`/`Home`/`End` and
   docking as a `~45dvh` mobile bottom peek-sheet on `<= 640px`):**
-  - **General:** Panel theme (`80%` AA-contrast default opacity with a `50–100%` safe floor,
-    background/text colors, and theme-reactive adaptive borders) and display (native HiDPI pixel
-    toggle).
+  - **General:** Panel theme sliders for Opacity (`0–100%`, default `50%`), Blur (`0–16 px`, default
+    `4 px`), Text Shadow (`0–100%`, default `80%`, auto-adapting to custom background colors), and
+    Border (`0–100%`, default `20%`), plus background/text color pickers, translucent active-state
+    surfaces (automatically forced solid opaque under OS `prefers-reduced-transparency` /
+    `forced-colors`), and display (native HiDPI pixel toggle).
   - **Fractal:** Switch between Mandelbrot and Julia (automatically resetting to the new fractal's
     default view); when Julia is active, drag or use `Arrow` / `Shift+Arrow` keys on the inline live
     Mandelbrot $c$-map or type decimal `cx`/`cy` coordinates while preserving the current camera
@@ -137,11 +156,11 @@ launch:
     `Mariani-Silver (Quadtree)`, or `Scanline`), maximum iterations (`1` to `10,000,000`, with a
     `1,000`–`10,000,000` logarithmic slider), per-pass sampling toggles (`1/4096` through `4096x`),
     and active worker thread count.
-  - **Overlay:** Color Mode (`Monochrome`, `By Thread`, `By Pass`), High Contrast (adds a strictly
-    inward `1 CSS px` dark inner border on boxes and dark backdrops behind trails and cursor rings),
-    render cursor, active worker regions, cursor trails, work-stealing splits, and section
-    completion toggles (all off by default, rendered as crisp `1 CSS px` overlays), and Fade
-    Duration (`0–4000 ms`).
+  - **Overlay:** Organized into **Live Workers** (`Worker Cursors`, `Active Regions`), **Motion &
+    Events** (`Cursor Trails`, `Region Splits`, `Completed Regions`, and `Fade Duration`
+    `0–4000 ms`), and **Style** (`Color Mode` defaulting to `By Thread`, with `By Pass` and
+    `Monochrome`, plus `High Contrast` adding strictly inward `1 CSS px` dark box borders and dark
+    backdrops behind trails and cursor rings; all 5 overlays off by default).
   - **Colors:** Add, edit, or remove cyclic RGB color stops and per-stop interpolation steps.
 
 ## Just Recipes
@@ -197,12 +216,12 @@ launch:
   `05_python_and_tooling.md`) and deductive IEEE-754, escape-time kernel, and lock-free concurrency
   proofs (`docs/proofs/math_01_ieee754_and_kernels.md`,
   `docs/proofs/concurrency_01_atomics_and_tiles.md`).
-- `fractal-explorer-ui/` — Composite TypeScript + CSS frontend (`core_protocol` state store &
-  `ExplorerCommands`, `core_dom` modular `styles/`, `hud/` surface coordinator, Preset Gallery, &
-  `?` shortcuts modal, `input/`, `safe_url.ts`, and `settings/` with inline RGB `julia_map/`,
-  `core_worker` `FramePresenter` / `OverlayRenderer`, WebSocket host `src/server/`, and GitHub Pages
-  WebAssembly PWA `src/web/` with `./sw.js` cross-origin isolation bootstrap and 3-role / single
-  cooperative worker runtime).
+- `fractal-explorer-ui/` — Composite TypeScript + CSS frontend (`core_protocol` state store,
+  `core_dom` modular `styles/`, `hud/` surface coordinator, Preset Gallery, Diagnostics panel,
+  auto-hiding progress dock, & `?` shortcuts modal, `input/`, `safe_url.ts`, and `settings/` with
+  inline RGB `julia_map/`, `core_worker` `FramePresenter` / `OverlayRenderer`, WebSocket host
+  `src/server/`, and GitHub Pages WebAssembly PWA `src/web/` with `./sw.js` cross-origin isolation
+  bootstrap and 3-role / single cooperative worker runtime).
 - `project.toml` & `tarski.toml` — Declarative project manifest (`[topology]`, single-authority
   `[[targets]]` Target-DAG, `[[contracts]]`, `[launcher]`, `[release]`, `[review]`, `[wasm]`) paired
   with `100%`-portable Stratum `S0` framework lint policy and `S1` complexity thresholds.

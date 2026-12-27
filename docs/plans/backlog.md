@@ -14,6 +14,11 @@ roadmap only when ready to schedule implementation.
 
 ## Feature & Numerical Ideas
 
+- **Full-HUD Zen mode (`H` shortcut + touch restore):**
+  - Hide all non-critical HUD chrome (top-left triggers, `?` help button, and the bottom status bar)
+    together for unobstructed full-bleed fractal viewing via an `H` keyboard shortcut (with a
+    discreet corner tap/restore affordance on touch devices and an unobtrusive hint toast on entry),
+    while still surfacing critical reconnect or single-threaded fallback notices whenever active.
 - **Dynamic / adaptive maximum iterations:**
   - Evaluate automatic iteration scaling once Phase 5 (`16 B/px` `1x` cache) and Phase 9
     (`BigFloat` + BLA deep zoom past `10^-15`, where frames can span `10k..50M+` iterations)
