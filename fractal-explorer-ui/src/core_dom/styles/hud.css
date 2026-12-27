@@ -152,3 +152,121 @@ dialog.modal-dialog::backdrop {
   color: color-mix(in srgb, var(--color-fg) 90%, transparent);
   text-align: right;
 }
+
+/* Floating Non-Modal HUD Panels */
+.floating-panel {
+  position: absolute;
+  top: calc(70px + var(--safe-top));
+  left: calc(10px + var(--safe-left));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: calc(100dvw - 20px - var(--safe-left) - var(--safe-right));
+  max-height: calc(100dvh - 80px - var(--safe-top) - var(--safe-bottom));
+  padding: 10px;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.panel-header {
+  display: flex;
+  flex-shrink: 0;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.panel-title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.panel-close {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+/* Curated Preset Gallery */
+.presets-panel {
+  width: 388px;
+}
+
+.preset-filters {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.preset-filter-button {
+  flex: 1 1 auto;
+  padding: 4px 8px;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+
+.preset-filter-button.active {
+  background: var(--color-border);
+}
+
+.preset-grid {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  min-height: 0;
+  padding: 3px;
+  margin: -3px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+.preset-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: stretch;
+  min-width: 0;
+  padding: 6px;
+  text-align: left;
+}
+
+.preset-thumbnail {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+  background: black;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+}
+
+.preset-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.preset-name {
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow-wrap: break-word;
+}
+
+.preset-subtitle {
+  font-size: 0.72rem;
+  line-height: 1.25;
+  color: color-mix(in srgb, var(--color-fg) 75%, transparent);
+  overflow-wrap: break-word;
+}

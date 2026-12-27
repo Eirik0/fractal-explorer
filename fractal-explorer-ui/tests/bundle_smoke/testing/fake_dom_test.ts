@@ -77,5 +77,14 @@ void describe("FakeElement DOM shim", () => {
     assert.equal(dialog.open, false);
     assert.equal(closedCount, 1);
     dialog.focus();
+
+    const image = new FakeElement("img");
+    assert.equal(image.getAttribute("src"), undefined);
+    image.setAttribute("loading", "lazy");
+    image.setAttribute("src", "./preset.png");
+    assert.equal(image.getAttribute("loading"), "lazy");
+    assert.equal(image.getAttribute("src"), "./preset.png");
+    image.removeAttribute("loading");
+    assert.equal(image.getAttribute("loading"), undefined);
   });
 });

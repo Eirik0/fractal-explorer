@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   CLIENT_RESET_VIEW,
+  CLIENT_SET_VIEW,
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
   type ServerInit,
@@ -87,9 +88,10 @@ void describe("Oxc production server main smoke tests", () => {
 
         const fractalSettings = byId.get("fractal-settings");
         const overlaySettings = byId.get("overlay-settings");
+        const presetsButton = byId.get("presets-button");
         const resetButton = byId.get("reset-view-button");
         const helpButton = byId.get("help-button");
-        assert.ok(fractalSettings && overlaySettings && resetButton && helpButton);
+        assert.ok(fractalSettings && overlaySettings && presetsButton && resetButton && helpButton);
 
         const controlsAfterFirstInit = fractalSettings.children.length;
         const messagesAfterFirstInit = worker.postedMessages.length;
@@ -155,10 +157,49 @@ void describe("Oxc production server main smoke tests", () => {
         shortcutsDialog.dispatch("click", { target: shortcutsDialog });
         assert.equal(shortcutsDialog.open, false);
 
+        const presetsPanel = documentRoot.querySelector("#presets-panel");
+        assert.ok(presetsPanel);
+        assert.equal(presetsPanel.classList.has("hidden"), true);
+        const presetThumbnails = presetsPanel.querySelectorAll(".preset-thumbnail");
+        assert.equal(presetThumbnails.length, 2);
+        assert.equal(
+          presetThumbnails[0]?.getAttribute("src"),
+          findBuiltAssetUrl("seahorse_valley-", ".png").href,
+        );
+        assert.equal(
+          presetThumbnails[1]?.getAttribute("src"),
+          findBuiltAssetUrl("julia_spiral_galaxy-", ".png").href,
+        );
+        presetsButton.dispatch("click");
+        assert.equal(presetsPanel.classList.has("hidden"), false);
+
+        const firstPresetCard = presetsPanel.querySelector(".preset-card");
+        assert.ok(firstPresetCard);
+        firstPresetCard.dispatch("click");
+        assert.equal(presetsPanel.classList.has("hidden"), false);
+        assert.deepEqual(worker.postedMessages.at(-1), {
+          type: WORKER_CLIENT_MESSAGE,
+          payload: {
+            seq: 2,
+            command: {
+              type: CLIENT_SET_VIEW,
+              centerX: -0.745_428,
+              centerY: 0.113_009,
+              span: 6.0e-4,
+              rotation: 0,
+            },
+          },
+        });
+
+        const presetsCloseButton = presetsPanel.querySelector(".panel-close");
+        assert.ok(presetsCloseButton);
+        presetsCloseButton.dispatch("click");
+        assert.equal(presetsPanel.classList.has("hidden"), true);
+
         resetButton.dispatch("click");
         assert.deepEqual(worker.postedMessages.at(-1), {
           type: WORKER_CLIENT_MESSAGE,
-          payload: { seq: 2, command: { type: CLIENT_RESET_VIEW } },
+          payload: { seq: 3, command: { type: CLIENT_RESET_VIEW } },
         });
       },
     );

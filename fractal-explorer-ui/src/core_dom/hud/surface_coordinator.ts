@@ -4,6 +4,7 @@ export interface PanelSurfaceSpec {
   readonly id: string;
   readonly button: HTMLButtonElement;
   readonly panel: HTMLElement;
+  readonly scrollContainer?: HTMLElement | undefined;
 }
 
 export interface DialogSurfaceSpec {
@@ -12,15 +13,19 @@ export interface DialogSurfaceSpec {
   readonly trigger?: HTMLButtonElement | undefined;
 }
 
+interface RegisteredPanel extends PanelSurfaceSpec {
+  savedScrollTop: number;
+}
+
 interface RegisteredDialog extends DialogSurfaceSpec {
   restoreTarget: HTMLElement | undefined;
 }
 
 export class HudSurfaceCoordinator {
-  readonly #panels = new Map<string, PanelSurfaceSpec>();
+  readonly #panels = new Map<string, RegisteredPanel>();
   readonly #dialogs = new Map<string, RegisteredDialog>();
   readonly #abort = new AbortController();
-  #activePanel: PanelSurfaceSpec | undefined = undefined;
+  #activePanel: RegisteredPanel | undefined = undefined;
 
   constructor() {
     globalThis.addEventListener(
@@ -35,7 +40,7 @@ export class HudSurfaceCoordinator {
   public registerPanel(spec: PanelSurfaceSpec): void {
     const isDuplicate = this.#panels.has(spec.id);
     assert(!isDuplicate, `Duplicate panel surface id: ${spec.id}`);
-    this.#panels.set(spec.id, spec);
+    this.#panels.set(spec.id, { ...spec, savedScrollTop: 0 });
     setTriggerExpanded(spec.button, false);
     spec.panel.classList.add("hidden");
 
@@ -84,7 +89,7 @@ export class HudSurfaceCoordinator {
 
   public togglePanel(id: string): void {
     if (this.#activePanel?.id === id) {
-      this.closeActivePanel(false);
+      this.closeActivePanel(isFocusInside(this.#activePanel.panel));
       return;
     }
     this.openPanel(id);
@@ -96,12 +101,20 @@ export class HudSurfaceCoordinator {
     if (this.#activePanel?.id === id) {
       return;
     }
+    const previousHadFocus =
+      this.#activePanel !== undefined && isFocusInside(this.#activePanel.panel);
     if (this.#activePanel !== undefined) {
       this.closeActivePanel(false);
     }
     spec.panel.classList.remove("hidden");
+    if (spec.scrollContainer) {
+      spec.scrollContainer.scrollTop = spec.savedScrollTop;
+    }
     setTriggerExpanded(spec.button, true);
     this.#activePanel = spec;
+    if (previousHadFocus) {
+      spec.button.focus();
+    }
   }
 
   public closeActivePanel(restoreFocus: boolean): void {
@@ -110,6 +123,10 @@ export class HudSurfaceCoordinator {
       return;
     }
     this.#activePanel = undefined;
+    // Capture scroll position before display: none discards the panel's scroll box.
+    if (active.scrollContainer) {
+      active.savedScrollTop = active.scrollContainer.scrollTop;
+    }
     // Move or blur focus inside the panel before applying display: none so focused inputs fire
     // blur and commit/revert cleanly under HTML focus-fixup rules.
     if (restoreFocus) {
@@ -169,6 +186,11 @@ export class HudSurfaceCoordinator {
     entry.restoreTarget = undefined;
     target?.focus();
   }
+}
+
+function isFocusInside(panel: HTMLElement): boolean {
+  const active = document.activeElement;
+  return active instanceof HTMLElement && panel.contains(active);
 }
 
 function blurFocusedDescendant(panel: HTMLElement): void {

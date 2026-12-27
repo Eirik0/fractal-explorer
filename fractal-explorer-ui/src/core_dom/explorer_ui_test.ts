@@ -6,6 +6,7 @@ import {
   CLIENT_FRACTAL_SETTINGS,
   CLIENT_RESET_VIEW,
   CLIENT_RESIZE,
+  CLIENT_SET_VIEW,
   type ClientMessage,
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
@@ -20,7 +21,11 @@ import { mountExplorerUi } from "./explorer_ui.ts";
 type GenericListener = (event: unknown) => void;
 
 class FakeMediaQueryList {
-  public readonly matches = false;
+  public readonly matches: boolean;
+
+  constructor(matches = false) {
+    this.matches = matches;
+  }
 
   public addEventListener(): void {}
 }
@@ -78,6 +83,7 @@ class FakeDomNode {
   public draggable = false;
   public spellcheck = false;
   public open = false;
+  public scrollTop = 0;
   public focusCount = 0;
 
   constructor(tagName: string) {
@@ -208,16 +214,33 @@ const SAMPLE_INIT: ServerInit = {
   strategy: RENDER_STRATEGY_SCANLINE,
   passMask: 32,
   palette: [{ r: 10, g: 20, b: 30, steps: 16 }],
-  presets: [],
+  presets: [
+    {
+      id: "seahorse_valley",
+      name: "Seahorse Valley",
+      subtitle: "Cusp spirals",
+      fractal: { fractal: FRACTAL_MANDELBROT },
+      view: { centerX: -0.745_428, centerY: 0.113_009, span: 6.0e-4, rotation: 0 },
+    },
+    {
+      id: "julia_spiral_galaxy",
+      name: "Spiral Galaxy",
+      subtitle: "c = -0.8 + 0.156i",
+      fractal: { fractal: FRACTAL_JULIA, cx: -0.8, cy: 0.156 },
+      view: { centerX: 0, centerY: 0, span: 3.2, rotation: 0 },
+    },
+  ],
 };
 
 interface ExplorerUiFixture {
   readonly body: FakeDomNode;
   readonly stage: FakeDomNode;
   readonly settingsButton: FakeDomNode;
+  readonly presetsButton: FakeDomNode;
   readonly settingsPane: FakeDomNode;
   readonly resetButton: FakeDomNode;
   readonly helpButton: FakeDomNode;
+  readonly setCompactViewport: (value: boolean) => void;
   readonly globalListeners: ReadonlyMap<string, ReadonlySet<GenericListener>>;
   readonly dispatchGlobalKeyDown: (key: string) => void;
   readonly restoreGlobals: () => void;
@@ -229,6 +252,8 @@ function createExplorerUiFixture(): ExplorerUiFixture {
   stage.id = "viewport-stage";
   const settingsButton = new FakeDomNode("button");
   settingsButton.id = "settings-button";
+  const presetsButton = new FakeDomNode("button");
+  presetsButton.id = "presets-button";
   const resetButton = new FakeDomNode("button");
   resetButton.id = "reset-view-button";
   const helpButton = new FakeDomNode("button");
@@ -251,7 +276,7 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     section.id = sectionId;
     settingsPane.append(section);
   }
-  body.append(stage, settingsButton, resetButton, helpButton, settingsPane);
+  body.append(stage, settingsButton, presetsButton, resetButton, helpButton, settingsPane);
 
   const globalListeners = new Map<string, Set<GenericListener>>();
   const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
@@ -265,12 +290,16 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     });
   };
 
+  let compactViewport = false;
   overrideGlobal("innerWidth", 800);
   overrideGlobal("innerHeight", 600);
   overrideGlobal("devicePixelRatio", 2);
   overrideGlobal("Element", FakeDomNode);
   overrideGlobal("HTMLElement", FakeDomNode);
-  overrideGlobal("matchMedia", () => new FakeMediaQueryList());
+  overrideGlobal(
+    "matchMedia",
+    (query: string) => new FakeMediaQueryList(compactViewport && query === "(max-width: 640px)"),
+  );
   overrideGlobal(
     "addEventListener",
     (eventType: string, listener: GenericListener, options?: AddEventListenerOptions): void => {
@@ -295,9 +324,13 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     body,
     stage,
     settingsButton,
+    presetsButton,
     settingsPane,
     resetButton,
     helpButton,
+    setCompactViewport: (value: boolean): void => {
+      compactViewport = value;
+    },
     globalListeners,
     dispatchGlobalKeyDown: (key: string): void => {
       let prevented = false;
@@ -352,6 +385,7 @@ void describe("mountExplorerUi", () => {
         store,
         transport,
         viewportStage: fixture.stage as unknown as HTMLElement,
+        presets: SAMPLE_INIT.presets,
         maxPixels: 480_000,
         threadsNotice: "Single-threaded fallback",
       });
@@ -393,6 +427,47 @@ void describe("mountExplorerUi", () => {
       fixture.dispatchGlobalKeyDown("?");
       assert.equal(dialog.open, false);
       assert.equal(fixture.stage.focusCount, 1);
+
+      // Opening presets via P toggles the gallery panel, stays open on preset click, and closes on Escape.
+      const presetsPanel = fixture.body.querySelector("#presets-panel");
+      assert.ok(presetsPanel);
+      assert.equal(presetsPanel.classList.has("hidden"), true);
+      fixture.dispatchGlobalKeyDown("p");
+      assert.equal(presetsPanel.classList.has("hidden"), false);
+      assert.equal(fixture.presetsButton.attributes.get("aria-expanded"), "true");
+
+      const firstPresetCard = presetsPanel.querySelector(".preset-card");
+      assert.ok(firstPresetCard);
+      firstPresetCard.dispatch("click");
+      assert.equal(presetsPanel.classList.has("hidden"), false);
+      assert.deepEqual(messages.at(-1), {
+        type: CLIENT_SET_VIEW,
+        centerX: -0.745_428,
+        centerY: 0.113_009,
+        span: 6.0e-4,
+        rotation: 0,
+      });
+
+      fixture.dispatchGlobalKeyDown("Escape");
+      assert.equal(presetsPanel.classList.has("hidden"), true);
+      assert.equal(fixture.presetsButton.focusCount, 1);
+
+      // On compact mobile viewports (<= 640px), selecting a preset auto-closes the gallery and
+      // reopening restores the user's previous grid scroll position.
+      const presetGrid = presetsPanel.querySelector(".preset-grid");
+      assert.ok(presetGrid);
+      fixture.setCompactViewport(true);
+      fixture.presetsButton.dispatch("click");
+      assert.equal(presetsPanel.classList.has("hidden"), false);
+      presetGrid.scrollTop = 215;
+      firstPresetCard.dispatch("click");
+      assert.equal(presetsPanel.classList.has("hidden"), true);
+      assert.equal(fixture.presetsButton.focusCount, 2);
+
+      presetGrid.scrollTop = 0;
+      fixture.presetsButton.dispatch("click");
+      assert.equal(presetsPanel.classList.has("hidden"), false);
+      assert.equal(presetGrid.scrollTop, 215);
 
       dispose();
 

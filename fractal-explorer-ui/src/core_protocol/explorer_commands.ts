@@ -1,5 +1,10 @@
 import { type AppStateStore } from "./app_state.ts";
-import { CLIENT_RESET_VIEW, type FractalDescriptor } from "./protocol_api.ts";
+import {
+  CLIENT_RESET_VIEW,
+  CLIENT_SET_VIEW,
+  type FractalDescriptor,
+  type PresetDescriptor,
+} from "./protocol_api.ts";
 import { type RenderTransport } from "./render_transport.ts";
 
 export class ExplorerCommands {
@@ -17,6 +22,17 @@ export class ExplorerCommands {
     }
     this.#store.setFractalKind(kind);
     this.#transport.sendClientMessage({ type: CLIENT_RESET_VIEW });
+  }
+
+  public applyPreset(preset: PresetDescriptor): void {
+    this.#store.setFractal(preset.fractal);
+    this.#transport.sendClientMessage({
+      type: CLIENT_SET_VIEW,
+      centerX: preset.view.centerX,
+      centerY: preset.view.centerY,
+      span: preset.view.span,
+      rotation: preset.view.rotation,
+    });
   }
 
   public resetView(): void {

@@ -1,8 +1,12 @@
-// cSpell:words tEXt
+// cSpell:words ihdr tEXt
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
+import {
+  PRESET_THUMBNAIL_HEIGHT,
+  PRESET_THUMBNAIL_WIDTH,
+} from "../../src/core_dom/hud/preset_gallery_dom.ts";
 import {
   MANDELBROT_MAP_CENTER_X,
   MANDELBROT_MAP_CENTER_Y,
@@ -20,6 +24,15 @@ const MAP_GENERATOR_URL = new URL(
   "../../../crates/fractal_state/examples/generate_assets/main.rs",
   import.meta.url,
 );
+const RUST_PRESETS_URL = new URL("../../../crates/fractal_state/src/presets.rs", import.meta.url);
+const PRESETS_SOURCE_ROOT_URL = new URL("../../src/core_dom/hud/presets/", import.meta.url);
+const MANDELBROT_MAP_DIMENSION = 240;
+const PNG_SIGNATURE = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+interface RustPresetRef {
+  readonly id: string;
+  readonly family: "mandelbrot" | "julia";
+}
 
 function buildExpectedMapFramingChunk(): Uint8Array {
   const payload = Buffer.from(
@@ -38,13 +51,129 @@ function readRustConstant(source: string, name: string): number {
   return Number(match[1].replaceAll("_", ""));
 }
 
-function assertMandelbrotMapFramingParity(assetsDirUrl: URL): void {
-  const pngFile = readdirSync(assetsDirUrl).find(
-    name => name.startsWith("mandelbrot_map-") && name.endsWith(".png"),
+const FAMILY_BY_RUST_VARIANT = new Map<string, "mandelbrot" | "julia">([
+  ["Mandelbrot", "mandelbrot"],
+  ["Julia", "julia"],
+]);
+
+function readRustPresetRefs(source: string): readonly RustPresetRef[] {
+  const startMarker = "pub const PRESETS: &[Preset] = &[";
+  const startIndex = source.indexOf(startMarker);
+  assert.ok(startIndex >= 0, "Missing PRESETS catalog in crates/fractal_state/src/presets.rs");
+  const endIndex = source.indexOf("\n];", startIndex);
+  assert.ok(endIndex > startIndex, "Missing closing '];' for PRESETS catalog");
+  const catalogSlice = source.slice(startIndex + startMarker.length, endIndex);
+
+  const literalCount = [...catalogSlice.matchAll(/\bPreset\s*\{/gu)].length;
+  const entries: RustPresetRef[] = [];
+  for (const rawBlock of catalogSlice.split(/\bPreset\s*\{/u).slice(1)) {
+    const idMatch = /\bid:\s*"([a-z][a-z0-9_]*)"/u.exec(rawBlock);
+    const fractalMatch = /\bfractal:\s*Fractal::([A-Za-z0-9_]+)/u.exec(rawBlock);
+    assert.ok(
+      idMatch?.[1] && fractalMatch?.[1],
+      `Failed to parse Preset entry in presets.rs: ${rawBlock}`,
+    );
+    const family = FAMILY_BY_RUST_VARIANT.get(fractalMatch[1]);
+    assert.ok(family, `Unmapped Fractal variant '${fractalMatch[1]}' in static_assets_test.ts`);
+    entries.push({ id: idMatch[1], family });
+  }
+  assert.equal(
+    entries.length,
+    literalCount,
+    "Parsed preset count must match Preset literal count inside PRESETS",
   );
-  assert.ok(pngFile);
-  const pngBytes = readFileSync(new URL(pngFile, assetsDirUrl));
-  assert.ok(pngBytes.includes(buildExpectedMapFramingChunk()));
+  assert.ok(
+    entries.length >= 2,
+    "Expected at least 2 presets in crates/fractal_state/src/presets.rs",
+  );
+  return entries;
+}
+
+function assertRgbPngIhdr(
+  pngBytes: Buffer,
+  expectedWidth: number,
+  expectedHeight: number,
+  label: string,
+): void {
+  assert.ok(pngBytes.length >= 33, `${label}: PNG shorter than minimal signature + IHDR`);
+  assert.equal(
+    pngBytes.subarray(0, 8).equals(PNG_SIGNATURE),
+    true,
+    `${label}: invalid PNG signature`,
+  );
+  assert.equal(pngBytes.readUInt32BE(8), 13, `${label}: unexpected IHDR length`);
+  assert.equal(
+    pngBytes.subarray(12, 16).toString("ascii"),
+    "IHDR",
+    `${label}: first chunk must be IHDR`,
+  );
+  assert.equal(pngBytes.readUInt32BE(16), expectedWidth, `${label}: unexpected PNG width`);
+  assert.equal(pngBytes.readUInt32BE(20), expectedHeight, `${label}: unexpected PNG height`);
+  assert.equal(pngBytes[24], 8, `${label}: expected 8-bit PNG depth`);
+  assert.equal(pngBytes[25], 2, `${label}: expected 8-bit RGB PNG color type`);
+}
+
+function assertSourcePresetThumbnailParity(presets: readonly RustPresetRef[]): void {
+  const expectedByFamily = new Map<"mandelbrot" | "julia", Set<string>>([
+    ["mandelbrot", new Set<string>()],
+    ["julia", new Set<string>()],
+  ]);
+  for (const preset of presets) {
+    expectedByFamily.get(preset.family)?.add(`${preset.id}.png`);
+  }
+
+  const rootEntries = readdirSync(PRESETS_SOURCE_ROOT_URL).toSorted();
+  assert.deepEqual(rootEntries, ["julia", "mandelbrot"]);
+
+  for (const family of ["mandelbrot", "julia"] as const) {
+    const folderUrl = new URL(`${family}/`, PRESETS_SOURCE_ROOT_URL);
+    const actualFiles = readdirSync(folderUrl).toSorted();
+    const expectedFiles = [...(expectedByFamily.get(family) ?? [])].toSorted();
+    assert.deepEqual(
+      actualFiles,
+      expectedFiles,
+      `Preset thumbnail mismatch in presets/${family}/ (expected 1-to-1 parity with Rust PRESETS)`,
+    );
+    for (const filename of actualFiles) {
+      const bytes = readFileSync(new URL(filename, folderUrl));
+      assertRgbPngIhdr(
+        bytes,
+        PRESET_THUMBNAIL_WIDTH,
+        PRESET_THUMBNAIL_HEIGHT,
+        `presets/${family}/${filename}`,
+      );
+    }
+  }
+}
+
+function assertEmittedPngParity(assetsDirUrl: URL, presets: readonly RustPresetRef[]): void {
+  const emittedPngFiles = readdirSync(assetsDirUrl)
+    .filter(name => name.endsWith(".png"))
+    .toSorted();
+  const expectedStems = ["mandelbrot_map", ...presets.map(preset => preset.id)].toSorted();
+  const actualStems = emittedPngFiles.map(filename => {
+    const match = /^([a-z0-9_]+)-[A-Za-z0-9_-]+\.png$/u.exec(filename);
+    assert.ok(match?.[1], `Unexpected emitted PNG asset name "${filename}"`);
+    return match[1];
+  });
+  assert.deepEqual(
+    actualStems.toSorted(),
+    expectedStems,
+    `Emitted PNG assets in ${assetsDirUrl.pathname} must match mandelbrot_map + Rust PRESETS 1-to-1`,
+  );
+
+  for (const filename of emittedPngFiles) {
+    const bytes = readFileSync(new URL(filename, assetsDirUrl));
+    if (filename.startsWith("mandelbrot_map-")) {
+      assertRgbPngIhdr(bytes, MANDELBROT_MAP_DIMENSION, MANDELBROT_MAP_DIMENSION, filename);
+      assert.ok(
+        bytes.includes(buildExpectedMapFramingChunk()),
+        `${filename}: missing framing chunk`,
+      );
+    } else {
+      assertRgbPngIhdr(bytes, PRESET_THUMBNAIL_WIDTH, PRESET_THUMBNAIL_HEIGHT, filename);
+    }
+  }
 }
 
 function assertStrictIndexHtml(html: string, assetsDirUrl: URL): void {
@@ -62,7 +191,10 @@ function assertStrictIndexHtml(html: string, assetsDirUrl: URL): void {
 }
 
 void describe("Oxc production bundle static assets", () => {
-  void it("preserves mobile viewport metadata, mobile input font-size rule, and strips assert calls", () => {
+  void it("preserves mobile viewport metadata, mobile input font-size rule, preset PNG parity, and strips assert calls", () => {
+    const rustPresets = readRustPresetRefs(readFileSync(RUST_PRESETS_URL, "utf8"));
+    assertSourcePresetThumbnailParity(rustPresets);
+
     const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
     assertStrictIndexHtml(indexHtml, ASSETS_DIR_URL);
 
@@ -80,7 +212,7 @@ void describe("Oxc production bundle static assets", () => {
     assert.match(cssText, /forced-color-adjust:\s*none/);
     assert.equal(cssText.includes("!important"), false);
 
-    assertMandelbrotMapFramingParity(ASSETS_DIR_URL);
+    assertEmittedPngParity(ASSETS_DIR_URL, rustPresets);
     const generatorSource = readFileSync(MAP_GENERATOR_URL, "utf8");
     assert.equal(readRustConstant(generatorSource, "MAP_CENTER_X"), MANDELBROT_MAP_CENTER_X);
     assert.equal(readRustConstant(generatorSource, "MAP_CENTER_Y"), MANDELBROT_MAP_CENTER_Y);
@@ -98,10 +230,12 @@ void describe("Oxc production bundle static assets", () => {
     assert.equal(workerJs.includes("#handleWorkerMessage"), false);
     assert.equal(workerJs.includes("#splitBatches"), false);
     assert.equal(workerJs.includes("#completionBatches"), false);
+    assert.equal(mainJs.trimEnd().includes("\n"), false);
     assert.equal(workerJs.trimEnd().includes("\n"), false);
   });
 
-  void it("emits root ./sw.js, relative assets, zero blob URLs, and Oxc-minified workers for src/web", () => {
+  void it("emits root ./sw.js, relative assets, preset PNG parity, zero blob URLs, and Oxc-minified workers for src/web", () => {
+    const rustPresets = readRustPresetRefs(readFileSync(RUST_PRESETS_URL, "utf8"));
     const webHtml = readFileSync(new URL("index.html", WEB_DIST_DIR_URL), "utf8");
     assertStrictIndexHtml(webHtml, WEB_ASSETS_DIR_URL);
     assert.match(webHtml, /href="\.\/assets\/main-[^"]+\.css"/);
@@ -114,7 +248,7 @@ void describe("Oxc production bundle static assets", () => {
     assert.match(serviceWorkerJs, /only-if-cached/);
     assert.equal(serviceWorkerJs.includes("blob:"), false);
 
-    assertMandelbrotMapFramingParity(WEB_ASSETS_DIR_URL);
+    assertEmittedPngParity(WEB_ASSETS_DIR_URL, rustPresets);
     const webAssets = readdirSync(WEB_ASSETS_DIR_URL);
     const mainFile = webAssets.find(name => name.startsWith("main-") && name.endsWith(".js"));
     const presenterFile = webAssets.find(

@@ -237,6 +237,19 @@ export class AppStateStore {
     }
   }
 
+  public setFractal(fractal: FractalDescriptor): void {
+    switch (fractal.fractal) {
+      case FRACTAL_JULIA: {
+        this.setJuliaParams(fractal.cx, fractal.cy);
+        return;
+      }
+      case FRACTAL_MANDELBROT: {
+        this.setFractalKind(FRACTAL_MANDELBROT);
+        return;
+      }
+    }
+  }
+
   public setFractalKind(kind: FractalDescriptor["fractal"]): void {
     if (this.#state.fractal.fractal === kind) return;
     const fractal: FractalDescriptor =

@@ -11,6 +11,7 @@ import { type Viewport } from "../viewport.ts";
 import {
   type KeyboardStageMetrics,
   initializeKeyboardController,
+  isPresetsToggleEvent,
   isShortcutsToggleEvent,
   resolveKeyboardCommand,
 } from "./keyboard_controller.ts";
@@ -241,6 +242,37 @@ void describe("resolveKeyboardCommand", () => {
     }
   });
 
+  void it("matches unmodified non-repeat P outside editable targets and open modals", () => {
+    assert.equal(
+      isPresetsToggleEvent({
+        key: "p",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BODY",
+        isModalOpen: false,
+      }),
+      true,
+    );
+    assert.equal(
+      isPresetsToggleEvent({
+        key: "P",
+        hasModifier: false,
+        repeat: false,
+        targetTagName: "BUTTON",
+        isInsidePanel: true,
+      }),
+      true,
+    );
+    for (const info of [
+      { key: "p", hasModifier: true, repeat: false, targetTagName: "BODY" },
+      { key: "p", hasModifier: false, repeat: true, targetTagName: "BODY" },
+      { key: "p", hasModifier: false, repeat: false, targetTagName: "INPUT" },
+      { key: "p", hasModifier: false, repeat: false, targetTagName: "BODY", isModalOpen: true },
+    ]) {
+      assert.equal(isPresetsToggleEvent(info), false);
+    }
+  });
+
   void it("wires keydown to stage metrics, dispatches commands, and aborts listener on dispose", () => {
     const globalListeners = createFakeListenerTarget();
     const restore = installFakeGlobals([
@@ -269,12 +301,16 @@ void describe("resolveKeyboardCommand", () => {
       } as unknown as Viewport;
 
       let shortcutToggles = 0;
+      let presetToggles = 0;
       let resetCount = 0;
       let modalOpen = false;
       const dispose = initializeKeyboardController(transport, fakeStage, fakeViewport, {
         isModalOpen: () => modalOpen,
         onResetView: () => {
           resetCount += 1;
+        },
+        onTogglePresets: () => {
+          presetToggles += 1;
         },
         onToggleShortcuts: () => {
           shortcutToggles += 1;
@@ -311,6 +347,17 @@ void describe("resolveKeyboardCommand", () => {
         },
       });
       dispatch({
+        key: "p",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        repeat: false,
+        target: new FakeDomElement("BODY"),
+        preventDefault: (): void => {
+          prevented += 1;
+        },
+      });
+      dispatch({
         key: "?",
         ctrlKey: false,
         metaKey: false,
@@ -321,8 +368,19 @@ void describe("resolveKeyboardCommand", () => {
           prevented += 1;
         },
       });
-      // While the shortcuts modal is open, canvas reset and navigation stay suppressed,
-      // while ? still toggles the modal closed.
+      // While the shortcuts modal is open, canvas reset, presets toggle, and navigation stay
+      // suppressed, while ? still toggles the modal closed.
+      dispatch({
+        key: "p",
+        ctrlKey: false,
+        metaKey: false,
+        altKey: false,
+        repeat: false,
+        target: new FakeDomElement("BODY"),
+        preventDefault: (): void => {
+          prevented += 1;
+        },
+      });
       dispatch({
         key: "r",
         ctrlKey: false,
@@ -381,7 +439,8 @@ void describe("resolveKeyboardCommand", () => {
         },
       });
       assert.equal(rectReads, 1);
-      assert.equal(prevented, 4);
+      assert.equal(prevented, 5);
+      assert.equal(presetToggles, 1);
       assert.equal(resetCount, 1);
       assert.deepEqual(sent, [
         {

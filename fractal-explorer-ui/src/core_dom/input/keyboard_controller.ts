@@ -8,6 +8,8 @@ import { type Viewport } from "../viewport.ts";
 import {
   CANVAS_NAVIGATION_ACTIONS,
   KEYBOARD_PAN_FRACTION,
+  PRESETS_TOGGLE_KEY_LOWER,
+  PRESETS_TOGGLE_KEY_UPPER,
   RESET_VIEW_HOME_KEY,
   RESET_VIEW_KEY_LOWER,
   RESET_VIEW_KEY_UPPER,
@@ -33,6 +35,7 @@ export interface KeyboardStageMetrics {
 export interface KeyboardControllerOptions {
   readonly isModalOpen?: (() => boolean) | undefined;
   readonly onResetView?: (() => void) | undefined;
+  readonly onTogglePresets?: (() => void) | undefined;
   readonly onToggleShortcuts?: (() => void) | undefined;
 }
 
@@ -55,6 +58,7 @@ export function initializeKeyboardController(
 
   const isModalOpen = options?.isModalOpen;
   const onResetView = options?.onResetView;
+  const onTogglePresets = options?.onTogglePresets;
   const onToggleShortcuts = options?.onToggleShortcuts;
 
   globalThis.addEventListener(
@@ -65,6 +69,13 @@ export function initializeKeyboardController(
         if (onToggleShortcuts) {
           event.preventDefault();
           onToggleShortcuts();
+        }
+        return;
+      }
+      if (isPresetsToggleEvent(info)) {
+        if (onTogglePresets) {
+          event.preventDefault();
+          onTogglePresets();
         }
         return;
       }
@@ -85,6 +96,16 @@ export function initializeKeyboardController(
 export function isShortcutsToggleEvent(info: ShortcutEventInfo): boolean {
   return (
     info.key === SHORTCUT_TOGGLE_KEY && !info.hasModifier && !info.repeat && !isEditableTarget(info)
+  );
+}
+
+export function isPresetsToggleEvent(info: ShortcutEventInfo): boolean {
+  return (
+    (info.key === PRESETS_TOGGLE_KEY_LOWER || info.key === PRESETS_TOGGLE_KEY_UPPER)
+    && !info.hasModifier
+    && !info.repeat
+    && !info.isModalOpen
+    && !isEditableTarget(info)
   );
 }
 
