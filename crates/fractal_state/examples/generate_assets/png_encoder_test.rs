@@ -2,6 +2,13 @@
 
 use super::*;
 
+struct DecodedPng {
+  width: u32,
+  height: u32,
+  text_chunk: Option<Vec<u8>>,
+  pixels: Vec<u8>,
+}
+
 struct BitReader<'a> {
   bytes: &'a [u8],
   byte_index: usize,
@@ -64,33 +71,37 @@ fn png_codec_primitives_match_rfc_known_answer_vectors() {
 }
 
 #[test]
-fn mandelbrot_map_renders_symmetric_high_contrast_png_and_round_trips_pixels() {
-  let pixels = render_mandelbrot_grayscale(64);
-  assert_eq!(pixels.len(), 64 * 64);
-
-  // Horizontal symmetry around the real axis (cy = 0): top row matches bottom row.
-  for column in 0..64 {
-    assert_eq!(pixels[column], pixels[63 * 64 + column]);
+fn rgb_png_encoder_round_trips_pixels_with_and_without_text_chunk() {
+  let width = 24_u32;
+  let height = 16_u32;
+  let mut pixels = Vec::with_capacity((width * height * 3) as usize);
+  for row in 0..height {
+    for column in 0..width {
+      let red = u8::try_from((column * 11) % 256).expect("byte");
+      let green = u8::try_from((row * 17) % 256).expect("byte");
+      let blue = u8::try_from(((row + column) * 7) % 256).expect("byte");
+      pixels.extend_from_slice(&[red, green, blue]);
+    }
   }
 
-  // Deep cardioid interior (-0.2, 0.0) renders dark; far corner exterior renders medium-dark.
-  let interior_column = usize::from(round_gray(((-0.2 - MAP_CENTER_X) / MAP_SPAN + 0.5) * 64.0));
-  assert_eq!(pixels[32 * 64 + interior_column], round_gray(INTERIOR_GRAY));
-  assert!(pixels[0] >= round_gray(EXTERIOR_MIN_GRAY));
+  let with_text = encode_rgb_png(width, height, &pixels, Some(("fractal-map-view", "-0.75,0,2.8")));
+  let decoded = decode_rgb_png(&with_text);
+  assert_eq!((decoded.width, decoded.height), (width, height));
+  assert_eq!(decoded.text_chunk.as_deref(), Some(b"fractal-map-view\0-0.75,0,2.8".as_slice()));
+  assert_eq!(decoded.pixels, pixels);
 
-  let png = encode_grayscale_png(64, 64, &pixels);
-  assert!(png.len() < 46_080);
-
-  let (width, height, decoded) = decode_grayscale_png(&png);
-  assert_eq!((width, height), (64, 64));
-  assert_eq!(decoded, pixels);
+  let without_text = encode_rgb_png(width, height, &pixels, None);
+  let plain = decode_rgb_png(&without_text);
+  assert_eq!((plain.width, plain.height), (width, height));
+  assert_eq!(plain.text_chunk, None);
+  assert_eq!(plain.pixels, pixels);
 }
 
-fn decode_grayscale_png(png: &[u8]) -> (u32, u32, Vec<u8>) {
+fn decode_rgb_png(png: &[u8]) -> DecodedPng {
   assert!(png.starts_with(&PNG_SIGNATURE), "missing PNG signature");
   let mut cursor = PNG_SIGNATURE.len();
   let mut dimensions = None;
-  let mut framing_chunk = None;
+  let mut text_chunk = None;
   let mut idat = Vec::new();
   let mut saw_iend = false;
 
@@ -114,12 +125,12 @@ fn decode_grayscale_png(png: &[u8]) -> (u32, u32, Vec<u8>) {
         assert_eq!(data.len(), 13);
         let width = u32::from_be_bytes(data[0..4].try_into().expect("width bytes"));
         let height = u32::from_be_bytes(data[4..8].try_into().expect("height bytes"));
-        assert_eq!(&data[8..13], &[8, 0, 0, 0, 0], "expected 8-bit non-interlaced grayscale IHDR");
+        assert_eq!(&data[8..13], &[8, 2, 0, 0, 0], "expected 8-bit non-interlaced RGB IHDR");
         dimensions = Some((width, height));
       }
       b"tEXt" => {
-        assert!(framing_chunk.is_none(), "duplicate tEXt chunk");
-        framing_chunk = Some(data.to_vec());
+        assert!(text_chunk.is_none(), "duplicate tEXt chunk");
+        text_chunk = Some(data.to_vec());
       }
       b"IDAT" => idat.extend_from_slice(data),
       b"IEND" => {
@@ -132,15 +143,12 @@ fn decode_grayscale_png(png: &[u8]) -> (u32, u32, Vec<u8>) {
   }
 
   assert!(saw_iend, "missing IEND chunk");
-  let expected_framing =
-    format!("{MAP_VIEW_CHUNK_KEYWORD}\0{MAP_CENTER_X},{MAP_CENTER_Y},{MAP_SPAN}");
-  assert_eq!(framing_chunk.as_deref(), Some(expected_framing.as_bytes()));
   let (width, height) = dimensions.expect("missing IHDR chunk");
   let filtered = zlib_decompress_fixed_huffman(&idat);
   let width_usize = usize::try_from(width).expect("width fits in usize");
   let height_usize = usize::try_from(height).expect("height fits in usize");
-  let pixels = unfilter_scanlines_paeth(width_usize, height_usize, &filtered);
-  (width, height, pixels)
+  let pixels = unfilter_scanlines_paeth_rgb(width_usize, height_usize, &filtered);
+  DecodedPng { width, height, text_chunk, pixels }
 }
 
 fn zlib_decompress_fixed_huffman(zlib: &[u8]) -> Vec<u8> {
@@ -199,19 +207,28 @@ fn read_fixed_literal_or_length(reader: &mut BitReader<'_>) -> u32 {
   144 + (nine - 0x190)
 }
 
-fn unfilter_scanlines_paeth(width: usize, height: usize, filtered: &[u8]) -> Vec<u8> {
-  assert_eq!(filtered.len(), (width + 1) * height, "unexpected filtered scanline byte count");
-  let mut pixels = vec![0_u8; width * height];
+fn unfilter_scanlines_paeth_rgb(width: usize, height: usize, filtered: &[u8]) -> Vec<u8> {
+  let row_bytes = width * BYTES_PER_PIXEL_RGB;
+  assert_eq!(filtered.len(), (row_bytes + 1) * height, "unexpected filtered scanline byte count");
+  let mut pixels = vec![0_u8; row_bytes * height];
   for row in 0..height {
-    let row_offset = row * (width + 1);
+    let row_offset = row * (row_bytes + 1);
     assert_eq!(filtered[row_offset], 4, "expected PNG Paeth filter byte");
-    let pixel_row = row * width;
-    for column in 0..width {
-      let left = if column > 0 { pixels[pixel_row + column - 1] } else { 0 };
-      let up = if row > 0 { pixels[pixel_row - width + column] } else { 0 };
-      let up_left = if row > 0 && column > 0 { pixels[pixel_row - width + column - 1] } else { 0 };
-      pixels[pixel_row + column] =
-        filtered[row_offset + 1 + column].wrapping_add(paeth_predictor(left, up, up_left));
+    let pixel_row = row * row_bytes;
+    for byte_offset in 0..row_bytes {
+      let left = if byte_offset >= BYTES_PER_PIXEL_RGB {
+        pixels[pixel_row + byte_offset - BYTES_PER_PIXEL_RGB]
+      } else {
+        0
+      };
+      let up = if row > 0 { pixels[pixel_row - row_bytes + byte_offset] } else { 0 };
+      let up_left = if row > 0 && byte_offset >= BYTES_PER_PIXEL_RGB {
+        pixels[pixel_row - row_bytes + byte_offset - BYTES_PER_PIXEL_RGB]
+      } else {
+        0
+      };
+      pixels[pixel_row + byte_offset] =
+        filtered[row_offset + 1 + byte_offset].wrapping_add(paeth_predictor(left, up, up_left));
     }
   }
   pixels

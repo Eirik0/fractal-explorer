@@ -134,6 +134,7 @@ const SAMPLE_INIT: ServerInit = {
   strategy: RENDER_STRATEGY_SCANLINE,
   passMask: 32,
   palette: [{ r: 0, g: 0, b: 0, steps: 16 }],
+  presets: [],
 };
 
 interface ScheduledTimer {

@@ -27,6 +27,7 @@ class FakeElement {
 
   public readonly listeners = new Map<string, Set<GenericListener>>();
   public readonly descendants = new Set<FakeElement>();
+  public scrollTop = 0;
   public focusCount = 0;
   public blurCount = 0;
   public onFocus: (() => void) | undefined = undefined;
@@ -177,6 +178,7 @@ void describe("HudSurfaceCoordinator", () => {
       settingsPanel.descendants.add(settingsInput);
       const presetsButton = new FakeElement();
       const presetsPanel = new FakeElement();
+      const presetsGrid = new FakeElement();
       const events: string[] = [];
 
       settingsInput.onBlur = (): void => {
@@ -195,13 +197,15 @@ void describe("HudSurfaceCoordinator", () => {
         id: "presets",
         button: presetsButton as unknown as HTMLButtonElement,
         panel: presetsPanel as unknown as HTMLElement,
+        scrollContainer: presetsGrid as unknown as HTMLElement,
       });
 
       settingsButton.dispatch("click");
       assert.equal(settingsPanel.classList.has("hidden"), false);
       assert.equal(settingsButton.attributes.get("aria-expanded"), "true");
 
-      // Opening another panel blurs focused descendants before hiding the outgoing panel.
+      // Opening another panel blurs focused descendants before hiding the outgoing panel and
+      // moves focus to the newly opened panel trigger instead of dropping to document.body.
       harness.setActiveElement(settingsInput);
       harness.coordinator.openPanel("presets");
       assert.equal(settingsPanel.classList.has("hidden"), true);
@@ -210,6 +214,7 @@ void describe("HudSurfaceCoordinator", () => {
       assert.equal(settingsInput.blurCount, 1);
       assert.equal(presetsPanel.classList.has("hidden"), false);
       assert.equal(presetsButton.attributes.get("aria-expanded"), "true");
+      assert.equal(presetsButton.focusCount, 1);
 
       // Already-handled Escape (e.g. marquee cancellation) leaves the open panel intact.
       assert.equal(harness.dispatchGlobalKeyDown("Escape", true), true);
@@ -219,8 +224,36 @@ void describe("HudSurfaceCoordinator", () => {
       assert.equal(harness.dispatchGlobalKeyDown("Escape", false), true);
       assert.equal(presetsPanel.classList.has("hidden"), true);
       assert.equal(presetsButton.attributes.get("aria-expanded"), "false");
-      assert.equal(presetsButton.focusCount, 1);
-      assert.deepEqual(events, ["blur:hidden=false", "focus:hidden=false"]);
+      assert.equal(presetsButton.focusCount, 2);
+      assert.deepEqual(events, ["blur:hidden=false", "focus:hidden=false", "focus:hidden=false"]);
+
+      // Toggling a panel closed via shortcut restores trigger focus only when focus was inside it.
+      const presetsCard = new FakeElement();
+      presetsPanel.descendants.add(presetsCard);
+      const stage = new FakeElement();
+      harness.coordinator.openPanel("presets");
+      harness.setActiveElement(presetsCard);
+      harness.coordinator.togglePanel("presets");
+      assert.equal(presetsPanel.classList.has("hidden"), true);
+      assert.equal(presetsButton.focusCount, 3);
+
+      harness.coordinator.openPanel("presets");
+      harness.setActiveElement(stage);
+      presetsGrid.scrollTop = 280;
+      harness.coordinator.togglePanel("presets");
+      assert.equal(presetsPanel.classList.has("hidden"), true);
+      assert.equal(presetsButton.focusCount, 3);
+
+      // Simulate browser resetting scrollTop while display: none and verify reopen restores it.
+      presetsGrid.scrollTop = 0;
+      harness.coordinator.openPanel("presets");
+      assert.equal(presetsGrid.scrollTop, 280);
+      // Resetting scrollTop to 0 (e.g. filter switch) before closing persists 0 on next reopen.
+      presetsGrid.scrollTop = 0;
+      harness.coordinator.closeActivePanel(false);
+      presetsGrid.scrollTop = 99;
+      harness.coordinator.openPanel("presets");
+      assert.equal(presetsGrid.scrollTop, 0);
     } finally {
       harness.restore();
     }

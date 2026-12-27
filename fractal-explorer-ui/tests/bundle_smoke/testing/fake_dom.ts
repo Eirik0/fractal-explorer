@@ -9,6 +9,7 @@ export class FakeElement {
   public readonly children: FakeElement[] = [];
   public readonly dataset: Record<string, string> = {};
   public readonly style: FakeStyle = new FakeStyle();
+  readonly #attributes = new Map<string, string>();
   readonly #listeners = new Map<string, Listener[]>();
   public parent: FakeElement | undefined = undefined;
   public id = "";
@@ -27,6 +28,7 @@ export class FakeElement {
   public width = 0;
   public height = 0;
   public open = false;
+  public scrollTop = 0;
   public tabIndex = 0;
   public inputMode = "";
   public spellcheck = false;
@@ -61,12 +63,16 @@ export class FakeElement {
     }
   }
 
-  public setAttribute(): void {
-    // No-op in minimal DOM shim.
+  public setAttribute(name: string, value: string): void {
+    this.#attributes.set(name, value);
   }
 
-  public removeAttribute(): void {
-    // No-op in minimal DOM shim.
+  public getAttribute(name: string): string | undefined {
+    return this.#attributes.get(name);
+  }
+
+  public removeAttribute(name: string): void {
+    this.#attributes.delete(name);
   }
 
   public after(...nodes: (FakeElement | string)[]): void {
@@ -213,6 +219,7 @@ export function buildMinimalDom(): {
   documentRoot.append(
     viewportStage,
     registerElement(byId, "button", "settings-button"),
+    registerElement(byId, "button", "presets-button"),
     registerElement(byId, "button", "reset-view-button"),
     registerElement(byId, "button", "help-button"),
   );

@@ -25,6 +25,13 @@
   background: var(--color-border);
 }
 
+.hud-icon {
+  display: block;
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+}
+
 /* Panel & Interactive Primitives */
 .ui-panel {
   z-index: var(--z-hud);

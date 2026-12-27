@@ -109,6 +109,18 @@ fn golden_server_messages_round_trip() {
         strategy: RenderStrategyDescriptor::FloodFillBreadthFirst,
         pass_mask: 511,
         palette: vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }],
+        presets: vec![PresetDescriptor {
+          id: "seahorse_valley".to_owned(),
+          name: "Seahorse Valley".to_owned(),
+          subtitle: "Cusp spirals".to_owned(),
+          fractal: FractalDescriptor::Mandelbrot,
+          view: PresetView {
+            center_x: -0.745_428,
+            center_y: 0.113_009,
+            span: 0.000_6,
+            rotation: 0.35,
+          },
+        }],
       },
       ServerMessage::Init {
         threads: ThreadConfig { max_threads: 4, thread_count: 2 },
@@ -117,6 +129,13 @@ fn golden_server_messages_round_trip() {
         strategy: RenderStrategyDescriptor::Scanline,
         pass_mask: 33,
         palette: vec![ColorStep { r: 12, g: 34, b: 56, steps: 128 }],
+        presets: vec![PresetDescriptor {
+          id: "julia_spiral_galaxy".to_owned(),
+          name: "Spiral Galaxy".to_owned(),
+          subtitle: "c = -0.8 + 0.156i".to_owned(),
+          fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 },
+          view: PresetView { center_x: 0.25, center_y: -0.25, span: 3.2, rotation: -0.5 },
+        }],
       },
     ]
   );
@@ -155,10 +174,26 @@ fn domain_conversions_and_serialize_server_init() {
 
   let init = ServerMessage::from(config);
   let serialized = encode_server_message(&init);
-  assert_eq!(
-    serialized,
-    r#"{"type":"0","threads":{"maxThreads":8,"threadCount":4},"fractal":{"fractal":"1"},"maxIterations":25000,"strategy":"1","passMask":511,"palette":[{"r":0,"g":7,"b":100,"steps":32}]}"#
-  );
+  let round_tripped: ServerMessage = serde_json::from_str(&serialized).unwrap();
+  assert_eq!(round_tripped, init);
+  let ServerMessage::Init {
+    threads,
+    fractal,
+    max_iterations,
+    strategy,
+    pass_mask,
+    palette,
+    presets,
+  } = round_tripped;
+  assert_eq!(threads, ThreadConfig { max_threads: 8, thread_count: 4 });
+  assert_eq!(fractal, FractalDescriptor::Mandelbrot);
+  assert_eq!(max_iterations, 25_000);
+  assert_eq!(strategy, RenderStrategyDescriptor::FloodFillBreadthFirst);
+  assert_eq!(pass_mask, 511);
+  assert_eq!(palette, vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }]);
+  assert_eq!(presets.len(), PRESETS.len());
+  assert_eq!(presets[0], PresetDescriptor::from(&PRESETS[0]));
+  assert_eq!(presets.last().unwrap(), &PresetDescriptor::from(PRESETS.last().unwrap()));
 }
 
 #[test]

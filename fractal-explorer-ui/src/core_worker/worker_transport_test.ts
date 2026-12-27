@@ -33,6 +33,7 @@ void describe("worker_transport boundary helpers", () => {
       strategy: RENDER_STRATEGY_SCANLINE,
       passMask: 511,
       palette: [{ r: 1, g: 2, b: 3, steps: 64 }],
+      presets: [],
     };
     assert.deepEqual(parseServerMessage(JSON.stringify(sampleServer)), sampleServer);
     assert.deepEqual(

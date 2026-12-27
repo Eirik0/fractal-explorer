@@ -17,6 +17,8 @@ use fractal_engine::render::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::presets::{PRESETS, Preset};
+
 pub const MAX_IMAGE_DIMENSION: u32 = 16_384;
 pub const MAX_IMAGE_PIXELS: u64 = 33_554_432;
 pub const MAX_PALETTE_STOPS: usize = 256;
@@ -396,6 +398,50 @@ pub struct ThreadConfig {
   pub thread_count: u32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub struct PresetView {
+  pub center_x: f64,
+  pub center_y: f64,
+  pub span: f64,
+  pub rotation: f64,
+}
+
+impl From<ViewportView> for PresetView {
+  fn from(value: ViewportView) -> Self {
+    Self {
+      center_x: value.center.x,
+      center_y: value.center.y,
+      span: value.span,
+      rotation: value.rotation,
+    }
+  }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[serde(rename_all = "camelCase")]
+pub struct PresetDescriptor {
+  pub id: String,
+  pub name: String,
+  pub subtitle: String,
+  pub fractal: FractalDescriptor,
+  pub view: PresetView,
+}
+
+impl From<&Preset> for PresetDescriptor {
+  fn from(value: &Preset) -> Self {
+    Self {
+      id: value.id.to_owned(),
+      name: value.name.to_owned(),
+      subtitle: value.subtitle.to_owned(),
+      fractal: value.fractal.into(),
+      view: value.view.into(),
+    }
+  }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(Deserialize))]
 #[serde(tag = "type")]
@@ -408,6 +454,7 @@ pub enum ServerMessage {
     strategy: RenderStrategyDescriptor,
     pass_mask: u16,
     palette: Vec<ColorStep>,
+    presets: Vec<PresetDescriptor>,
   },
 }
 
@@ -423,6 +470,7 @@ impl From<RenderConfig> for ServerMessage {
       strategy: config.strategy.into(),
       pass_mask: config.passes.bits(),
       palette: config.palette.steps().iter().copied().map(Into::into).collect(),
+      presets: PRESETS.iter().map(PresetDescriptor::from).collect(),
     }
   }
 }
@@ -433,6 +481,8 @@ const _: () = {
   assert_send_sync::<ClientMessageError>();
   assert_send_sync::<ClientCommand>();
   assert_send_sync::<SequencedClientCommand>();
+  assert_send_sync::<PresetView>();
+  assert_send_sync::<PresetDescriptor>();
   assert_send_sync::<ServerMessage>();
 };
 

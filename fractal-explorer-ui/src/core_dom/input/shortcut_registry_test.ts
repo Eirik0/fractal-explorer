@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   CANVAS_NAVIGATION_ACTIONS,
+  PRESETS_TOGGLE_KEY_UPPER,
   RESET_VIEW_HOME_KEY,
   RESET_VIEW_KEY_UPPER,
   SHORTCUT_SECTIONS,
@@ -28,6 +29,7 @@ void describe("shortcut_registry", () => {
       "]",
       RESET_VIEW_KEY_UPPER,
       RESET_VIEW_HOME_KEY,
+      PRESETS_TOGGLE_KEY_UPPER,
       SHORTCUT_TOGGLE_KEY,
       "Esc",
     ]) {

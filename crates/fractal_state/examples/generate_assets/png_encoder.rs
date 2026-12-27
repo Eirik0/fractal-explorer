@@ -1,28 +1,10 @@
 // cSpell:words bfinal btype idat iend ihdr paeth rposition tEXt
-//! Generates the static grayscale Mandelbrot c-plane reference PNG for the inline Julia map.
+//! Minimal zero-dependency 8-bit RGB PNG encoder (Paeth filter + LZ77 fixed-Huffman DEFLATE).
 
 #![forbid(unsafe_code)]
 
-use std::path::PathBuf;
-use std::{env, fs};
-
-use fractal_core::{CartesianSpace, Point, Size, ViewportView};
-use fractal_engine::fractals::Fractal;
-
-const MAP_SIZE: u32 = 240;
-const SUPERSAMPLE_GRID: u32 = 4;
-const MAX_ITERATIONS: u32 = 512;
-const MAP_CENTER_X: f64 = -0.75;
-const MAP_CENTER_Y: f64 = 0.0;
-const MAP_SPAN: f64 = 2.8;
-const MAP_VIEW_CHUNK_KEYWORD: &str = "fractal-map-view";
-const INTERIOR_GRAY: f64 = 12.0;
-const EXTERIOR_MIN_GRAY: f64 = 28.0;
-const EXTERIOR_MAX_GRAY: f64 = 242.0;
-const DEFAULT_OUTPUT_PATH: &str =
-  "fractal-explorer-ui/src/core_dom/settings/julia_map/mandelbrot_map.png";
-
 const PNG_SIGNATURE: [u8; 8] = [137, 80, 78, 71, 13, 10, 26, 10];
+const BYTES_PER_PIXEL_RGB: usize = 3;
 const MAX_MATCH_LENGTH: usize = 258;
 const MIN_MATCH_LENGTH: usize = 3;
 const MAX_WINDOW_DISTANCE: usize = 4_096;
@@ -131,122 +113,67 @@ impl BitWriter {
   }
 }
 
-fn main() {
-  let output_path = parse_output_path(env::args().skip(1));
-  let pixels = render_mandelbrot_grayscale(MAP_SIZE);
-  let png_bytes = encode_grayscale_png(MAP_SIZE, MAP_SIZE, &pixels);
-  if let Some(parent) = output_path.parent()
-    && !parent.as_os_str().is_empty()
-  {
-    fs::create_dir_all(parent).expect("failed to create output directory");
-  }
-  fs::write(&output_path, &png_bytes).expect("failed to write Mandelbrot map PNG");
-  println!(
-    "Wrote {} ({}x{}, {} bytes)",
-    output_path.display(),
-    MAP_SIZE,
-    MAP_SIZE,
-    png_bytes.len()
-  );
-}
-
-fn parse_output_path(mut args: impl Iterator<Item = String>) -> PathBuf {
-  let Some(first) = args.next() else {
-    return PathBuf::from(DEFAULT_OUTPUT_PATH);
-  };
-  assert_eq!(first, "--output", "usage: generate_mandelbrot_map [--output <path>]");
-  let path = args.next().expect("missing <path> after --output");
-  assert!(args.next().is_none(), "unexpected trailing CLI arguments");
-  PathBuf::from(path)
-}
-
-fn render_mandelbrot_grayscale(dimension: u32) -> Vec<u8> {
-  let size = Size::new(dimension, dimension);
-  let space = CartesianSpace::from_view(
-    size,
-    ViewportView::new(Point::new(MAP_CENTER_X, MAP_CENTER_Y), MAP_SPAN, 0.0),
-  );
-  let sample_step = 1.0 / f64::from(SUPERSAMPLE_GRID);
-  let inv_samples = 1.0 / f64::from(SUPERSAMPLE_GRID * SUPERSAMPLE_GRID);
-  let log_max = f64::from(MAX_ITERATIONS + 1).ln();
-
-  let pixel_count = usize::try_from(dimension * dimension).expect("pixel count fits in usize");
-  let mut pixels = Vec::with_capacity(pixel_count);
-  for py in 0..dimension {
-    for px in 0..dimension {
-      let mut gray_sum = 0.0_f64;
-      for sy in 0..SUPERSAMPLE_GRID {
-        let cy = space.transform_y(f64::from(py) + (f64::from(sy) + 0.5) * sample_step);
-        for sx in 0..SUPERSAMPLE_GRID {
-          let cx = space.transform_x(f64::from(px) + (f64::from(sx) + 0.5) * sample_step);
-          let steps = Fractal::Mandelbrot
-            .escape_time(Point::new(cx, cy), MAX_ITERATIONS, || false)
-            .expect("static map generation is never cancelled");
-          gray_sum += shade_escape_steps(steps, log_max);
-        }
-      }
-      pixels.push(round_gray(gray_sum * inv_samples));
-    }
-  }
-  pixels
-}
-
-fn shade_escape_steps(steps: u32, log_max: f64) -> f64 {
-  if steps >= MAX_ITERATIONS {
-    return INTERIOR_GRAY;
-  }
-  let normalized = (f64::from(steps).ln_1p() / log_max).clamp(0.0, 1.0);
-  let curved = normalized.powf(0.8);
-  EXTERIOR_MIN_GRAY + curved * (EXTERIOR_MAX_GRAY - EXTERIOR_MIN_GRAY)
-}
-
-#[expect(
-  clippy::cast_possible_truncation,
-  clippy::cast_sign_loss,
-  reason = "grayscale intensity is clamped strictly into [0.0, 255.0] before rounding to u8"
-)]
-const fn round_gray(value: f64) -> u8 {
-  value.clamp(0.0, 255.0).round() as u8
-}
-
-fn encode_grayscale_png(width: u32, height: u32, pixels: &[u8]) -> Vec<u8> {
+/// Encodes row-major 8-bit RGB pixel bytes (`width * height * 3`) into a lossless PNG stream with
+/// an optional Latin-1 `tEXt` `(keyword, text)` chunk.
+pub(crate) fn encode_rgb_png(
+  width: u32,
+  height: u32,
+  pixels: &[u8],
+  text_chunk: Option<(&str, &str)>,
+) -> Vec<u8> {
   let width_usize = usize::try_from(width).expect("width fits in usize");
   let height_usize = usize::try_from(height).expect("height fits in usize");
   assert_eq!(
     pixels.len(),
-    width_usize * height_usize,
-    "pixel buffer length must match width*height"
+    width_usize * height_usize * BYTES_PER_PIXEL_RGB,
+    "RGB pixel buffer length must match width * height * 3"
   );
 
-  let filtered = filter_scanlines_paeth(width_usize, height_usize, pixels);
+  let filtered = filter_scanlines_paeth_rgb(width_usize, height_usize, pixels);
   let zlib_data = zlib_compress_fixed_huffman(&filtered);
 
   let mut ihdr = [0_u8; 13];
   ihdr[0..4].copy_from_slice(&width.to_be_bytes());
   ihdr[4..8].copy_from_slice(&height.to_be_bytes());
-  ihdr[8] = 8; // 8-bit grayscale
-  ihdr[9] = 0; // color type: grayscale
+  ihdr[8] = 8; // 8 bits per channel
+  ihdr[9] = 2; // color type: RGB
 
-  let framing = format!("{MAP_VIEW_CHUNK_KEYWORD}\0{MAP_CENTER_X},{MAP_CENTER_Y},{MAP_SPAN}");
-  let mut output = Vec::with_capacity(PNG_SIGNATURE.len() + zlib_data.len() + framing.len() + 80);
+  let text_payload = text_chunk.map(|(keyword, text)| {
+    assert!(!keyword.is_empty() && keyword.len() <= 79, "tEXt keyword length must be 1..=79");
+    assert!(!keyword.as_bytes().contains(&0), "tEXt keyword must not contain a zero byte");
+    format!("{keyword}\0{text}")
+  });
+  let extra_bytes = text_payload.as_ref().map_or(0, |payload| payload.len() + 12);
+  let mut output = Vec::with_capacity(PNG_SIGNATURE.len() + zlib_data.len() + extra_bytes + 68);
   output.extend_from_slice(&PNG_SIGNATURE);
   write_png_chunk(&mut output, *b"IHDR", &ihdr);
-  write_png_chunk(&mut output, *b"tEXt", framing.as_bytes());
+  if let Some(payload) = &text_payload {
+    write_png_chunk(&mut output, *b"tEXt", payload.as_bytes());
+  }
   write_png_chunk(&mut output, *b"IDAT", &zlib_data);
   write_png_chunk(&mut output, *b"IEND", &[]);
   output
 }
 
-fn filter_scanlines_paeth(width: usize, height: usize, pixels: &[u8]) -> Vec<u8> {
-  let mut filtered = Vec::with_capacity((width + 1) * height);
+fn filter_scanlines_paeth_rgb(width: usize, height: usize, pixels: &[u8]) -> Vec<u8> {
+  let row_bytes = width * BYTES_PER_PIXEL_RGB;
+  let mut filtered = Vec::with_capacity((row_bytes + 1) * height);
   for row in 0..height {
-    let row_start = row * width;
+    let row_start = row * row_bytes;
     filtered.push(4); // PNG Paeth filter
-    for column in 0..width {
-      let current = pixels[row_start + column];
-      let left = if column > 0 { pixels[row_start + column - 1] } else { 0 };
-      let up = if row > 0 { pixels[row_start - width + column] } else { 0 };
-      let up_left = if row > 0 && column > 0 { pixels[row_start - width + column - 1] } else { 0 };
+    for byte_offset in 0..row_bytes {
+      let current = pixels[row_start + byte_offset];
+      let left = if byte_offset >= BYTES_PER_PIXEL_RGB {
+        pixels[row_start + byte_offset - BYTES_PER_PIXEL_RGB]
+      } else {
+        0
+      };
+      let up = if row > 0 { pixels[row_start - row_bytes + byte_offset] } else { 0 };
+      let up_left = if row > 0 && byte_offset >= BYTES_PER_PIXEL_RGB {
+        pixels[row_start - row_bytes + byte_offset - BYTES_PER_PIXEL_RGB]
+      } else {
+        0
+      };
       filtered.push(current.wrapping_sub(paeth_predictor(left, up, up_left)));
     }
   }
@@ -403,5 +330,5 @@ fn crc32_chunk(chunk_type: [u8; 4], data: &[u8]) -> u32 {
 }
 
 #[cfg(test)]
-#[path = "main_test.rs"]
+#[path = "png_encoder_test.rs"]
 mod tests;

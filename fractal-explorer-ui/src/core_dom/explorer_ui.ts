@@ -1,7 +1,9 @@
 import { type AppStateStore } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { ExplorerCommands } from "../core_protocol/explorer_commands.ts";
+import { type PresetDescriptor } from "../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../core_protocol/render_transport.ts";
+import { createPresetGalleryDom } from "./hud/preset_gallery_dom.ts";
 import { createShortcutsDialog } from "./hud/shortcuts_dialog_dom.ts";
 import { HudSurfaceCoordinator } from "./hud/surface_coordinator.ts";
 import { initializeKeyboardController } from "./input/keyboard_controller.ts";
@@ -10,10 +12,13 @@ import { SHORTCUT_SECTIONS } from "./input/shortcut_registry.ts";
 import { initializeSettingsController } from "./settings/controller.ts";
 import { Viewport } from "./viewport.ts";
 
+const COMPACT_PRESETS_VIEWPORT_QUERY = "(max-width: 640px)";
+
 export interface MountExplorerUiOptions {
   readonly store: AppStateStore;
   readonly transport: RenderTransport;
   readonly viewportStage: HTMLElement;
+  readonly presets: readonly PresetDescriptor[];
   readonly maxPixels?: number | undefined;
   readonly threadsNotice?: string | undefined;
 }
@@ -28,7 +33,7 @@ export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
     viewport,
   );
   const commands = new ExplorerCommands(options.store, options.transport);
-  const { surfaces, disposeHud } = mountHudSurfaces(commands);
+  const { surfaces, disposeHud } = mountHudSurfaces(commands, options.presets);
 
   const disposeKeyboard = initializeKeyboardController(
     options.transport,
@@ -38,6 +43,9 @@ export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
       isModalOpen: () => surfaces.hasOpenModal(),
       onResetView: () => {
         commands.resetView();
+      },
+      onTogglePresets: () => {
+        surfaces.togglePanel("presets");
       },
       onToggleShortcuts: () => {
         surfaces.toggleDialog("shortcuts");
@@ -57,19 +65,16 @@ export function mountExplorerUi(options: MountExplorerUiOptions): () => void {
   };
 }
 
-function mountHudSurfaces(commands: ExplorerCommands): {
+function mountHudSurfaces(
+  commands: ExplorerCommands,
+  presets: readonly PresetDescriptor[],
+): {
   readonly surfaces: HudSurfaceCoordinator;
   readonly disposeHud: () => void;
 } {
   const abort = new AbortController();
-  const helpButton = document.querySelector<HTMLButtonElement>("#help-button");
-  const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
-  const resetViewButton = document.querySelector<HTMLButtonElement>("#reset-view-button");
-  const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
-  assert(
-    helpButton && settingsButton && resetViewButton && settingsPane,
-    "Required HUD elements not found in the DOM",
-  );
+  const { helpButton, settingsButton, presetsButton, resetViewButton, settingsPane } =
+    queryRequiredHudElements();
 
   resetViewButton.addEventListener(
     "click",
@@ -85,8 +90,28 @@ function mountHudSurfaces(commands: ExplorerCommands): {
     button: settingsButton,
     panel: settingsPane,
   });
+
+  const { panel: presetsPanel, scrollContainer: presetGrid } = createPresetGalleryDom({
+    presets,
+    onSelectPreset: preset => {
+      commands.applyPreset(preset);
+      if (globalThis.matchMedia(COMPACT_PRESETS_VIEWPORT_QUERY).matches) {
+        surfaces.closeActivePanel(true);
+      }
+    },
+    onClose: () => {
+      surfaces.closeActivePanel(true);
+    },
+    signal: abort.signal,
+  });
   const shortcutsDialog = createShortcutsDialog(SHORTCUT_SECTIONS, abort.signal);
-  settingsPane.after(shortcutsDialog);
+  settingsPane.after(presetsPanel, shortcutsDialog);
+  surfaces.registerPanel({
+    id: "presets",
+    button: presetsButton,
+    panel: presetsPanel,
+    scrollContainer: presetGrid,
+  });
   surfaces.registerDialog({
     id: "shortcuts",
     dialog: shortcutsDialog,
@@ -96,9 +121,29 @@ function mountHudSurfaces(commands: ExplorerCommands): {
   return {
     surfaces,
     disposeHud: (): void => {
+      presetsPanel.remove();
       shortcutsDialog.remove();
       abort.abort();
       surfaces.dispose();
     },
   };
+}
+
+function queryRequiredHudElements(): {
+  readonly helpButton: HTMLButtonElement;
+  readonly settingsButton: HTMLButtonElement;
+  readonly presetsButton: HTMLButtonElement;
+  readonly resetViewButton: HTMLButtonElement;
+  readonly settingsPane: HTMLDivElement;
+} {
+  const helpButton = document.querySelector<HTMLButtonElement>("#help-button");
+  const settingsButton = document.querySelector<HTMLButtonElement>("#settings-button");
+  const presetsButton = document.querySelector<HTMLButtonElement>("#presets-button");
+  const resetViewButton = document.querySelector<HTMLButtonElement>("#reset-view-button");
+  const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
+  assert(
+    helpButton && settingsButton && presetsButton && resetViewButton && settingsPane,
+    "Required HUD elements not found in the DOM",
+  );
+  return { helpButton, settingsButton, presetsButton, resetViewButton, settingsPane };
 }

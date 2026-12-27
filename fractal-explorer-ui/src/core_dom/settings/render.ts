@@ -23,6 +23,7 @@ const LABEL_FLOOD_FILL_BREADTH_FIRST = "Flood Fill (Breadth-First)";
 const LABEL_FLOOD_FILL_DEPTH_FIRST = "Flood Fill (Depth-First)";
 const LABEL_MARIANI_SILVER = "Mariani-Silver (Quadtree)";
 const LABEL_SCANLINE = "Scanline";
+const ITERATIONS_SLIDER_MIN = 1_000;
 
 const STRATEGY_OPTIONS: readonly (readonly [RenderStrategyDescriptor, string])[] = [
   [RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST, LABEL_FLOOD_FILL_BREADTH_FIRST],
@@ -55,7 +56,7 @@ export function mountRenderSettings(
   );
   const maxIterationsControl = createLogSliderSetting(
     "Max Iterations:",
-    { min: MIN_ITERATIONS, max: MAX_ITERATIONS },
+    { min: MIN_ITERATIONS, max: MAX_ITERATIONS, sliderMin: ITERATIONS_SLIDER_MIN },
     initial.maxIterations,
     maxIterations => {
       store.setRenderSettings({ maxIterations });

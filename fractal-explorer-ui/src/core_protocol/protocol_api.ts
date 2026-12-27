@@ -3,7 +3,7 @@
 export const MAX_COLOR_STEPS = 4096;
 export const MAX_IMAGE_DIMENSION = 16384;
 export const MAX_IMAGE_PIXELS = 33554432;
-export const MAX_ITERATIONS = 1000000;
+export const MAX_ITERATIONS = 10000000;
 export const MAX_PALETTE_STOPS = 256;
 export const MIN_COLOR_STEPS = 1;
 export const MIN_ITERATIONS = 1;
@@ -128,6 +128,21 @@ export interface ThreadConfig {
   readonly threadCount: number;
 }
 
+export interface PresetView {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly span: number;
+  readonly rotation: number;
+}
+
+export interface PresetDescriptor {
+  readonly id: string;
+  readonly name: string;
+  readonly subtitle: string;
+  readonly fractal: FractalDescriptor;
+  readonly view: PresetView;
+}
+
 export interface ServerInit {
   readonly type: typeof SERVER_INIT;
   readonly threads: ThreadConfig;
@@ -136,6 +151,7 @@ export interface ServerInit {
   readonly strategy: RenderStrategyDescriptor;
   readonly passMask: number;
   readonly palette: readonly ColorStep[];
+  readonly presets: readonly PresetDescriptor[];
 }
 
 export type ServerMessage = ServerInit;

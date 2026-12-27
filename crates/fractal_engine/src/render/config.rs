@@ -7,7 +7,7 @@ use super::pass::PassMask;
 use crate::fractals::Fractal;
 
 pub const MIN_ITERATIONS: u32 = 1;
-pub const MAX_ITERATIONS: u32 = 1_000_000;
+pub const MAX_ITERATIONS: u32 = 10_000_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100_000;
 
 const _: () = {

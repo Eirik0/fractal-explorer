@@ -185,6 +185,7 @@ const SAMPLE_INIT: ServerInit = {
   strategy: RENDER_STRATEGY_SCANLINE,
   passMask: 32,
   palette: [{ r: 10, g: 20, b: 30, steps: 16 }],
+  presets: [],
 };
 
 function withControllerHarness(

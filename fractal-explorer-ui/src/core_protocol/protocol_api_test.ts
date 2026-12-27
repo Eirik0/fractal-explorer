@@ -110,6 +110,15 @@ void describe("Emitted protocol_api golden wire contract", () => {
         strategy: RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
         passMask: 511,
         palette: [{ r: 0, g: 7, b: 100, steps: 32 }],
+        presets: [
+          {
+            id: "seahorse_valley",
+            name: "Seahorse Valley",
+            subtitle: "Cusp spirals",
+            fractal: { fractal: FRACTAL_MANDELBROT },
+            view: { centerX: -0.745_428, centerY: 0.113_009, span: 0.000_6, rotation: 0.35 },
+          },
+        ],
       },
       {
         type: SERVER_INIT,
@@ -119,6 +128,15 @@ void describe("Emitted protocol_api golden wire contract", () => {
         strategy: RENDER_STRATEGY_SCANLINE,
         passMask: 33,
         palette: [{ r: 12, g: 34, b: 56, steps: 128 }],
+        presets: [
+          {
+            id: "julia_spiral_galaxy",
+            name: "Spiral Galaxy",
+            subtitle: "c = -0.8 + 0.156i",
+            fractal: { fractal: FRACTAL_JULIA, cx: -0.8, cy: 0.156 },
+            view: { centerX: 0.25, centerY: -0.25, span: 3.2, rotation: -0.5 },
+          },
+        ],
       },
     ];
 
@@ -129,7 +147,7 @@ void describe("Emitted protocol_api golden wire contract", () => {
   void it("preserves emitted wire numeric bounds and pass schedule count", () => {
     assert.equal(PASS_LABELS.length, PASS_COUNT);
     assert.equal(MIN_ITERATIONS, 1);
-    assert.equal(MAX_ITERATIONS, 1_000_000);
+    assert.equal(MAX_ITERATIONS, 10_000_000);
     assert.equal(MIN_COLOR_STEPS, 1);
     assert.equal(MAX_COLOR_STEPS, 4_096);
   });

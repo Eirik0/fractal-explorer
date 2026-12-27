@@ -17,21 +17,31 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
 
 - **`src/core_protocol/` (`ESNext`):** Pure `assert.ts`, generated `protocol_api.ts`,
   `transport_api.ts`, `render_transport.ts` (`RenderTransport`), `app_state_api.ts`
-  (`AppStateSnapshot`), `app_state.ts` (`AppStateStore`, `AppStateView`), and `explorer_commands.ts`
-  (`ExplorerCommands` coordinating `setFractalKind` + `CLIENT_RESET_VIEW` on fractal switches and
-  `resetView()`, while live `cx`/`cy` updates preserve the current Julia camera pose).
+  (`AppStateSnapshot`), `app_state.ts` (`AppStateStore` including exhaustive `setFractal`,
+  `AppStateView`), and `explorer_commands.ts` (`ExplorerCommands` coordinating `setFractalKind` +
+  `CLIENT_RESET_VIEW` on fractal switches, `applyPreset(preset)` for resize-invariant
+  `CLIENT_SET_VIEW` jumps via `AppStateStore.setFractal` with zero intermediate `CLIENT_RESET_VIEW`
+  bounce, and `resetView()`, while live `cx`/`cy` updates preserve the current Julia camera pose).
 - **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css` entry importing modular
   partials under `styles/` (`tokens.css`, `viewport.css`, `controls.css`, `settings.css`, `hud.css`,
-  `media.css`), `explorer_ui.ts` (`mountExplorerUi` unifying viewport, pointer, HUD, keyboard, and
-  settings lifecycle across both `src/server/main.ts` and `src/web/main.ts`), `safe_url.ts`
+  `media.css`), `explorer_ui.ts` (`mountExplorerUi` unifying viewport, pointer, HUD, Preset Gallery,
+  keyboard, and settings lifecycle across both `src/server/main.ts` and `src/web/main.ts`, receiving
+  immutable `ServerInit.presets` at mount time outside mutable `AppStateSnapshot`), `safe_url.ts`
   (`toSafeUrl()` validating static asset URLs for `setAttribute("src", toSafeUrl(...))` across Vite
   `assetsInlineLimit: 0`, strict `'self'` CSP, `node --test`, and `tarski` `ts-safe-url-sink`),
-  `hud/` (`HudSurfaceCoordinator` keeping non-modal panels pinned on canvas clicks and closing them
-  via `Escape` or their toggle button, plus `shortcuts_dialog_dom.ts` `?` modal populated from
-  `input/shortcut_registry.ts` and closed via `Escape`, `?`, backdrop click, or its `✕`
-  `.dialog-close` button), `status_pill_dom.ts` (viewport-level floating `.status-pill` factories
-  with isolated ARIA `role="status"` live regions), `viewport.ts` (minimal surface exposing
-  `getScale`, `setHighDpi`, and `dispose`—derive stage geometry from `#viewport-stage` plus
+  `hud/` (`HudSurfaceCoordinator` keeping non-modal panels pinned on canvas clicks, preserving
+  registered `scrollContainer.scrollTop` across `.hidden` hide/show transitions, and closing them
+  via `Escape`, their toggle button, or `P`, restoring focus when focus was inside the closing
+  panel, `preset_gallery_dom.ts` (`createPresetGalleryDom`) curated Preset Gallery—staying open on
+  desktop preset clicks, auto-closing on compact `<= 640px` viewports with scroll restoration,
+  `All`/`Mandelbrot`/`Julia` filter pills, pinned header/filters with a scrolling `.preset-grid`,
+  unwrapped `.preset-name`/`.preset-subtitle`, and static `16x` RGB thumbnails under
+  `hud/presets/{mandelbrot,julia}/*.png` loaded with `loading="lazy"` before `src` via
+  `new URL(..., import.meta.url).href` + `toSafeUrl()`, plus `shortcuts_dialog_dom.ts` `?` modal
+  populated from `input/shortcut_registry.ts` and closed via `Escape`, `?`, backdrop click, or its
+  `✕` `.dialog-close` button), `status_pill_dom.ts` (viewport-level floating `.status-pill`
+  factories with isolated ARIA `role="status"` live regions), `viewport.ts` (minimal surface
+  exposing `getScale`, `setHighDpi`, and `dispose`—derive stage geometry from `#viewport-stage` plus
   `viewport.getScale()` rather than widening `Viewport`), `wake_lock.ts` (`WakeLockController`
   4-state delayed-arm foreground Screen Wake Lock owning `visibilitychange`/`pagehide`/`pageshow`
   back-forward cache lifecycle), `input/` (`gesture_math.ts` pure stateless
@@ -44,8 +54,9 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   hidden below the `8 px` threshold; `marquee_dom.ts` for the CSP-safe `1 px` dashed red selection +
   `1 px` solid green aspect-ratio-matched prediction overlay inside `#viewport-stage`;
   `shortcut_registry.ts`; and `keyboard_controller.ts` for focus-scoped `Arrows`, `+`/`-`, `[`/`]`,
-  `R`/`Home`, and `?`), and `settings/` tabs (including `coordinate_input_dom.ts` and `julia_map/`)
-  reconciled idempotently from `AppStateStore` without touching `Worker` or `core_worker/`.
+  `R`/`Home`, `P`, and `?`), and `settings/` tabs (including `coordinate_input_dom.ts` and
+  `julia_map/`) reconciled idempotently from `AppStateStore` without touching `Worker` or
+  `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
   `frame_decoder.ts` (`decodeFrame`, `isFrameSettled`), `frame_presenter.ts`, `overlay/`
   (`palette.ts`, pure Canvas-free temporal fade/trail ring `state.ts`, `renderer.ts`),
@@ -72,13 +83,14 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 - **Fractal** (`core_dom/settings/fractal.ts`, `coordinate_input_dom.ts`, `julia_map/`):
   server-owned fractal selector (routed through `ExplorerCommands.setFractalKind`, resetting the
   camera to each fractal's canonical default view while preserving `lastJulia` across switches),
-  plus an inline live 2D Mandelbrot $c$-map backed by a static Rust-rendered `240x240` grayscale
-  `mandelbrot_map.png` (zero TS escape-time math, CSS `--reticle-x`/`--reticle-y` crosshair,
-  rAF-coalesced `<= 1` `store.setJuliaParams` per frame on pointer/touch drag, and 1-axis
-  `Arrow`/`Shift+Arrow` fine nudging) and compact side-by-side decimal string `cx`/`cy` inputs (no
-  1D range sliders, no Apply button).
-- **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations, Threads
-  (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid).
+  plus an inline live 2D Mandelbrot $c$-map backed by a static Rust-rendered `240x240` RGB
+  `Palette::default()` `mandelbrot_map.png` (zero TS escape-time math, CSS
+  `--reticle-x`/`--reticle-y` crosshair, rAF-coalesced `<= 1` `store.setJuliaParams` per frame on
+  pointer/touch drag, and 1-axis `Arrow`/`Shift+Arrow` fine nudging) and compact side-by-side
+  decimal string `cx`/`cy` inputs (no 1D range sliders, no Apply button).
+- **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations
+  (`1`–`10M` numeric input paired with a `1,000`–`10M` logarithmic slider via `sliderMin: 1_000`),
+  Threads (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid).
 - **Overlay** (`core_dom/settings/overlay.ts`): client-only `Overlays` (`Color Mode` — always
   enabled — `High Contrast`, `Render Indicator`, `Active Regions`) and `Fading Overlays`
   (`Cursor Trails`, `Split Indicator`, `Completion Indicator`, and `Fade Duration` `0–4000 ms`,
@@ -147,10 +159,10 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   shortcuts so `INPUT`/`SELECT`/`TEXTAREA` and `contentEditable` block all shortcuts while
   `.ui-panel` / `<dialog>`, `<button>`, and `<a>` focus blocks canvas navigation (`Arrows`, `+`/`-`,
   `[`/`]`, `Home`) without hijacking `Ctrl`/`Meta`/`Alt` browser chords (and open modals block
-  canvas commands while keeping `?` able to close the modal), and honor `prefers-reduced-motion`,
-  `prefers-reduced-transparency` (overriding `--color-bg: var(--color-bg-base)` and
-  `backdrop-filter: none`), and `forced-colors` (including `.marquee-frame`, `.marquee-selection`,
-  and `.julia-map-*`) in `src/core_dom/styles/media.css`.
+  canvas commands and `P` while keeping `?` able to close the modal), and honor
+  `prefers-reduced-motion`, `prefers-reduced-transparency` (overriding
+  `--color-bg: var(--color-bg-base)` and `backdrop-filter: none`), and `forced-colors` (including
+  `.marquee-frame`, `.marquee-selection`, and `.julia-map-*`) in `src/core_dom/styles/media.css`.
 - **Strict CSP & sink isolation:** The server enforces `Content-Security-Policy`
   (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`,
   `style-src 'self'`), `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Inline

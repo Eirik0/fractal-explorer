@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 
 import {
+  FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   SERVER_INIT,
@@ -43,5 +44,21 @@ export function createSampleServerInit(): ServerInit {
     strategy: RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
     passMask: 511,
     palette: [{ r: 0, g: 7, b: 100, steps: 32 }],
+    presets: [
+      {
+        id: "seahorse_valley",
+        name: "Seahorse Valley",
+        subtitle: "Cusp spirals",
+        fractal: { fractal: FRACTAL_MANDELBROT },
+        view: { centerX: -0.745_428, centerY: 0.113_009, span: 6.0e-4, rotation: 0 },
+      },
+      {
+        id: "julia_spiral_galaxy",
+        name: "Spiral Galaxy",
+        subtitle: "c = -0.8 + 0.156i",
+        fractal: { fractal: FRACTAL_JULIA, cx: -0.8, cy: 0.156 },
+        view: { centerX: 0, centerY: 0, span: 3.2, rotation: 0 },
+      },
+    ],
   };
 }

@@ -148,6 +148,7 @@ function bindPresenterLifecycle(options: {
       store,
       transport,
       viewportStage: options.viewportStage,
+      presets: ready.init.presets,
       maxPixels: ready.maxPixels,
       threadsNotice: options.fallbackReason,
     });

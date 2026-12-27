@@ -39,7 +39,8 @@
 
 @media (forced-colors: active) {
   .palette-preview,
-  .color-swatch {
+  .color-swatch,
+  .preset-thumbnail {
     forced-color-adjust: none;
   }
 
@@ -51,7 +52,8 @@
   .palette-preview,
   .color-swatch,
   .shortcut-key,
-  .julia-map-frame {
+  .julia-map-frame,
+  .preset-thumbnail {
     border-color: ButtonBorder;
   }
 
@@ -121,9 +123,14 @@
     min-height: 36px;
   }
 
-  .dialog-close {
+  .dialog-close,
+  .panel-close {
     width: 40px;
     height: 40px;
+  }
+
+  .preset-filter-button {
+    min-height: 36px;
   }
 
   .status-pill > .status-pill-dismiss {

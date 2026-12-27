@@ -14,10 +14,15 @@ roadmap only when ready to schedule implementation.
 
 ## Feature & Numerical Ideas
 
-- **Live-colored, zoomable Rust/Wasm Mandelbrot `c`-map:**
-  - Replace the static `mandelbrot_map.png` asset and its `tEXt` framing-sync scaffolding with an
-    on-demand `fractal_engine` mini-render delivered over `RenderTransport` that tracks the user's
-    live palette and supports arbitrary valley zoom/pan when selecting Julia `c` coordinates.
+- **Dynamic / adaptive maximum iterations:**
+  - Evaluate automatic iteration scaling once Phase 5 (`16 B/px` `1x` cache) and Phase 9
+    (`BigFloat` + BLA deep zoom past `10^-15`, where frames can span `10k..50M+` iterations)
+    land—comparing zero-extra-RAM coarse-pass empirical feedback (raising the effective iteration
+    budget before `1x` + `FloodFill`/`MarianiSilver` lock in interior skips whenever
+    `max_escaped_iter` approaches the current cap) against progressive trapped-orbit deepening
+    (saving paused `(zx, zy)` states or extending Phase 9 reference orbits), avoiding fragile
+    zoom-only `f(span)` formulas that poorly estimate low-period minibrots vs. dense spirals and
+    Golden-Mean Siegel Disks.
 - **Seam-free annular fractal zoom video generation:**
   - Render outer-75% annular over-sampled (`>= 4x` per axis) `(iter, frac, log_de, normal)`
     keyframes (**paged/streamed to disk on native 64-bit `fractal_server` / `fractal_gpu` and capped

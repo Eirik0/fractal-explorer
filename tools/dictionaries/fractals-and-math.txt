@@ -6,7 +6,9 @@ bivariate
 bla
 cdf
 cdfs
+douady
 ewma
+feigenbaum
 floatexp
 holomorphicity
 infty
@@ -16,6 +18,9 @@ libfractal
 mandelbar
 mariani
 mathbb
+minibrot
+minibrots
+misiurewicz
 mpx
 multibrot
 ntt

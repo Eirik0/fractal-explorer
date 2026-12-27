@@ -44,10 +44,13 @@ frame words stay aligned.
      `ServerMessage`):** Add the struct variant (`#[serde(rename = "...")]`, plus
      `rename_all = "camelCase"` for multi-word fields; `ClientEnvelope { seq, command }` carries the
      monotonic sequence number once on the outer envelope) in `crates/fractal_state/src/wire.rs`
-     (`SERVER_INIT = "0"` is reserved for `ServerInit`), regenerate
+     (`SERVER_INIT = "0"` is reserved for `ServerInit`, which also carries
+     `presets: Vec<PresetDescriptor>` from `crates/fractal_state/src/presets.rs`), regenerate
      `src/core_protocol/protocol_api.ts`, and route server settings through `RenderConfig`
-     (`crates/fractal_engine/src/render/config.rs`), `impl From<RenderConfig> for ServerMessage`,
-     `ServerInit`, `core_protocol/app_state*.ts`, and `core_dom/settings/*.ts`.
+     (`crates/fractal_engine/src/render/config.rs`, with `MIN_ITERATIONS = 1`,
+     `MAX_ITERATIONS = 10_000_000`, `DEFAULT_MAX_ITERATIONS = 100_000`),
+     `impl From<RenderConfig> for ServerMessage`, `ServerInit`, `core_protocol/app_state*.ts`, and
+     `core_dom/settings/*.ts`.
 2. **Worker & UI dispatch (`fractal-explorer-ui/src/`):**
    - Normalize, clamp, and deduplicate user inputs **once** at the UI source (`Viewport`,
      `core_dom/input/{gesture_math,pointer_controller,keyboard_controller}.ts`,
@@ -205,10 +208,18 @@ frame words stay aligned.
      `crates/fractal_state/src/server-messages.golden.json`,
      `src/core_protocol/protocol_api_test.ts`, and `crates/fractal_state/src/wire_test.rs`
      round-trip unit tests.
-3. **Frontend state & controls (`src/core_protocol/app_state.ts` &
-   `src/core_dom/settings/fractal.ts`):**
+3. **Frontend state, presets, & controls (`crates/fractal_state/src/presets.rs`,
+   `src/core_protocol/app_state.ts`, & `src/core_dom/`):**
    - Import the generated `FRACTAL_*` discriminant from `core_protocol/protocol_api.ts` and update
-     `AppStateStore` (`app_state.ts`) and `mountFractalSettings` (`core_dom/settings/fractal.ts`).
+     `AppStateStore` (`app_state.ts`, including exhaustive `setFractal`), `mountFractalSettings`
+     (`core_dom/settings/fractal.ts`), and `core_dom/hud/preset_gallery_dom.ts` (`FAMILY_LABELS`,
+     `FILTER_OPTIONS`, and exhaustive `resolvePresetThumbnailUrl`).
+   - Keep `crates/fractal_state/src/presets.rs` strictly geometric (`const PRESETS: &[Preset]` with
+     compile-time `snake_case` ID, uniqueness, finiteness, and `span >= f64::MIN_POSITIVE` checks,
+     paired with 4K `CartesianSpace::from_view` parity tests in `presets_test.rs`) and regenerate
+     static `16x` RGB PNGs via
+     `cargo run --release --locked -p fractal_state --example generate_assets`, verified end-to-end
+     in `fractal-explorer-ui/tests/bundle_smoke/static_assets_test.ts`.
 
 ## Verification
 

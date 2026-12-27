@@ -51,6 +51,7 @@ function makeServerInit(overrides?: Partial<ServerInit>): ServerInit {
       { r: 0, g: 0, b: 0, steps: 16 },
       { r: 255, g: 255, b: 255, steps: 32 },
     ],
+    presets: [],
     ...overrides,
   };
 }
@@ -146,6 +147,29 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     store.setFractalKind(FRACTAL_MANDELBROT);
     store.setFractalKind(FRACTAL_JULIA);
     assert.deepEqual(store.getSnapshot().fractal, { fractal: FRACTAL_JULIA, cx: 0.285, cy: 0.01 });
+
+    // AppStateStore.setFractal applies full FractalDescriptor payloads, updates lastJulia on Julia
+    // descriptors, preserves lastJulia on Mandelbrot switches, and deduplicates no-op re-applies.
+    const countBeforeSetFractal = count;
+    store.setFractal({ fractal: FRACTAL_JULIA, cx: 0.285, cy: 0.01 });
+    assert.equal(count, countBeforeSetFractal);
+
+    store.setFractal({ fractal: FRACTAL_JULIA, cx: -0.123, cy: 0.745 });
+    assert.equal(count, countBeforeSetFractal + 1);
+    assert.deepEqual(store.getSnapshot().fractal, {
+      fractal: FRACTAL_JULIA,
+      cx: -0.123,
+      cy: 0.745,
+    });
+    assert.deepEqual(store.getSnapshot().lastJulia, { cx: -0.123, cy: 0.745 });
+
+    store.setFractal({ fractal: FRACTAL_MANDELBROT });
+    assert.equal(count, countBeforeSetFractal + 2);
+    assert.deepEqual(store.getSnapshot().fractal, { fractal: FRACTAL_MANDELBROT });
+    assert.deepEqual(store.getSnapshot().lastJulia, { cx: -0.123, cy: 0.745 });
+
+    store.setFractal({ fractal: FRACTAL_MANDELBROT });
+    assert.equal(count, countBeforeSetFractal + 2);
 
     store.setPalette([], undefined);
     assert.equal(store.getSnapshot().selectedColorIndex, undefined);

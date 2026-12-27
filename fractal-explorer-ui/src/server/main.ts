@@ -72,7 +72,7 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   connectionController.handleConnected();
   if (store === undefined) {
     store = new AppStateStore(createInitialAppState(message));
-    mountExplorerUi({ store, transport, viewportStage });
+    mountExplorerUi({ store, transport, viewportStage, presets: message.presets });
     return;
   }
   store.applyServerInit(message);
