@@ -450,6 +450,18 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
 
       const fractalSection = settingsPane.querySelector("#fractal-settings");
       assert.ok(fractalSection);
+      const panelThemeSection = settingsPane.querySelector("#panel-theme-settings");
+      assert.ok(panelThemeSection);
+      const [opacityNumber, opacityRange] = panelThemeSection
+        .findAllByTag("input")
+        .filter(input => input.type === "number" || input.type === "range");
+      assert.ok(opacityNumber && opacityRange);
+      assert.equal(opacityNumber.min, "50");
+      assert.equal(opacityNumber.max, "100");
+      assert.equal(opacityNumber.value, "80");
+      assert.equal(opacityRange.min, "50");
+      assert.equal(opacityRange.max, "100");
+      assert.equal(opacityRange.value, "80");
       const fractalInputs = fractalSection.findAllByTag("input");
       assert.equal(fractalInputs.filter(input => input.type === "range").length, 0);
       assert.equal(

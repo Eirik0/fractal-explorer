@@ -6,8 +6,11 @@ import {
   DEFAULT_PANEL_FOREGROUND_COLOR,
   DEFAULT_PANEL_OPACITY,
   type JuliaParams,
+  MAX_PANEL_OPACITY,
+  MIN_PANEL_OPACITY,
   type PanelThemeState,
 } from "./app_state_api.ts";
+import { assert } from "./assert.ts";
 import {
   CLIENT_COLOR_SETTINGS,
   CLIENT_FRACTAL_SETTINGS,
@@ -177,8 +180,10 @@ export class AppStateStore {
   }
 
   public setPanelTheme(patch: PanelThemePatch): void {
+    const opacity = patch.opacity ?? this.#state.panelTheme.opacity;
+    assertValidPanelOpacity(opacity);
     const nextTheme: PanelThemeState = {
-      opacity: patch.opacity ?? this.#state.panelTheme.opacity,
+      opacity,
       background: patch.background ?? this.#state.panelTheme.background,
       foreground: patch.foreground ?? this.#state.panelTheme.foreground,
     };
@@ -374,6 +379,13 @@ function clonePalette(palette: readonly ColorStep[]): readonly ColorStep[] {
     b: step.b,
     steps: step.steps,
   }));
+}
+
+function assertValidPanelOpacity(opacity: number): void {
+  assert(
+    Number.isInteger(opacity) && opacity >= MIN_PANEL_OPACITY && opacity <= MAX_PANEL_OPACITY,
+    "Panel opacity out of bounds",
+  );
 }
 
 function clampSelectedColorIndex(

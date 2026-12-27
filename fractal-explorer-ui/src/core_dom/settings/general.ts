@@ -1,5 +1,10 @@
 import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
-import { type AppStateSnapshot, type PanelThemeState } from "../../core_protocol/app_state_api.ts";
+import {
+  type AppStateSnapshot,
+  MAX_PANEL_OPACITY,
+  MIN_PANEL_OPACITY,
+  type PanelThemeState,
+} from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
 import { type Viewport } from "../viewport.ts";
 import {
@@ -49,7 +54,7 @@ function mountPanelThemeSettings(
   const initial = store.getSnapshot().panelTheme;
   const opacityControl = createSliderSetting(
     "Opacity:",
-    { min: 0, max: 100, step: 1 },
+    { min: MIN_PANEL_OPACITY, max: MAX_PANEL_OPACITY, step: 1 },
     initial.opacity,
     opacity => {
       store.setPanelTheme({ opacity });

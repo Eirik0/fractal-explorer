@@ -6,7 +6,9 @@ import {
 } from "./protocol_api.ts";
 import { type IndicatorSettings } from "./transport_api.ts";
 
-export const DEFAULT_PANEL_OPACITY = 40;
+export const MIN_PANEL_OPACITY = 50;
+export const MAX_PANEL_OPACITY = 100;
+export const DEFAULT_PANEL_OPACITY = 80;
 export const DEFAULT_PANEL_BACKGROUND_COLOR = "#1e1e1e";
 export const DEFAULT_PANEL_FOREGROUND_COLOR = "#ffffff";
 export const DEFAULT_JULIA_CX = -0.8;

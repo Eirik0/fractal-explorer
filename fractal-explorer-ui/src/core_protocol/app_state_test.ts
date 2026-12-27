@@ -16,6 +16,8 @@ import {
   DEFAULT_PANEL_BACKGROUND_COLOR,
   DEFAULT_PANEL_FOREGROUND_COLOR,
   DEFAULT_PANEL_OPACITY,
+  MAX_PANEL_OPACITY,
+  MIN_PANEL_OPACITY,
 } from "./app_state_api.ts";
 import {
   CLIENT_COLOR_SETTINGS,
@@ -175,6 +177,37 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     assert.equal(store.getSnapshot().selectedColorIndex, undefined);
   });
 
+  void it("enforces [MIN_PANEL_OPACITY, MAX_PANEL_OPACITY] integer contract in setPanelTheme and deduplicates no-ops", () => {
+    const store = new AppStateStore(createInitialAppState(makeServerInit()));
+    assert.equal(DEFAULT_PANEL_OPACITY, 80);
+    assert.equal(MIN_PANEL_OPACITY, 50);
+    assert.equal(MAX_PANEL_OPACITY, 100);
+
+    let commits = 0;
+    store.subscribe(() => {
+      commits += 1;
+    });
+
+    store.setPanelTheme({ opacity: MIN_PANEL_OPACITY });
+    assert.equal(store.getSnapshot().panelTheme.opacity, MIN_PANEL_OPACITY);
+    assert.equal(commits, 1);
+
+    // Repeating the current opacity is a no-op.
+    store.setPanelTheme({ opacity: MIN_PANEL_OPACITY });
+    assert.equal(commits, 1);
+
+    store.setPanelTheme({ opacity: MAX_PANEL_OPACITY });
+    assert.equal(store.getSnapshot().panelTheme.opacity, MAX_PANEL_OPACITY);
+    assert.equal(commits, 2);
+
+    for (const invalid of [MIN_PANEL_OPACITY - 1, MAX_PANEL_OPACITY + 1, 74.5, Number.NaN]) {
+      assert.throws(() => {
+        store.setPanelTheme({ opacity: invalid });
+      }, /Panel opacity out of bounds/u);
+    }
+    assert.equal(commits, 2);
+  });
+
   void it("dispatches only changed RenderTransport payloads on local commits and suppresses server echoes", () => {
     const store = new AppStateStore(createInitialAppState(makeServerInit()));
     const clientMessages: ClientMessage[] = [];
@@ -286,7 +319,7 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     fc.assert(
       fc.property(
         fc.record({
-          opacity: fc.integer({ min: 0, max: 100 }),
+          opacity: fc.integer({ min: MIN_PANEL_OPACITY, max: MAX_PANEL_OPACITY }),
           highDpi: fc.boolean(),
           highContrast: fc.boolean(),
           renderIndicator: fc.boolean(),

@@ -17,7 +17,7 @@
 }
 
 #help-button.active {
-  background: var(--color-border);
+  background: var(--color-active-bg);
 }
 
 dialog.modal-dialog {
@@ -214,7 +214,7 @@ dialog.modal-dialog::backdrop {
 }
 
 .preset-filter-button.active {
-  background: var(--color-border);
+  background: var(--color-active-bg);
 }
 
 .preset-grid {

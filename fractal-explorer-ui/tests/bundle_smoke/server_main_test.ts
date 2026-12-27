@@ -96,7 +96,7 @@ void describe("Oxc production server main smoke tests", () => {
         const controlsAfterFirstInit = fractalSettings.children.length;
         const messagesAfterFirstInit = worker.postedMessages.length;
         assert.ok(controlsAfterFirstInit > 0);
-        assert.equal(documentElement.style.getPropertyValue("--color-bg-opacity"), "40%");
+        assert.equal(documentElement.style.getPropertyValue("--color-bg-opacity"), "80%");
 
         // A second SERVER_INIT must reconcile updated server state idempotently without duplicating DOM or echoing messages.
         const updatedInit: ServerInit = {

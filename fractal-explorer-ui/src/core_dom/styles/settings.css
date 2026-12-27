@@ -85,7 +85,7 @@
 }
 
 .tab-button.active {
-  background: var(--color-border);
+  background: var(--color-active-bg);
 }
 
 .tab-content {
