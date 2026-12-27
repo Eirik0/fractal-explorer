@@ -118,14 +118,16 @@ launch:
   pan, zoom, and rotation), or `[`/`]` keys.
 - **Presets (`P` or grid icon):** Toggle the curated Preset Gallery (24 strictly geometric
   Mandelbrot and Julia landmarks with `All`/`Mandelbrot`/`Julia` filter pills and static `16x` RGB
-  thumbnails; stays open on desktop until dismissed via `Escape`, `P`, or `✕`, auto-closes on
-  compact mobile viewports `<= 640px`, and restores scroll position on reopen).
+  thumbnails; stays open until dismissed via `Escape`, `P`, or `✕`—docking into a `~45dvh` bottom
+  peek-sheet on compact mobile viewports `<= 640px`—and restores scroll position on reopen).
 - **Reset View (`R`, `Home`, or reset icon):** Recenter and reset zoom and rotation to the active
   fractal's canonical default view.
 - **Shortcuts (`?`):** Toggle the keyboard and gesture shortcuts cheat-sheet modal (`Escape` cancels
   an active marquee or closes an open dialog/panel).
-- **Settings (gear icon):**
-  - **General:** Panel theme (opacity, background/text colors) and display (native HiDPI pixel
+- **Settings (gear icon, WAI-ARIA `tablist` supporting `ArrowLeft`/`ArrowRight`/`Home`/`End` and
+  docking as a `~45dvh` mobile bottom peek-sheet on `<= 640px`):**
+  - **General:** Panel theme (`80%` AA-contrast default opacity with a `50–100%` safe floor,
+    background/text colors, and theme-reactive adaptive borders) and display (native HiDPI pixel
     toggle).
   - **Fractal:** Switch between Mandelbrot and Julia (automatically resetting to the new fractal's
     default view); when Julia is active, drag or use `Arrow` / `Shift+Arrow` keys on the inline live

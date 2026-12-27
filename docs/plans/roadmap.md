@@ -46,6 +46,13 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
       `just fix-ci`) so any future `examples/` test module runs automatically without requiring
       manual `[[example]] test = true` opt-ins.
 
+- [ ] **Expand `tarski` `html-tab-target-parity` to validate static WAI-ARIA `role="tab"` /
+      `role="tabpanel"` ID references:** Now that `index.html` drives tab switching directly from
+      `aria-controls` without duplicate `data-tab-target` attributes, extend
+      `tools/tarski/crates/tarski_core/src/lang/html/rules.rs` to verify `aria-controls` on
+      `role="tab"` and `aria-labelledby` on `role="tabpanel"` reference existing `id` attributes in
+      the same HTML document (without flagging dynamically mounted dialog/panel triggers).
+
 - [ ] **Expand `proptest` property suites across `tools/tarski/` parsers and codecs:** Extend
       `tools/tarski/`'s `[dev-dependencies]` `proptest` coverage beyond
       `tools/tarski/crates/tarski_core/src/vfs/gitignore.rs` to the remaining hand-written parsers
@@ -80,23 +87,30 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       pad with decimal `cx`/`cy` inputs, uniform inline `<svg>` top-left HUD icons, and Preset
       Gallery (`P` shortcut, family filter pills, desktop stay-open / mobile `<= 640px` auto-close
       with scroll-position restoration, and bidirectional Rust-to-bundle PNG parity).
-- [ ] **Scalable top HUD bar, bottom status bar, `Ctrl+Z` Undo/Redo, & AA accessibility / mobile
-      polish (`4c`):**
-  - Split HUD into a compact **top-left HUD action bar** (`Settings`, `Presets`, `Undo`/`Redo` on
-    coalesced settle checkpoints—decoupled from browser `history.pushState`—`Reset`, `Nucleus Find`,
-    `Share`, `Save`, collapsing secondary actions into `"More"` on narrow screens; evaluate
-    promoting `Fractal` from a settings tab to a top-level HUD panel) and a **bottom status bar**
-    (phase-aware progress/ETA, shared non-modal toast feedback, and optional collapsible
-    coordinate/magnification readout), respecting `100dvh` and `env(safe-area-inset-*)`.
-  - Implement full WAI-ARIA `tablist`/`tab`/`tabpanel` roving `tabindex`, `aria-expanded` and
-    `Escape` focus return, `<fieldset>` group labels, `aria-pressed` swatches, milestone-only
-    `aria-live` announcements, `--z-*` stacking-context tokens (`isolation: isolate`),
-    `prefers-reduced-motion` and photosensitive flash-rate caps on overlays/palette cycling,
-    `prefers-reduced-transparency` and `forced-colors: active` opaque/bordered panel fallbacks,
-    `>= 4.5:1` default panel contrast (`>= 75%` default opacity with a safe floor and adaptive
-    borders), scroll-isolated `.tab-content` (removing `resize: both` inline style lock-in),
-    `>= 24–44px` coarse-pointer hit targets, and a ~45%-height mobile peek-sheet that leaves the
-    fractal visible while adjusting controls.
+- [x] **AA accessibility, contrast floor, scroll-isolated settings, & `~45dvh` mobile peek-sheet
+      (`4c-1`):** `80%` AA default panel opacity (`50–100%` safe floor, normalized at the DOM slider
+      boundary and asserted in `AppStateStore`) with theme-reactive adaptive
+      `--color-border`/`--color-active-bg` tokens, `aria-controls`-driven WAI-ARIA
+      `tablist`/`tab`/`tabpanel` roving `tabindex` and `ArrowLeft`/`ArrowRight`/`Home`/`End`
+      navigation (`settings/tabs_dom.ts`, keeping `Fractal` in the 5-tab `Settings` drawer), native
+      `<fieldset>`/`<legend>` `Sampling:` group, `aria-pressed` palette swatches, consolidated
+      `FRACTAL_FAMILY_LABELS`, scroll-isolated `.tab-content` (removing `resize: both` lock-in,
+      horizontally scrollable `.tabs-header`) with panel-owned `onBeforeClose`/`onAfterOpen` scroll
+      hooks on `HudSurfaceCoordinator`, `>= 24–44px` coarse-pointer targets, and a `~45dvh` mobile
+      bottom peek-sheet on `<= 640px` viewports (keeping `#presets-panel` open on mobile preset taps
+      and offsetting `.status-pill` via `body.hud-panel-open`).
+- [ ] **Scalable top HUD bar, `Ctrl+Z` Undo/Redo, & bottom status bar (`4c-2`):**
+  - Split top-left HUD into a compact action bar (`Settings`, `Presets`, `Undo`/`Redo` on
+    gesture-settled and discrete checkpoints—decoupled from browser `history.pushState`—and `Reset`,
+    keeping `Fractal` inside the 5-tab `Settings` drawer and deferring `"More"` narrow overflow
+    until Phase 6 adds `Share`/`Save` and Phase 9 adds `Nucleus Find`).
+  - Unify 20-word binary frame / `WasmFrameSlot` header decoding into a state-change-throttled
+    `WorkerRenderStatus` snapshot (replacing `WORKER_RENDER_ACTIVITY` across both `fractal_server`
+    and `fractal_wasm`) and mount a **bottom status bar** (honest pass-milestone status reserving
+    numeric `%`/ETA for `4f`, unified non-modal toast/status feedback backed by a single visible
+    milestone-only `role="status"` / `aria-live="polite"` region for AA status-message parity, and
+    an optional collapsible coordinate/magnification readout) plugging directly into `4c-1`'s mobile
+    peek-sheet shell.
 - [ ] **4K `fractal_server` streaming & `FramePresenter` hot-path optimization (`4d`):** Profile 4K
       and mobile Native-DPI rendering/streaming end-to-end; land server `encode_frame_into` buffer
       reuse, `#blitTile` zero-subarray cleanup, profile-led resolution-matched coarse-pass rendering
@@ -111,12 +125,12 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
     PRs with zero `S1` runtime dependencies and zero mandatory agentic `browser` subagent gates.
 - [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work stealing
       (`4f`):**
-  - Add gradient-bar stop selection/reordering and cyclic phase offset/animation, reuse `1x`
-    interior masks to skip interior allocation/traversal on `4x`–`4096x`, and guide `Renderer` work
-    stealing and ETA with a **`u64` summed-area table** (`128 x 64 = 64 KiB`, immune to `u32`
-    overflow past `262k` iterations) tracking actual executed loop steps (excluding 0-step
-    cardioid/bulb shortcuts) plus parent-to-child exponentially weighted moving-average rate
-    inheritance.
+  - Add gradient-bar stop selection/reordering and cyclic phase offset/animation (enforcing
+    `prefers-reduced-motion` and a `<= 3 Hz` photosensitive flash-rate cap), reuse `1x` interior
+    masks to skip interior allocation/traversal on `4x`–`4096x`, and guide `Renderer` work stealing
+    and ETA with a **`u64` summed-area table** (`128 x 64 = 64 KiB`, immune to `u32` overflow past
+    `262k` iterations) tracking actual executed loop steps (excluding 0-step cardioid/bulb
+    shortcuts) plus parent-to-child exponentially weighted moving-average rate inheritance.
 - [ ] **Early escape-time fractals (`Burning Ship`, `Tricorn`) & `effectiveStrategy` (including
       Cantor-dust Julia `Scanline` auto-fallback) (`4g`):**
   - Add register-resident scalar + SIMD escape-time kernels for **Burning Ship** (upright conjugated
