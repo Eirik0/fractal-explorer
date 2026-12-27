@@ -145,10 +145,11 @@ void describe("createPresetGalleryDom", () => {
         onClose: () => {},
       });
       const panel = gallery.panel as unknown as FakeDomNode;
-      const scrollContainer = gallery.scrollContainer as unknown as FakeDomNode;
+      const [grid] = panel.findAllByClass("preset-grid");
+      assert.ok(grid);
 
       assert.equal(panel.id, "presets-panel");
-      assert.equal(scrollContainer.classList.has("preset-grid"), true);
+      assert.equal(grid.classList.has("preset-grid"), true);
       assert.equal(panel.classList.has("hidden"), true);
       assert.equal(panel.attributes.get("aria-labelledby"), "presets-panel-title");
 
@@ -191,7 +192,8 @@ void describe("createPresetGalleryDom", () => {
         signal: abort.signal,
       });
       const panel = gallery.panel as unknown as FakeDomNode;
-      const grid = gallery.scrollContainer as unknown as FakeDomNode;
+      const [grid] = panel.findAllByClass("preset-grid");
+      assert.ok(grid);
 
       const [allFilter, mandelbrotFilter, juliaFilter] =
         panel.findAllByClass("preset-filter-button");
@@ -204,11 +206,20 @@ void describe("createPresetGalleryDom", () => {
       assert.equal(mandelbrotFilter.attributes.get("aria-pressed"), "false");
 
       grid.scrollTop = 180;
+      gallery.saveScroll();
+      grid.scrollTop = 0;
+      gallery.restoreScroll();
+      assert.equal(grid.scrollTop, 180);
+
       mandelbrotFilter.dispatch("click");
       assert.equal(allFilter.attributes.get("aria-pressed"), "false");
       assert.equal(mandelbrotFilter.attributes.get("aria-pressed"), "true");
       assert.equal(mandelbrotCard.classList.has("hidden"), false);
       assert.equal(juliaCard.classList.has("hidden"), true);
+      assert.equal(grid.scrollTop, 0);
+      // Filter changes reset both live and saved scroll position.
+      grid.scrollTop = 99;
+      gallery.restoreScroll();
       assert.equal(grid.scrollTop, 0);
 
       juliaFilter.dispatch("click");

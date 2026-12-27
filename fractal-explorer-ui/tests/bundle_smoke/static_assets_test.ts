@@ -197,6 +197,8 @@ void describe("Oxc production bundle static assets", () => {
 
     const indexHtml = readFileSync(new URL("index.html", DIST_DIR_URL), "utf8");
     assertStrictIndexHtml(indexHtml, ASSETS_DIR_URL);
+    assert.match(indexHtml, /role="tablist"/);
+    assert.match(indexHtml, /role="tabpanel"/);
 
     const cssText = readFileSync(findBuiltAssetUrl("index-", ".css"), "utf8");
     assert.match(cssText, /100dvh/);
@@ -204,12 +206,19 @@ void describe("Oxc production bundle static assets", () => {
     assert.match(cssText, /safe-area-inset-top/);
     assert.match(cssText, /pointer:\s*coarse/);
     assert.match(cssText, /--thumb-size:\s*24px/);
+    assert.match(cssText, /min-height:\s*44px/);
+    assert.match(cssText, /(?:max-width:\s*640px|width\s*<=\s*640px)/);
+    assert.match(cssText, /45dvh/);
+    assert.match(cssText, /hud-panel-open/);
     assert.match(cssText, /font-size:\s*16px/);
     assert.match(cssText, /color-scheme:\s*dark/);
+    assert.match(cssText, /--color-bg-opacity:\s*80%/);
+    assert.match(cssText, /--color-active-bg:/);
     assert.match(cssText, /--z-hud:\s*10/);
     assert.match(cssText, /prefers-reduced-transparency:\s*reduce/);
     assert.match(cssText, /forced-colors:\s*active/);
     assert.match(cssText, /forced-color-adjust:\s*none/);
+    assert.equal(cssText.includes("resize:"), false);
     assert.equal(cssText.includes("!important"), false);
 
     assertEmittedPngParity(ASSETS_DIR_URL, rustPresets);

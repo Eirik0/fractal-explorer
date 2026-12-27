@@ -2,10 +2,17 @@ import { type AppStateStore } from "./app_state.ts";
 import {
   CLIENT_RESET_VIEW,
   CLIENT_SET_VIEW,
+  FRACTAL_JULIA,
+  FRACTAL_MANDELBROT,
   type FractalDescriptor,
   type PresetDescriptor,
 } from "./protocol_api.ts";
 import { type RenderTransport } from "./render_transport.ts";
+
+export const FRACTAL_FAMILY_LABELS: Readonly<Record<FractalDescriptor["fractal"], string>> = {
+  [FRACTAL_MANDELBROT]: "Mandelbrot",
+  [FRACTAL_JULIA]: "Julia",
+};
 
 export class ExplorerCommands {
   readonly #store: AppStateStore;

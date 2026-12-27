@@ -66,6 +66,7 @@ class FakeNode {
       return next;
     },
     has: (item: string): boolean => this.classList.tokens.has(item),
+    contains: (item: string): boolean => this.classList.tokens.has(item),
   };
 
   public readonly style = {
@@ -76,7 +77,7 @@ class FakeNode {
 
   public readonly children: (FakeNode | string)[] = [];
   public readonly attributes = new Map<string, string>();
-  readonly #listeners = new Map<string, (() => void)[]>();
+  readonly #listeners = new Map<string, ((event?: unknown) => void)[]>();
   public id = "";
   public type = "";
   public value = "";
@@ -93,6 +94,8 @@ class FakeNode {
   public width = 0;
   public height = 0;
   public tabIndex = 0;
+  public scrollTop = 0;
+  public focusCount = 0;
   public checked = false;
   public disabled = false;
   public selected = false;
@@ -115,21 +118,29 @@ class FakeNode {
     this.attributes.set(name, value);
   }
 
+  public getAttribute(name: string): string | undefined {
+    return this.attributes.get(name);
+  }
+
   public removeAttribute(name: string): void {
     this.attributes.delete(name);
   }
 
+  public focus(): void {
+    this.focusCount += 1;
+  }
+
   public scrollIntoView(): void {}
 
-  public addEventListener(type: string, listener: () => void): void {
+  public addEventListener(type: string, listener: (event?: unknown) => void): void {
     const list = this.#listeners.get(type) ?? [];
     list.push(listener);
     this.#listeners.set(type, list);
   }
 
-  public dispatch(type: string): void {
+  public dispatch(type: string, event?: unknown): void {
     for (const listener of this.#listeners.get(type) ?? []) {
-      listener();
+      listener(event);
     }
   }
 
@@ -188,6 +199,51 @@ const SAMPLE_INIT: ServerInit = {
   presets: [],
 };
 
+function buildSettingsPaneFixture(): FakeNode {
+  const pane = new FakeNode("div");
+  pane.id = "settings-pane";
+  pane.classList.add("hidden");
+  const tabsHeader = new FakeNode("div");
+  tabsHeader.classList.add("tabs-header");
+  const tabConfigs: readonly (readonly [string, string, readonly string[], boolean])[] = [
+    ["general-tab-button", "general-tab", ["panel-theme-settings", "display-settings"], false],
+    ["fractal-tab-button", "fractal-tab", ["fractal-settings"], true],
+    ["render-tab-button", "render-tab", ["render-settings"], false],
+    ["overlay-tab-button", "overlay-tab", ["overlay-settings", "overlay-fade-settings"], false],
+    [
+      "colors-tab-button",
+      "colors-tab",
+      ["palette-overview", "color-editor", "color-editor-controls"],
+      false,
+    ],
+  ];
+  pane.append(tabsHeader);
+  for (const [buttonId, tabId, sectionIds, isDefault] of tabConfigs) {
+    const tabButton = new FakeNode("button");
+    tabButton.id = buttonId;
+    tabButton.classList.add("tab-button");
+    tabButton.setAttribute("aria-controls", tabId);
+    if (isDefault) {
+      tabButton.classList.add("active");
+    }
+    tabsHeader.append(tabButton);
+
+    const tabPanel = new FakeNode("div");
+    tabPanel.id = tabId;
+    tabPanel.classList.add("tab-content");
+    if (!isDefault) {
+      tabPanel.classList.add("hidden");
+    }
+    for (const id of sectionIds) {
+      const section = new FakeNode("fieldset");
+      section.id = id;
+      tabPanel.append(section);
+    }
+    pane.append(tabPanel);
+  }
+  return pane;
+}
+
 function withControllerHarness(
   reducedMotion: boolean,
   run: (harness: ControllerTestHarness) => void,
@@ -197,24 +253,7 @@ function withControllerHarness(
   settingsButton.id = "settings-button";
   const resetButton = new FakeNode("button");
   resetButton.id = "reset-view-button";
-  const pane = new FakeNode("div");
-  pane.id = "settings-pane";
-  pane.classList.add("hidden");
-  for (const id of [
-    "panel-theme-settings",
-    "display-settings",
-    "fractal-settings",
-    "render-settings",
-    "overlay-settings",
-    "overlay-fade-settings",
-    "palette-overview",
-    "color-editor",
-    "color-editor-controls",
-  ]) {
-    const section = new FakeNode("div");
-    section.id = id;
-    pane.append(section);
-  }
+  const pane = buildSettingsPaneFixture();
   root.append(settingsButton, resetButton, pane);
 
   const reducedMotionQuery = new FakeMediaQueryList(reducedMotion);
@@ -450,6 +489,18 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
 
       const fractalSection = settingsPane.querySelector("#fractal-settings");
       assert.ok(fractalSection);
+      const panelThemeSection = settingsPane.querySelector("#panel-theme-settings");
+      assert.ok(panelThemeSection);
+      const [opacityNumber, opacityRange] = panelThemeSection
+        .findAllByTag("input")
+        .filter(input => input.type === "number" || input.type === "range");
+      assert.ok(opacityNumber && opacityRange);
+      assert.equal(opacityNumber.min, "50");
+      assert.equal(opacityNumber.max, "100");
+      assert.equal(opacityNumber.value, "80");
+      assert.equal(opacityRange.min, "50");
+      assert.equal(opacityRange.max, "100");
+      assert.equal(opacityRange.value, "80");
       const fractalInputs = fractalSection.findAllByTag("input");
       assert.equal(fractalInputs.filter(input => input.type === "range").length, 0);
       assert.equal(
@@ -460,6 +511,35 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
       const mapImages = fractalSection.findAllByTag("img");
       assert.equal(mapImages.length, 1);
       assert.match(mapImages[0]?.attributes.get("src") ?? "", /mandelbrot_map\.png$/u);
+    });
+  });
+
+  void it("exposes role=group on the swatch container and maintains aria-pressed on palette swatches", () => {
+    withControllerHarness(false, ({ store, settingsPane }) => {
+      const swatchesContainer = settingsPane.querySelector(".color-swatches");
+      assert.ok(swatchesContainer);
+      assert.equal(swatchesContainer.attributes.get("role"), "group");
+      assert.equal(swatchesContainer.attributes.get("aria-label"), "Palette colors");
+
+      store.setPalette(
+        [
+          { r: 10, g: 20, b: 30, steps: 16 },
+          { r: 40, g: 50, b: 60, steps: 24 },
+        ],
+        1,
+      );
+      const swatches = swatchesContainer.querySelectorAll(".color-swatch");
+      assert.equal(swatches.length, 2);
+      assert.deepEqual(
+        swatches.map(swatch => swatch.attributes.get("aria-pressed")),
+        ["false", "true"],
+      );
+
+      store.selectColorIndex(0);
+      assert.deepEqual(
+        swatches.map(swatch => swatch.attributes.get("aria-pressed")),
+        ["true", "false"],
+      );
     });
   });
 });

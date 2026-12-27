@@ -151,6 +151,7 @@ void describe("controls_dom builders", () => {
         swatchClicks += 1;
       }, abort.signal) as unknown as FakeControlElement;
       assert.equal(swatch.classList.has("color-swatch"), true);
+      assert.equal(swatch.attributes.get("aria-pressed"), "false");
       swatch.dispatch("click");
       assert.equal(swatchClicks, 1);
 
@@ -311,9 +312,13 @@ void describe("controls_dom builders", () => {
           masks.push(next);
         },
       );
-      const [firstBox, secondBox] = (
-        maskControl.element as unknown as FakeControlElement
-      ).findAllByTag("input");
+      const maskElement = maskControl.element as unknown as FakeControlElement;
+      assert.equal(maskElement.tagName, "FIELDSET");
+      assert.equal(maskElement.classList.has("setting-fieldset"), true);
+      const maskLegend = maskElement.findAllByTag("legend")[0];
+      assert.ok(maskLegend);
+      assert.equal(maskLegend.textContent, "Sampling:");
+      const [firstBox, secondBox] = maskElement.findAllByTag("input");
       assert.ok(firstBox && secondBox);
       assert.equal(firstBox.disabled, false);
       assert.equal(secondBox.disabled, false);

@@ -17,11 +17,14 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
 
 - **`src/core_protocol/` (`ESNext`):** Pure `assert.ts`, generated `protocol_api.ts`,
   `transport_api.ts`, `render_transport.ts` (`RenderTransport`), `app_state_api.ts`
-  (`AppStateSnapshot`), `app_state.ts` (`AppStateStore` including exhaustive `setFractal`,
-  `AppStateView`), and `explorer_commands.ts` (`ExplorerCommands` coordinating `setFractalKind` +
-  `CLIENT_RESET_VIEW` on fractal switches, `applyPreset(preset)` for resize-invariant
-  `CLIENT_SET_VIEW` jumps via `AppStateStore.setFractal` with zero intermediate `CLIENT_RESET_VIEW`
-  bounce, and `resetView()`, while live `cx`/`cy` updates preserve the current Julia camera pose).
+  (`AppStateSnapshot`, `MIN_PANEL_OPACITY = 50`, `MAX_PANEL_OPACITY = 100`,
+  `DEFAULT_PANEL_OPACITY = 80`), `app_state.ts` (`AppStateStore` including exhaustive `setFractal`
+  and fail-fast panel opacity contract assertions, `AppStateView`), and `explorer_commands.ts`
+  (`FRACTAL_FAMILY_LABELS` single-authority display map and `ExplorerCommands` coordinating
+  `setFractalKind` + `CLIENT_RESET_VIEW` on fractal switches, `applyPreset(preset)` for
+  resize-invariant `CLIENT_SET_VIEW` jumps via `AppStateStore.setFractal` with zero intermediate
+  `CLIENT_RESET_VIEW` bounce, and `resetView()`, while live `cx`/`cy` updates preserve the current
+  Julia camera pose).
 - **`src/core_dom/` (`DOM`, refs `core_protocol` only):** `style.css` entry importing modular
   partials under `styles/` (`tokens.css`, `viewport.css`, `controls.css`, `settings.css`, `hud.css`,
   `media.css`), `explorer_ui.ts` (`mountExplorerUi` unifying viewport, pointer, HUD, Preset Gallery,
@@ -29,13 +32,15 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   immutable `ServerInit.presets` at mount time outside mutable `AppStateSnapshot`), `safe_url.ts`
   (`toSafeUrl()` validating static asset URLs for `setAttribute("src", toSafeUrl(...))` across Vite
   `assetsInlineLimit: 0`, strict `'self'` CSP, `node --test`, and `tarski` `ts-safe-url-sink`),
-  `hud/` (`HudSurfaceCoordinator` keeping non-modal panels pinned on canvas clicks, preserving
-  registered `scrollContainer.scrollTop` across `.hidden` hide/show transitions, and closing them
-  via `Escape`, their toggle button, or `P`, restoring focus when focus was inside the closing
-  panel, `preset_gallery_dom.ts` (`createPresetGalleryDom`) curated Preset Gallery—staying open on
-  desktop preset clicks, auto-closing on compact `<= 640px` viewports with scroll restoration,
-  `All`/`Mandelbrot`/`Julia` filter pills, pinned header/filters with a scrolling `.preset-grid`,
-  unwrapped `.preset-name`/`.preset-subtitle`, and static `16x` RGB thumbnails under
+  `hud/` (`HudSurfaceCoordinator` keeping non-modal panels pinned on canvas clicks, delegating panel
+  scroll persistence to single-owner `onBeforeClose`/`onAfterOpen` lifecycle hooks fired strictly
+  around `.hidden` toggles, toggling `body.hud-panel-open` for mobile peek-sheet `.status-pill`
+  coordination, and closing panels via `Escape`, their toggle button, or `P`, restoring focus when
+  focus was inside the closing panel; `preset_gallery_dom.ts` (`createPresetGalleryDom`) curated
+  Preset Gallery—owning its `.preset-grid` `saveScroll`/`restoreScroll` state, staying open on
+  preset clicks across both desktop and the `~45dvh` mobile peek-sheet, `All`/`Mandelbrot`/`Julia`
+  filter pills driven by `FRACTAL_FAMILY_LABELS`, pinned header/filters with a scrolling
+  `.preset-grid`, unwrapped `.preset-name`/`.preset-subtitle`, and static `16x` RGB thumbnails under
   `hud/presets/{mandelbrot,julia}/*.png` loaded with `loading="lazy"` before `src` via
   `new URL(..., import.meta.url).href` + `toSafeUrl()`, plus `shortcuts_dialog_dom.ts` `?` modal
   populated from `input/shortcut_registry.ts` and closed via `Escape`, `?`, backdrop click, or its
@@ -78,8 +83,10 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
 
 Keep client-only preferences strictly off the WebSocket wire protocol and server render lifecycle:
 
-- **General** (`core_dom/settings/general.ts`): client-only Panel Theme (opacity, background,
-  foreground CSS vars) and Display (HiDPI toggle via `Viewport`).
+- **General** (`core_dom/settings/general.ts`): client-only Panel Theme (`80%` AA-contrast default
+  opacity clamped to `[MIN_PANEL_OPACITY = 50, MAX_PANEL_OPACITY = 100]`, background, foreground CSS
+  vars driving adaptive `--color-border` and `--color-active-bg` tokens) and Display (HiDPI toggle
+  via `Viewport`).
 - **Fractal** (`core_dom/settings/fractal.ts`, `coordinate_input_dom.ts`, `julia_map/`):
   server-owned fractal selector (routed through `ExplorerCommands.setFractalKind`, resetting the
   camera to each fractal's canonical default view while preserving `lastJulia` across switches),
@@ -90,7 +97,8 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   decimal string `cx`/`cy` inputs (no 1D range sliders, no Apply button).
 - **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations
   (`1`–`10M` numeric input paired with a `1,000`–`10M` logarithmic slider via `sliderMin: 1_000`),
-  Threads (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid).
+  Threads (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid
+  wrapped in a semantic `<fieldset class="setting-fieldset">`/`<legend>`).
 - **Overlay** (`core_dom/settings/overlay.ts`): client-only `Overlays` (`Color Mode` — always
   enabled — `High Contrast`, `Render Indicator`, `Active Regions`) and `Fading Overlays`
   (`Cursor Trails`, `Split Indicator`, `Completion Indicator`, and `Fade Duration` `0–4000 ms`,
@@ -100,8 +108,9 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   on regions `>= 4 CSS px` and `3 CSS px` dark backdrops behind trails and cursor rings) dispatched
   via `RenderTransport.sendIndicatorSettings` without cancelling active renders.
 - **Colors** (`core_dom/settings/color.ts`): server-owned palette stops, hybrid discrete/smooth
-  gradient bar matching `Palette::new` step quantization, in-place reconciled swatches, last-stop
-  `Remove Color` lock, and persistent `Color`/`Steps` editor controls (`CLIENT_COLOR_SETTINGS`).
+  gradient bar matching `Palette::new` step quantization, in-place reconciled `aria-pressed`
+  swatches inside a `role="group"` container, last-stop `Remove Color` lock, and persistent
+  `Color`/`Steps` editor controls (`CLIENT_COLOR_SETTINGS`).
 
 ## Layout Stability & Visual Hierarchy
 
@@ -114,13 +123,18 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   intra-setting gap) inside a `<fieldset class="settings-group"><legend>...</legend></fieldset>`
   (`14px` inter-setting gap via `.settings-group` / `.settings-group-body`). Never add ad-hoc inner
   borders or per-setting margin hacks to distinguish controls.
-- **Symmetrical grids, `--z-*` tokens, & clean CSS partials:** Keep `#viewport-stage` wrapping
-  `#fractal-canvas` (`object-fit: cover` for zero-black deferred resizes), `#overlay-canvas`, and
-  `.marquee-overlay`, keep multi-toggle grids balanced (e.g., `4x3` sampling checkboxes), centralize
-  stacking layers on `:root` (`--z-overlay`, `--z-marquee`, `--z-status`, `--z-hud` with
-  `isolation: isolate` on `body`; use `hud` naming consistently with zero `chrome` identifiers), and
-  place rules in their owning partial under `src/core_dom/styles/` following Recess property order
-  (`css-property-order`) without `!important`.
+- **Symmetrical grids, `--z-*` tokens, scroll-isolated panels, & clean CSS partials:** Keep
+  `#viewport-stage` wrapping `#fractal-canvas` (`object-fit: cover` for zero-black deferred
+  resizes), `#overlay-canvas`, and `.marquee-overlay`, keep `#settings-pane` free of `resize: both`
+  with pinned `.tabs-header` and scroll-isolated `.tab-content` (matching `.floating-panel` /
+  `.preset-grid`), dock non-modal HUD panels into a `~45dvh` (`--mobile-sheet-height`) bottom
+  peek-sheet on `<= 640px` viewports while offsetting `.status-pill` via `body.hud-panel-open`, keep
+  multi-toggle grids balanced (e.g., `4x3` sampling checkboxes), centralize stacking layers and
+  adaptive contrast tokens (`--color-bg-opacity: 80%`, `--color-border`, `--color-active-bg`,
+  `--z-overlay`, `--z-marquee`, `--z-status`, `--z-hud` with `isolation: isolate` on `body`; use
+  `hud` naming consistently with zero `chrome` identifiers) on `:root`, and place rules in their
+  owning partial under `src/core_dom/styles/` following Recess property order (`css-property-order`)
+  without `!important`.
 
 ## Unidirectional State, DOM Builders, `#private` Classes, & Teardown
 
@@ -152,17 +166,24 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 ## Accessibility, User-Preference Media Queries, & Strict CSP
 
-- **Controls, keyboard hygiene, & media queries:** Keep `#viewport-stage` keyboard-focusable via
-  `role="region"`, `tabindex="0"`, and `aria-label="Fractal viewport"` with inset `:focus-visible`
-  styling, set explicit `type="button"` on non-submit buttons, `aria-label` on icon-only and swatch
-  buttons, theme-reactive `:focus-visible` outlines via `var(--color-fg)`, scope canvas keyboard
+- **Controls, WAI-ARIA tabs, keyboard hygiene, & media queries:** Keep `#viewport-stage`
+  keyboard-focusable via `role="region"`, `tabindex="0"`, and `aria-label="Fractal viewport"` with
+  inset `:focus-visible` styling, wire `#settings-pane`'s `.tabs-header` (horizontally scrollable
+  under narrow/text-scaled viewports) / `.tab-button` / `.tab-content` via `settings/tabs_dom.ts`
+  (`initializeSettingsTabs`, reading `aria-controls` directly with zero duplicate `data-tab-target`
+  attributes, managing WAI-ARIA `tablist`/`tab`/`tabpanel`, roving `tabindex`, `aria-selected`,
+  `ArrowLeft`/`ArrowRight`/`Home`/`End` navigation, and single-owner per-tab
+  `saveActiveScroll`/`restoreActiveScroll` hooks), set explicit `type="button"` on non-submit
+  buttons, `aria-label` on icon-only and swatch buttons, `aria-pressed` on swatches and preset
+  filters, theme-reactive `:focus-visible` outlines via `var(--color-fg)`, scope canvas keyboard
   shortcuts so `INPUT`/`SELECT`/`TEXTAREA` and `contentEditable` block all shortcuts while
   `.ui-panel` / `<dialog>`, `<button>`, and `<a>` focus blocks canvas navigation (`Arrows`, `+`/`-`,
   `[`/`]`, `Home`) without hijacking `Ctrl`/`Meta`/`Alt` browser chords (and open modals block
-  canvas commands and `P` while keeping `?` able to close the modal), and honor
-  `prefers-reduced-motion`, `prefers-reduced-transparency` (overriding
-  `--color-bg: var(--color-bg-base)` and `backdrop-filter: none`), and `forced-colors` (including
-  `.marquee-frame`, `.marquee-selection`, and `.julia-map-*`) in `src/core_dom/styles/media.css`.
+  canvas commands and `P` while keeping `?` able to close the modal), raise
+  `@media (pointer: coarse)` hit targets to `>= 24–44px`, and honor `prefers-reduced-motion`,
+  `prefers-reduced-transparency` (overriding `--color-bg: var(--color-bg-base)` and
+  `backdrop-filter: none`), and `forced-colors` (including `.marquee-frame`, `.marquee-selection`,
+  and `.julia-map-*`) in `src/core_dom/styles/media.css`.
 - **Strict CSP & sink isolation:** The server enforces `Content-Security-Policy`
   (`default-src 'self'`, `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'`,
   `style-src 'self'`), `X-Content-Type-Options: nosniff`, and `Referrer-Policy: no-referrer`. Inline

@@ -45,7 +45,7 @@ export interface CheckboxControl {
 }
 
 export interface CheckboxMaskControl {
-  readonly element: HTMLDivElement;
+  readonly element: HTMLFieldSetElement;
   readonly sync: (mask: number) => void;
 }
 
@@ -87,6 +87,7 @@ export function createSwatchButton(onClick: () => void, signal?: AbortSignal): H
   const button = document.createElement("button");
   button.classList.add("color-swatch");
   button.type = "button";
+  button.setAttribute("aria-pressed", "false");
   button.addEventListener("click", onClick, listenerOptions(signal));
   return button;
 }
@@ -338,8 +339,16 @@ export function createCheckboxMaskSetting(
   }
 
   syncDisabled();
+  const legend = document.createElement("legend");
+  legend.classList.add("setting-label");
+  legend.textContent = labelText;
+
+  const fieldset = document.createElement("fieldset");
+  fieldset.classList.add("setting-fieldset");
+  fieldset.append(legend, grid);
+
   return {
-    element: createControl(createDiv("setting-label", labelText), grid),
+    element: fieldset,
     sync: (nextMask: number): void => {
       assert(nextMask > 0, "Checkbox mask must have at least one option enabled");
       if (nextMask === currentMask) return;

@@ -22,7 +22,7 @@
 }
 
 #canvas-controls > button.active {
-  background: var(--color-border);
+  background: var(--color-active-bg);
 }
 
 .hud-icon {
@@ -172,7 +172,7 @@ select.ui-interactive option {
 select.ui-interactive option:checked,
 select.ui-interactive option:hover {
   color: var(--color-fg);
-  background-color: var(--color-border);
+  background-color: var(--color-active-bg);
 }
 
 /* Hide Native Number Input Arrows - Firefox */
