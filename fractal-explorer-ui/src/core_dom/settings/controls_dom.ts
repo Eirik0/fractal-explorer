@@ -20,6 +20,7 @@ export interface SliderBounds {
 export interface LogSliderBounds {
   readonly min: number;
   readonly max: number;
+  readonly sliderMin?: number | undefined;
 }
 
 export interface SelectControl<T extends string> {
@@ -199,17 +200,22 @@ export function createLogSliderSetting(
   signal?: AbortSignal,
 ): SliderControl {
   const { min, max } = bounds;
-  assert(min >= 1 && max > min, "Logarithmic slider bounds must satisfy 1 <= min < max");
+  const sliderMin = bounds.sliderMin ?? min;
+  assert(
+    min >= 1 && sliderMin >= min && max > sliderMin,
+    "Logarithmic slider bounds must satisfy 1 <= min <= sliderMin < max",
+  );
   const normalize = (raw: number): number => clampNumber(Math.round(raw), min, max);
   const initialValue = normalize(value);
-  const logMin = Math.log10(min);
+  const logMin = Math.log10(sliderMin);
   const logMax = Math.log10(max);
+  const valueToSlider = (next: number): string => Math.log10(Math.max(next, sliderMin)).toString();
 
   const valueInput = createInput("number", { min, max, step: 1 }, initialValue);
   const slider = createInput(
     "range",
     { min: logMin, max: logMax, step: 0.01 },
-    Math.log10(initialValue),
+    Math.log10(Math.max(initialValue, sliderMin)),
   );
 
   return bindNumberAndSlider({
@@ -218,8 +224,8 @@ export function createLogSliderSetting(
     slider,
     initialValue,
     normalizeNumber: normalize,
-    sliderToValue: () => quantizeLogSliderValue(slider.valueAsNumber, min, max),
-    valueToSlider: next => Math.log10(next).toString(),
+    sliderToValue: () => quantizeLogSliderValue(slider.valueAsNumber, sliderMin, max),
+    valueToSlider,
     onChange,
     signal,
   });

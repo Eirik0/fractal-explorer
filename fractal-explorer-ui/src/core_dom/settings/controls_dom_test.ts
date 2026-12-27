@@ -347,20 +347,40 @@ void describe("controls_dom builders", () => {
       opacityInput.dispatch("input");
       assert.equal(opacityInput.value, "05");
 
+      const iterValues: number[] = [];
       const iterSlider = createLogSliderSetting(
         "Max Iterations:",
-        { min: 1, max: 1_000_000 },
+        { min: 1, max: 10_000_000, sliderMin: 1_000 },
         25_000,
-        () => {},
+        next => {
+          iterValues.push(next);
+        },
       );
       const [iterInput, iterRange] = (
         iterSlider.element as unknown as FakeControlElement
       ).findAllByTag("input");
       assert.ok(iterInput && iterRange);
+      assert.equal(iterInput.min, "1");
+      assert.equal(iterInput.max, "10000000");
+      assert.equal(iterRange.min, "3");
+      assert.equal(iterRange.max, "7");
       iterRange.value = "4.4";
       iterSlider.sync(25_000);
       assert.equal(iterRange.value, "4.4");
       assert.equal(iterInput.value, "25000");
+
+      // Typing below sliderMin preserves the exact typed value while clamping the slider thumb.
+      iterInput.value = "200";
+      iterInput.dispatch("change");
+      assert.equal(iterInput.value, "200");
+      assert.equal(iterRange.value, "3");
+      assert.deepEqual(iterValues, [200]);
+
+      // Dragging the slider back operates within [sliderMin, max].
+      iterRange.value = "5";
+      iterRange.dispatch("input");
+      assert.equal(iterInput.value, "100000");
+      assert.deepEqual(iterValues, [200, 100_000]);
     });
   });
 

@@ -129,7 +129,7 @@ void describe("Emitted protocol_api golden wire contract", () => {
   void it("preserves emitted wire numeric bounds and pass schedule count", () => {
     assert.equal(PASS_LABELS.length, PASS_COUNT);
     assert.equal(MIN_ITERATIONS, 1);
-    assert.equal(MAX_ITERATIONS, 1_000_000);
+    assert.equal(MAX_ITERATIONS, 10_000_000);
     assert.equal(MIN_COLOR_STEPS, 1);
     assert.equal(MAX_COLOR_STEPS, 4_096);
   });

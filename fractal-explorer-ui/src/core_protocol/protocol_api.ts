@@ -3,7 +3,7 @@
 export const MAX_COLOR_STEPS = 4096;
 export const MAX_IMAGE_DIMENSION = 16384;
 export const MAX_IMAGE_PIXELS = 33554432;
-export const MAX_ITERATIONS = 1000000;
+export const MAX_ITERATIONS = 10000000;
 export const MAX_PALETTE_STOPS = 256;
 export const MIN_COLOR_STEPS = 1;
 export const MIN_ITERATIONS = 1;
