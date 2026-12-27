@@ -4,15 +4,13 @@
   left: calc(10px + var(--safe-left));
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 8px;
   width: 310px;
   min-width: min-content;
   max-width: calc(100dvw - 20px - var(--safe-left) - var(--safe-right));
   max-height: calc(100dvh - 80px - var(--safe-top) - var(--safe-bottom));
-  padding: 5px 5px 10px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  resize: both;
+  padding: 8px;
+  overflow: hidden;
   border-radius: 6px;
 }
 
@@ -27,6 +25,19 @@
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.setting-fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.setting-fieldset > legend {
+  display: block;
+  padding: 0;
+  margin: 0 0 5px;
 }
 
 .setting-control > select {
@@ -74,7 +85,12 @@
 /* Tabs */
 .tabs-header {
   display: flex;
+  flex-shrink: 0;
   gap: 4px;
+  padding: 3px;
+  margin: -3px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .tabs-header > .tab-button {
@@ -90,8 +106,15 @@
 
 .tab-content {
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 8px;
+  min-height: 0;
+  padding: 2px;
+  margin: -2px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
 }
 
 /* Color Palette */

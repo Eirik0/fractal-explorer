@@ -121,6 +121,8 @@ class ColorSettingsView implements AppStateView {
     this.#colorEditor = colorEditor;
     this.#previewBar = createDiv("palette-preview");
     this.#swatchesContainer = createDiv("color-swatches");
+    this.#swatchesContainer.setAttribute("role", "group");
+    this.#swatchesContainer.setAttribute("aria-label", "Palette colors");
     this.#addButton = createButton(
       "Add Color",
       () => {
@@ -191,10 +193,14 @@ class ColorSettingsView implements AppStateView {
 
   #updateActiveSwatch(previousIndex: number | undefined, nextIndex: number | undefined): void {
     if (previousIndex !== undefined) {
-      this.#swatches[previousIndex]?.classList.toggle("active", false);
+      const previousSwatch = this.#swatches[previousIndex];
+      previousSwatch?.classList.toggle("active", false);
+      previousSwatch?.setAttribute("aria-pressed", "false");
     }
     if (nextIndex !== undefined) {
-      this.#swatches[nextIndex]?.classList.toggle("active", true);
+      const nextSwatch = this.#swatches[nextIndex];
+      nextSwatch?.classList.toggle("active", true);
+      nextSwatch?.setAttribute("aria-pressed", "true");
     }
   }
 
@@ -223,10 +229,12 @@ class ColorSettingsView implements AppStateView {
       assert(swatch, "Swatch button must match palette stop index");
       const hex = rgbToHex(step.r, step.g, step.b);
       const label = `${hex} (${step.steps.toString()} steps)`;
+      const selected = index === selectedIndex;
       swatch.style.backgroundColor = hex;
       swatch.title = label;
       swatch.ariaLabel = label;
-      swatch.classList.toggle("active", index === selectedIndex);
+      swatch.classList.toggle("active", selected);
+      swatch.setAttribute("aria-pressed", String(selected));
     }
   }
 

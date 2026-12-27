@@ -91,6 +91,7 @@ class FakeDialogElement extends FakeElement {
 }
 
 interface CoordinatorHarness {
+  readonly body: FakeElement;
   readonly coordinator: HudSurfaceCoordinator;
   readonly dispatchGlobalKeyDown: (key: string, defaultPrevented?: boolean) => boolean;
   readonly setActiveElement: (element: FakeElement | undefined) => void;
@@ -135,6 +136,7 @@ function createCoordinatorHarness(): CoordinatorHarness {
 
   const coordinator = new HudSurfaceCoordinator();
   return {
+    body,
     coordinator,
     dispatchGlobalKeyDown: (key: string, defaultPrevented = false): boolean => {
       let prevented = defaultPrevented;
@@ -178,7 +180,6 @@ void describe("HudSurfaceCoordinator", () => {
       settingsPanel.descendants.add(settingsInput);
       const presetsButton = new FakeElement();
       const presetsPanel = new FakeElement();
-      const presetsGrid = new FakeElement();
       const events: string[] = [];
 
       settingsInput.onBlur = (): void => {
@@ -197,12 +198,12 @@ void describe("HudSurfaceCoordinator", () => {
         id: "presets",
         button: presetsButton as unknown as HTMLButtonElement,
         panel: presetsPanel as unknown as HTMLElement,
-        scrollContainer: presetsGrid as unknown as HTMLElement,
       });
 
       settingsButton.dispatch("click");
       assert.equal(settingsPanel.classList.has("hidden"), false);
       assert.equal(settingsButton.attributes.get("aria-expanded"), "true");
+      assert.equal(harness.body.classList.has("hud-panel-open"), true);
 
       // Opening another panel blurs focused descendants before hiding the outgoing panel and
       // moves focus to the newly opened panel trigger instead of dropping to document.body.
@@ -225,6 +226,7 @@ void describe("HudSurfaceCoordinator", () => {
       assert.equal(presetsPanel.classList.has("hidden"), true);
       assert.equal(presetsButton.attributes.get("aria-expanded"), "false");
       assert.equal(presetsButton.focusCount, 2);
+      assert.equal(harness.body.classList.has("hud-panel-open"), false);
       assert.deepEqual(events, ["blur:hidden=false", "focus:hidden=false", "focus:hidden=false"]);
 
       // Toggling a panel closed via shortcut restores trigger focus only when focus was inside it.
@@ -239,21 +241,9 @@ void describe("HudSurfaceCoordinator", () => {
 
       harness.coordinator.openPanel("presets");
       harness.setActiveElement(stage);
-      presetsGrid.scrollTop = 280;
       harness.coordinator.togglePanel("presets");
       assert.equal(presetsPanel.classList.has("hidden"), true);
       assert.equal(presetsButton.focusCount, 3);
-
-      // Simulate browser resetting scrollTop while display: none and verify reopen restores it.
-      presetsGrid.scrollTop = 0;
-      harness.coordinator.openPanel("presets");
-      assert.equal(presetsGrid.scrollTop, 280);
-      // Resetting scrollTop to 0 (e.g. filter switch) before closing persists 0 on next reopen.
-      presetsGrid.scrollTop = 0;
-      harness.coordinator.closeActivePanel(false);
-      presetsGrid.scrollTop = 99;
-      harness.coordinator.openPanel("presets");
-      assert.equal(presetsGrid.scrollTop, 0);
     } finally {
       harness.restore();
     }
@@ -298,6 +288,60 @@ void describe("HudSurfaceCoordinator", () => {
       assert.equal(harness.coordinator.hasOpenModal(), false);
       assert.equal(helpButton.attributes.get("aria-expanded"), "false");
       assert.equal(stage.focusCount, 1);
+
+      // Disposing clears hud-panel-open even if a panel was still open.
+      assert.equal(harness.body.classList.has("hud-panel-open"), true);
+      harness.coordinator.dispose();
+      assert.equal(harness.body.classList.has("hud-panel-open"), false);
+    } finally {
+      harness.restore();
+    }
+  });
+
+  void it("invokes onAfterOpen after removing .hidden and onBeforeClose before applying .hidden", () => {
+    const harness = createCoordinatorHarness();
+    try {
+      const settingsButton = new FakeElement();
+      const settingsPanel = new FakeElement();
+      const presetsButton = new FakeElement();
+      const presetsPanel = new FakeElement();
+      const lifecycle: string[] = [];
+
+      harness.coordinator.registerPanel({
+        id: "settings",
+        button: settingsButton as unknown as HTMLButtonElement,
+        panel: settingsPanel as unknown as HTMLElement,
+        onAfterOpen: () => {
+          lifecycle.push(`settings:open:hidden=${String(settingsPanel.classList.has("hidden"))}`);
+        },
+        onBeforeClose: () => {
+          lifecycle.push(`settings:close:hidden=${String(settingsPanel.classList.has("hidden"))}`);
+        },
+      });
+      harness.coordinator.registerPanel({
+        id: "presets",
+        button: presetsButton as unknown as HTMLButtonElement,
+        panel: presetsPanel as unknown as HTMLElement,
+        onAfterOpen: () => {
+          lifecycle.push(`presets:open:hidden=${String(presetsPanel.classList.has("hidden"))}`);
+        },
+        onBeforeClose: () => {
+          lifecycle.push(`presets:close:hidden=${String(presetsPanel.classList.has("hidden"))}`);
+        },
+      });
+
+      harness.coordinator.openPanel("settings");
+      // Opening the already-active panel is a no-op and does not re-fire lifecycle hooks.
+      harness.coordinator.openPanel("settings");
+      harness.coordinator.openPanel("presets");
+      harness.coordinator.closeActivePanel(false);
+
+      assert.deepEqual(lifecycle, [
+        "settings:open:hidden=false",
+        "settings:close:hidden=false",
+        "presets:open:hidden=false",
+        "presets:close:hidden=false",
+      ]);
     } finally {
       harness.restore();
     }

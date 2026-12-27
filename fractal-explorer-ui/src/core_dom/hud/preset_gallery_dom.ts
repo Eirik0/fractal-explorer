@@ -1,3 +1,4 @@
+import { FRACTAL_FAMILY_LABELS } from "../../core_protocol/explorer_commands.ts";
 import {
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
@@ -18,7 +19,8 @@ export interface PresetGalleryDomOptions {
 
 export interface PresetGalleryDom {
   readonly panel: HTMLElement;
-  readonly scrollContainer: HTMLElement;
+  readonly saveScroll: () => void;
+  readonly restoreScroll: () => void;
 }
 
 type PresetFamilyFilter = "all" | FractalDescriptor["fractal"];
@@ -33,15 +35,10 @@ interface PresetFilterButtonEntry {
   readonly button: HTMLButtonElement;
 }
 
-const FAMILY_LABELS: Readonly<Record<FractalDescriptor["fractal"], string>> = {
-  [FRACTAL_MANDELBROT]: "Mandelbrot",
-  [FRACTAL_JULIA]: "Julia",
-};
-
 const FILTER_OPTIONS: readonly (readonly [PresetFamilyFilter, string])[] = [
   ["all", "All"],
-  [FRACTAL_MANDELBROT, FAMILY_LABELS[FRACTAL_MANDELBROT]],
-  [FRACTAL_JULIA, FAMILY_LABELS[FRACTAL_JULIA]],
+  [FRACTAL_MANDELBROT, FRACTAL_FAMILY_LABELS[FRACTAL_MANDELBROT]],
+  [FRACTAL_JULIA, FRACTAL_FAMILY_LABELS[FRACTAL_JULIA]],
 ];
 
 export function createPresetGalleryDom(options: PresetGalleryDomOptions): PresetGalleryDom {
@@ -52,6 +49,7 @@ export function createPresetGalleryDom(options: PresetGalleryDomOptions): Preset
   panel.setAttribute("aria-labelledby", "presets-panel-title");
 
   let activeFilter: PresetFamilyFilter | undefined = undefined;
+  let savedScrollTop = 0;
   let filterButtons: readonly PresetFilterButtonEntry[] = [];
   const { grid, cards } = createPresetGrid(
     options.presets,
@@ -74,6 +72,7 @@ export function createPresetGalleryDom(options: PresetGalleryDomOptions): Preset
       card.button.classList.toggle("hidden", !visible);
     }
     grid.scrollTop = 0;
+    savedScrollTop = 0;
   };
 
   const header = createPanelHeader(options.onClose, listenerOptions);
@@ -82,7 +81,15 @@ export function createPresetGalleryDom(options: PresetGalleryDomOptions): Preset
   applyFilter("all");
 
   panel.append(header, filterBar.container, grid);
-  return { panel, scrollContainer: grid };
+  return {
+    panel,
+    saveScroll: (): void => {
+      savedScrollTop = grid.scrollTop;
+    },
+    restoreScroll: (): void => {
+      grid.scrollTop = savedScrollTop;
+    },
+  };
 }
 
 function createPanelHeader(

@@ -51,6 +51,7 @@ class FakeDomNode {
       return next;
     },
     has: (item: string): boolean => this.classList.tokens.has(item),
+    contains: (item: string): boolean => this.classList.tokens.has(item),
   };
 
   public readonly style = {
@@ -121,6 +122,10 @@ class FakeDomNode {
 
   public setAttribute(name: string, value: string): void {
     this.attributes.set(name, value);
+  }
+
+  public getAttribute(name: string): string | undefined {
+    return this.attributes.get(name);
   }
 
   public removeAttribute(name: string): void {
@@ -240,7 +245,6 @@ interface ExplorerUiFixture {
   readonly settingsPane: FakeDomNode;
   readonly resetButton: FakeDomNode;
   readonly helpButton: FakeDomNode;
-  readonly setCompactViewport: (value: boolean) => void;
   readonly globalListeners: ReadonlyMap<string, ReadonlySet<GenericListener>>;
   readonly dispatchGlobalKeyDown: (key: string) => void;
   readonly restoreGlobals: () => void;
@@ -261,6 +265,12 @@ function createExplorerUiFixture(): ExplorerUiFixture {
   const settingsPane = new FakeDomNode("div");
   settingsPane.id = "settings-pane";
   settingsPane.classList.add("hidden");
+  const fractalTabButton = new FakeDomNode("button");
+  fractalTabButton.classList.add("tab-button", "active");
+  fractalTabButton.setAttribute("aria-controls", "fractal-tab");
+  const fractalTab = new FakeDomNode("div");
+  fractalTab.id = "fractal-tab";
+  fractalTab.classList.add("tab-content");
   for (const sectionId of [
     "panel-theme-settings",
     "display-settings",
@@ -274,8 +284,9 @@ function createExplorerUiFixture(): ExplorerUiFixture {
   ]) {
     const section = new FakeDomNode("fieldset");
     section.id = sectionId;
-    settingsPane.append(section);
+    fractalTab.append(section);
   }
+  settingsPane.append(fractalTabButton, fractalTab);
   body.append(stage, settingsButton, presetsButton, resetButton, helpButton, settingsPane);
 
   const globalListeners = new Map<string, Set<GenericListener>>();
@@ -290,16 +301,12 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     });
   };
 
-  let compactViewport = false;
   overrideGlobal("innerWidth", 800);
   overrideGlobal("innerHeight", 600);
   overrideGlobal("devicePixelRatio", 2);
   overrideGlobal("Element", FakeDomNode);
   overrideGlobal("HTMLElement", FakeDomNode);
-  overrideGlobal(
-    "matchMedia",
-    (query: string) => new FakeMediaQueryList(compactViewport && query === "(max-width: 640px)"),
-  );
+  overrideGlobal("matchMedia", () => new FakeMediaQueryList(false));
   overrideGlobal(
     "addEventListener",
     (eventType: string, listener: GenericListener, options?: AddEventListenerOptions): void => {
@@ -328,9 +335,6 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     settingsPane,
     resetButton,
     helpButton,
-    setCompactViewport: (value: boolean): void => {
-      compactViewport = value;
-    },
     globalListeners,
     dispatchGlobalKeyDown: (key: string): void => {
       let prevented = false;
@@ -396,9 +400,22 @@ void describe("mountExplorerUi", () => {
       fixture.settingsButton.dispatch("click");
       assert.equal(fixture.settingsPane.classList.has("hidden"), false);
       assert.equal(fixture.settingsButton.attributes.get("aria-expanded"), "true");
+      assert.equal(fixture.body.classList.has("hud-panel-open"), true);
+      const activeSettingsTab = fixture.settingsPane.querySelector(".tab-content");
+      assert.ok(activeSettingsTab);
+      activeSettingsTab.scrollTop = 132;
       fixture.dispatchGlobalKeyDown("Escape");
       assert.equal(fixture.settingsPane.classList.has("hidden"), true);
+      assert.equal(fixture.body.classList.has("hud-panel-open"), false);
       assert.equal(fixture.settingsButton.focusCount, 1);
+
+      // Reopening settings restores the active tab-content scrollTop after display: none resets it.
+      activeSettingsTab.scrollTop = 0;
+      fixture.settingsButton.dispatch("click");
+      assert.equal(activeSettingsTab.scrollTop, 132);
+      fixture.dispatchGlobalKeyDown("Escape");
+      assert.equal(fixture.settingsPane.classList.has("hidden"), true);
+      assert.equal(fixture.settingsButton.focusCount, 2);
 
       fixture.resetButton.dispatch("click");
       assert.deepEqual(messages[1], { type: CLIENT_RESET_VIEW });
@@ -417,11 +434,12 @@ void describe("mountExplorerUi", () => {
       assert.equal(dialog.open, false);
 
       // Pressing ? toggles the shortcuts modal open and suppresses canvas reset while open.
+      const messagesBeforeModal = messages.length;
       fixture.dispatchGlobalKeyDown("?");
       assert.equal(dialog.open, true);
       assert.equal(fixture.helpButton.attributes.get("aria-expanded"), "true");
       fixture.dispatchGlobalKeyDown("r");
-      assert.equal(messages.length, 4);
+      assert.equal(messages.length, messagesBeforeModal);
 
       // Pressing ? again closes the dialog and restores focus to #viewport-stage.
       fixture.dispatchGlobalKeyDown("?");
@@ -452,16 +470,19 @@ void describe("mountExplorerUi", () => {
       assert.equal(presetsPanel.classList.has("hidden"), true);
       assert.equal(fixture.presetsButton.focusCount, 1);
 
-      // On compact mobile viewports (<= 640px), selecting a preset auto-closes the gallery and
-      // reopening restores the user's previous grid scroll position.
+      // Preset gallery stays open on preset click (both desktop and mobile bottom peek-sheet),
+      // and closing/reopening restores the user's previous grid scroll position.
       const presetGrid = presetsPanel.querySelector(".preset-grid");
       assert.ok(presetGrid);
-      fixture.setCompactViewport(true);
       fixture.presetsButton.dispatch("click");
       assert.equal(presetsPanel.classList.has("hidden"), false);
+      assert.equal(fixture.body.classList.has("hud-panel-open"), true);
       presetGrid.scrollTop = 215;
       firstPresetCard.dispatch("click");
+      assert.equal(presetsPanel.classList.has("hidden"), false);
+      fixture.dispatchGlobalKeyDown("Escape");
       assert.equal(presetsPanel.classList.has("hidden"), true);
+      assert.equal(fixture.body.classList.has("hud-panel-open"), false);
       assert.equal(fixture.presetsButton.focusCount, 2);
 
       presetGrid.scrollTop = 0;
@@ -470,6 +491,8 @@ void describe("mountExplorerUi", () => {
       assert.equal(presetGrid.scrollTop, 215);
 
       dispose();
+
+      assert.equal(fixture.body.classList.has("hud-panel-open"), false);
 
       assert.equal(fixture.globalListeners.get("keydown")?.size ?? 0, 0);
       assert.equal(fixture.globalListeners.get("resize")?.size ?? 0, 0);

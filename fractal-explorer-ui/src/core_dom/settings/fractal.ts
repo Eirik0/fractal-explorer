@@ -1,7 +1,10 @@
 import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
 import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
-import { type ExplorerCommands } from "../../core_protocol/explorer_commands.ts";
+import {
+  type ExplorerCommands,
+  FRACTAL_FAMILY_LABELS,
+} from "../../core_protocol/explorer_commands.ts";
 import {
   FRACTAL_JULIA,
   FRACTAL_MANDELBROT,
@@ -13,12 +16,9 @@ import { InlineJuliaMap } from "./julia_map/julia_map.ts";
 
 type FractalKind = FractalDescriptor["fractal"];
 
-const LABEL_MANDELBROT = "Mandelbrot";
-const LABEL_JULIA = "Julia";
-
 const FRACTAL_OPTIONS: readonly (readonly [FractalKind, string])[] = [
-  [FRACTAL_MANDELBROT, LABEL_MANDELBROT],
-  [FRACTAL_JULIA, LABEL_JULIA],
+  [FRACTAL_MANDELBROT, FRACTAL_FAMILY_LABELS[FRACTAL_MANDELBROT]],
+  [FRACTAL_JULIA, FRACTAL_FAMILY_LABELS[FRACTAL_JULIA]],
 ];
 
 export function mountFractalSettings(

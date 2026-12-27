@@ -10,9 +10,8 @@ import { initializeKeyboardController } from "./input/keyboard_controller.ts";
 import { initializePointerController } from "./input/pointer_controller.ts";
 import { SHORTCUT_SECTIONS } from "./input/shortcut_registry.ts";
 import { initializeSettingsController } from "./settings/controller.ts";
+import { initializeSettingsTabs } from "./settings/tabs_dom.ts";
 import { Viewport } from "./viewport.ts";
-
-const COMPACT_PRESETS_VIEWPORT_QUERY = "(max-width: 640px)";
 
 export interface MountExplorerUiOptions {
   readonly store: AppStateStore;
@@ -84,20 +83,20 @@ function mountHudSurfaces(
     { signal: abort.signal },
   );
 
+  const settingsTabs = initializeSettingsTabs(settingsPane, abort.signal);
   const surfaces = new HudSurfaceCoordinator();
   surfaces.registerPanel({
     id: "settings",
     button: settingsButton,
     panel: settingsPane,
+    onBeforeClose: settingsTabs.saveActiveScroll,
+    onAfterOpen: settingsTabs.restoreActiveScroll,
   });
 
-  const { panel: presetsPanel, scrollContainer: presetGrid } = createPresetGalleryDom({
+  const presetsGallery = createPresetGalleryDom({
     presets,
     onSelectPreset: preset => {
       commands.applyPreset(preset);
-      if (globalThis.matchMedia(COMPACT_PRESETS_VIEWPORT_QUERY).matches) {
-        surfaces.closeActivePanel(true);
-      }
     },
     onClose: () => {
       surfaces.closeActivePanel(true);
@@ -105,12 +104,13 @@ function mountHudSurfaces(
     signal: abort.signal,
   });
   const shortcutsDialog = createShortcutsDialog(SHORTCUT_SECTIONS, abort.signal);
-  settingsPane.after(presetsPanel, shortcutsDialog);
+  settingsPane.after(presetsGallery.panel, shortcutsDialog);
   surfaces.registerPanel({
     id: "presets",
     button: presetsButton,
-    panel: presetsPanel,
-    scrollContainer: presetGrid,
+    panel: presetsGallery.panel,
+    onBeforeClose: presetsGallery.saveScroll,
+    onAfterOpen: presetsGallery.restoreScroll,
   });
   surfaces.registerDialog({
     id: "shortcuts",
@@ -121,7 +121,7 @@ function mountHudSurfaces(
   return {
     surfaces,
     disposeHud: (): void => {
-      presetsPanel.remove();
+      presetsGallery.panel.remove();
       shortcutsDialog.remove();
       abort.abort();
       surfaces.dispose();

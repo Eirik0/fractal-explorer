@@ -103,28 +103,74 @@
         ?
       </button>
       <div class="ui-panel hidden" id="settings-pane">
-        <div class="tabs-header">
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#general-tab">
+        <div
+          class="tabs-header"
+          role="tablist"
+          aria-label="Settings sections"
+          aria-orientation="horizontal"
+        >
+          <button
+            class="tab-button ui-interactive"
+            id="general-tab-button"
+            type="button"
+            role="tab"
+            aria-controls="general-tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
             General
           </button>
           <button
             class="tab-button ui-interactive active"
+            id="fractal-tab-button"
             type="button"
-            data-tab-target="#fractal-tab"
+            role="tab"
+            aria-controls="fractal-tab"
+            aria-selected="true"
+            tabindex="0"
           >
             Fractal
           </button>
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#render-tab">
+          <button
+            class="tab-button ui-interactive"
+            id="render-tab-button"
+            type="button"
+            role="tab"
+            aria-controls="render-tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
             Render
           </button>
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#overlay-tab">
+          <button
+            class="tab-button ui-interactive"
+            id="overlay-tab-button"
+            type="button"
+            role="tab"
+            aria-controls="overlay-tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
             Overlay
           </button>
-          <button class="tab-button ui-interactive" type="button" data-tab-target="#colors-tab">
+          <button
+            class="tab-button ui-interactive"
+            id="colors-tab-button"
+            type="button"
+            role="tab"
+            aria-controls="colors-tab"
+            aria-selected="false"
+            tabindex="-1"
+          >
             Colors
           </button>
         </div>
-        <div class="tab-content hidden" id="general-tab">
+        <div
+          class="tab-content hidden"
+          id="general-tab"
+          role="tabpanel"
+          aria-labelledby="general-tab-button"
+        >
           <fieldset class="settings-group" id="panel-theme-settings">
             <legend>Panel Theme</legend>
           </fieldset>
@@ -132,17 +178,32 @@
             <legend>Display</legend>
           </fieldset>
         </div>
-        <div class="tab-content" id="fractal-tab">
+        <div
+          class="tab-content"
+          id="fractal-tab"
+          role="tabpanel"
+          aria-labelledby="fractal-tab-button"
+        >
           <fieldset class="settings-group" id="fractal-settings">
             <legend>Fractal</legend>
           </fieldset>
         </div>
-        <div class="tab-content hidden" id="render-tab">
+        <div
+          class="tab-content hidden"
+          id="render-tab"
+          role="tabpanel"
+          aria-labelledby="render-tab-button"
+        >
           <fieldset class="settings-group" id="render-settings">
             <legend>Render</legend>
           </fieldset>
         </div>
-        <div class="tab-content hidden" id="overlay-tab">
+        <div
+          class="tab-content hidden"
+          id="overlay-tab"
+          role="tabpanel"
+          aria-labelledby="overlay-tab-button"
+        >
           <fieldset class="settings-group" id="overlay-settings">
             <legend>Overlays</legend>
           </fieldset>
@@ -150,7 +211,12 @@
             <legend>Fading Overlays</legend>
           </fieldset>
         </div>
-        <div class="tab-content hidden" id="colors-tab">
+        <div
+          class="tab-content hidden"
+          id="colors-tab"
+          role="tabpanel"
+          aria-labelledby="colors-tab-button"
+        >
           <fieldset class="settings-group" id="palette-overview">
             <legend>Palette</legend>
           </fieldset>

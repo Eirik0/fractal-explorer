@@ -24,6 +24,14 @@ import { FakeElement, buildMinimalDom } from "./testing/fake_dom.ts";
 import { FakeWorker } from "./testing/fake_transport.ts";
 import { withPatchedGlobals } from "./testing/global_patch.ts";
 
+function assertInitialTabAccessibility(documentRoot: FakeElement): void {
+  const [generalTab, fractalTab] = documentRoot.querySelectorAll(".tab-button");
+  assert.ok(generalTab && fractalTab);
+  assert.equal(fractalTab.getAttribute("aria-selected"), "true");
+  assert.equal(fractalTab.tabIndex, 0);
+  assert.equal(generalTab.tabIndex, -1);
+}
+
 void describe("Oxc production server main smoke tests", () => {
   void it("executes the Oxc-minified main bundle with real booleans and idempotent SERVER_INIT reconciliation", async () => {
     const { documentRoot, byId } = buildMinimalDom();
@@ -97,6 +105,7 @@ void describe("Oxc production server main smoke tests", () => {
         const messagesAfterFirstInit = worker.postedMessages.length;
         assert.ok(controlsAfterFirstInit > 0);
         assert.equal(documentElement.style.getPropertyValue("--color-bg-opacity"), "80%");
+        assertInitialTabAccessibility(documentRoot);
 
         // A second SERVER_INIT must reconcile updated server state idempotently without duplicating DOM or echoing messages.
         const updatedInit: ServerInit = {

@@ -32,8 +32,6 @@ export function initializeSettingsController(
 
   assert(settingsPane, "Required settings elements not found in the DOM");
 
-  initializeTabs(settingsPane, signal);
-
   const threadsNotice = options.threadsNotice;
   const views: readonly AppStateView[] = [
     mountGeneralSettings(store, viewport, signal),
@@ -65,31 +63,6 @@ export function initializeSettingsController(
     unbindTransport();
     abort.abort();
   };
-}
-
-function initializeTabs(container: HTMLElement, signal: AbortSignal): void {
-  const tabButtons = container.querySelectorAll<HTMLButtonElement>(".tab-button");
-  const tabs: [HTMLButtonElement, HTMLElement][] = [...tabButtons].map(button => {
-    const tabSelector = button.dataset["tabTarget"];
-    assert(tabSelector, "Tab button must have a data-tab-target attribute");
-    const tabContent = container.querySelector<HTMLElement>(tabSelector);
-    assert(tabContent, `Content for tab ${tabSelector} not found`);
-    return [button, tabContent];
-  });
-
-  for (const [selectedButton] of tabs) {
-    selectedButton.addEventListener(
-      "click",
-      () => {
-        for (const [button, content] of tabs) {
-          const active = button === selectedButton;
-          button.classList.toggle("active", active);
-          content.classList.toggle("hidden", !active);
-        }
-      },
-      { signal },
-    );
-  }
 }
 
 function watchReducedMotion(store: AppStateStore, signal: AbortSignal): void {

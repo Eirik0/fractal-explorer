@@ -111,46 +111,54 @@
 
   :where(#settings-pane) {
     min-width: 0;
-    resize: none;
+  }
+
+  .setting-row {
+    min-height: 44px;
   }
 
   .tabs-header > .tab-button {
-    min-height: 36px;
+    min-height: 44px;
     padding: 6px 4px;
   }
 
   .palette-actions > button {
-    min-height: 36px;
+    min-height: 44px;
   }
 
   .dialog-close,
   .panel-close {
-    width: 40px;
-    height: 40px;
+    width: 44px;
+    height: 44px;
   }
 
   .preset-filter-button {
-    min-height: 36px;
+    min-height: 44px;
   }
 
   .status-pill > .status-pill-dismiss {
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
   }
 
   .status-pill > .status-pill-action {
-    min-height: 32px;
-    padding: 4px 10px;
+    min-height: 44px;
+    padding: 4px 12px;
+  }
+
+  .checkbox-grid-option {
+    justify-content: center;
+    min-height: 44px;
   }
 
   input[type="checkbox"].ui-interactive {
-    width: 22px;
-    height: 22px;
+    width: 24px;
+    height: 24px;
   }
 
   input[type="color"].ui-interactive {
     width: 52px;
-    height: 36px;
+    height: 44px;
   }
 
   input[type="number"].ui-interactive {
@@ -158,12 +166,40 @@
   }
 
   .color-swatch {
-    width: 36px;
-    height: 36px;
+    width: 44px;
+    height: 44px;
   }
 
   input.ui-interactive:not([type="range"], [type="checkbox"], [type="color"]),
   select.ui-interactive {
+    min-height: 44px;
     font-size: 16px;
+  }
+}
+
+/* Compact Mobile Bottom Peek-Sheet (keeps >= 55% of the live fractal unobstructed) */
+@media (max-width: 640px) {
+  .ui-panel:where(#settings-pane),
+  .floating-panel {
+    top: auto;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    height: var(--mobile-sheet-height);
+    max-height: var(--mobile-sheet-height);
+    padding-right: calc(10px + var(--safe-right));
+    padding-bottom: calc(10px + var(--safe-bottom));
+    padding-left: calc(10px + var(--safe-left));
+    border-right: 0;
+    border-bottom: 0;
+    border-left: 0;
+    border-radius: 12px 12px 0 0;
+  }
+
+  body.hud-panel-open .status-pill {
+    bottom: calc(var(--mobile-sheet-height) + 8px);
   }
 }

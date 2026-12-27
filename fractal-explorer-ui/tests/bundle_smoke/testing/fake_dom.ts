@@ -225,11 +225,14 @@ export function buildMinimalDom(): {
   );
 
   const settingsPane = registerElement(byId, "div", "settings-pane");
-  const tabTargets = ["#general-tab", "#fractal-tab", "#render-tab", "#overlay-tab", "#colors-tab"];
-  for (const target of tabTargets) {
+  const tabIds = ["general-tab", "fractal-tab", "render-tab", "overlay-tab", "colors-tab"];
+  for (const tabId of tabIds) {
     const tabButton = new FakeElement("button");
     tabButton.classList.add("tab-button");
-    tabButton.dataset["tabTarget"] = target;
+    if (tabId === "fractal-tab") {
+      tabButton.classList.add("active");
+    }
+    tabButton.setAttribute("aria-controls", tabId);
     settingsPane.append(tabButton);
   }
 
@@ -263,6 +266,10 @@ class FakeClassList {
   readonly #classes = new Set<string>();
 
   public has(token: string): boolean {
+    return this.#classes.has(token);
+  }
+
+  public contains(token: string): boolean {
     return this.#classes.has(token);
   }
 
