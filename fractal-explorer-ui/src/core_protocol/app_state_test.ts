@@ -14,10 +14,19 @@ import {
   DEFAULT_JULIA_CX,
   DEFAULT_JULIA_CY,
   DEFAULT_PANEL_BACKGROUND_COLOR,
+  DEFAULT_PANEL_BLUR_PX,
+  DEFAULT_PANEL_BORDER_OPACITY,
   DEFAULT_PANEL_FOREGROUND_COLOR,
   DEFAULT_PANEL_OPACITY,
+  DEFAULT_PANEL_TEXT_SHADOW_OPACITY,
+  MAX_PANEL_BLUR_PX,
+  MAX_PANEL_BORDER_OPACITY,
   MAX_PANEL_OPACITY,
+  MAX_PANEL_TEXT_SHADOW_OPACITY,
+  MIN_PANEL_BLUR_PX,
+  MIN_PANEL_BORDER_OPACITY,
   MIN_PANEL_OPACITY,
+  MIN_PANEL_TEXT_SHADOW_OPACITY,
 } from "./app_state_api.ts";
 import {
   CLIENT_COLOR_SETTINGS,
@@ -64,6 +73,9 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     const initial = store.getSnapshot();
     assert.deepEqual(initial.panelTheme, {
       opacity: DEFAULT_PANEL_OPACITY,
+      blurPx: DEFAULT_PANEL_BLUR_PX,
+      textShadowOpacity: DEFAULT_PANEL_TEXT_SHADOW_OPACITY,
+      borderOpacity: DEFAULT_PANEL_BORDER_OPACITY,
       background: DEFAULT_PANEL_BACKGROUND_COLOR,
       foreground: DEFAULT_PANEL_FOREGROUND_COLOR,
     });
@@ -71,7 +83,14 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     assert.deepEqual(initial.lastJulia, { cx: DEFAULT_JULIA_CX, cy: DEFAULT_JULIA_CY });
     assert.equal(initial.selectedColorIndex, 1);
 
-    store.setPanelTheme({ opacity: 75, background: "#101010", foreground: "#eeeeee" });
+    store.setPanelTheme({
+      opacity: 75,
+      blurPx: 6,
+      textShadowOpacity: 50,
+      borderOpacity: 35,
+      background: "#101010",
+      foreground: "#eeeeee",
+    });
     store.setHighDpi(false);
     store.setIndicators({
       highContrast: true,
@@ -103,6 +122,9 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     const afterReconnect = store.getSnapshot();
     assert.deepEqual(afterReconnect.panelTheme, {
       opacity: 75,
+      blurPx: 6,
+      textShadowOpacity: 50,
+      borderOpacity: 35,
       background: "#101010",
       foreground: "#eeeeee",
     });
@@ -177,33 +199,75 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
     assert.equal(store.getSnapshot().selectedColorIndex, undefined);
   });
 
-  void it("enforces [MIN_PANEL_OPACITY, MAX_PANEL_OPACITY] integer contract in setPanelTheme and deduplicates no-ops", () => {
+  void it("enforces integer range contracts for all PanelTheme sliders in setPanelTheme and deduplicates no-ops", () => {
     const store = new AppStateStore(createInitialAppState(makeServerInit()));
-    assert.equal(DEFAULT_PANEL_OPACITY, 80);
-    assert.equal(MIN_PANEL_OPACITY, 50);
+    assert.equal(DEFAULT_PANEL_OPACITY, 50);
+    assert.equal(MIN_PANEL_OPACITY, 0);
     assert.equal(MAX_PANEL_OPACITY, 100);
+    assert.equal(DEFAULT_PANEL_BLUR_PX, 4);
+    assert.equal(MIN_PANEL_BLUR_PX, 0);
+    assert.equal(MAX_PANEL_BLUR_PX, 16);
+    assert.equal(DEFAULT_PANEL_TEXT_SHADOW_OPACITY, 80);
+    assert.equal(MIN_PANEL_TEXT_SHADOW_OPACITY, 0);
+    assert.equal(MAX_PANEL_TEXT_SHADOW_OPACITY, 100);
+    assert.equal(DEFAULT_PANEL_BORDER_OPACITY, 20);
+    assert.equal(MIN_PANEL_BORDER_OPACITY, 0);
+    assert.equal(MAX_PANEL_BORDER_OPACITY, 100);
 
     let commits = 0;
     store.subscribe(() => {
       commits += 1;
     });
 
-    store.setPanelTheme({ opacity: MIN_PANEL_OPACITY });
+    store.setPanelTheme({
+      opacity: MIN_PANEL_OPACITY,
+      blurPx: MAX_PANEL_BLUR_PX,
+      textShadowOpacity: MIN_PANEL_TEXT_SHADOW_OPACITY,
+      borderOpacity: MAX_PANEL_BORDER_OPACITY,
+    });
     assert.equal(store.getSnapshot().panelTheme.opacity, MIN_PANEL_OPACITY);
+    assert.equal(store.getSnapshot().panelTheme.blurPx, MAX_PANEL_BLUR_PX);
+    assert.equal(store.getSnapshot().panelTheme.textShadowOpacity, MIN_PANEL_TEXT_SHADOW_OPACITY);
+    assert.equal(store.getSnapshot().panelTheme.borderOpacity, MAX_PANEL_BORDER_OPACITY);
     assert.equal(commits, 1);
 
-    // Repeating the current opacity is a no-op.
-    store.setPanelTheme({ opacity: MIN_PANEL_OPACITY });
+    // Repeating current values is a no-op.
+    store.setPanelTheme({
+      opacity: MIN_PANEL_OPACITY,
+      blurPx: MAX_PANEL_BLUR_PX,
+      textShadowOpacity: MIN_PANEL_TEXT_SHADOW_OPACITY,
+      borderOpacity: MAX_PANEL_BORDER_OPACITY,
+    });
     assert.equal(commits, 1);
 
-    store.setPanelTheme({ opacity: MAX_PANEL_OPACITY });
+    store.setPanelTheme({ opacity: MAX_PANEL_OPACITY, blurPx: MIN_PANEL_BLUR_PX });
     assert.equal(store.getSnapshot().panelTheme.opacity, MAX_PANEL_OPACITY);
+    assert.equal(store.getSnapshot().panelTheme.blurPx, MIN_PANEL_BLUR_PX);
     assert.equal(commits, 2);
 
     for (const invalid of [MIN_PANEL_OPACITY - 1, MAX_PANEL_OPACITY + 1, 74.5, Number.NaN]) {
       assert.throws(() => {
         store.setPanelTheme({ opacity: invalid });
       }, /Panel opacity out of bounds/u);
+    }
+    for (const invalid of [MIN_PANEL_BLUR_PX - 1, MAX_PANEL_BLUR_PX + 1, 2.5, Number.NaN]) {
+      assert.throws(() => {
+        store.setPanelTheme({ blurPx: invalid });
+      }, /Panel blur out of bounds/u);
+    }
+    for (const invalid of [
+      MIN_PANEL_TEXT_SHADOW_OPACITY - 1,
+      MAX_PANEL_TEXT_SHADOW_OPACITY + 1,
+      10.5,
+    ]) {
+      assert.throws(() => {
+        store.setPanelTheme({ textShadowOpacity: invalid });
+      }, /Panel text shadow out of bounds/u);
+    }
+    for (const invalid of [MIN_PANEL_BORDER_OPACITY - 1, MAX_PANEL_BORDER_OPACITY + 1, 10.5]) {
+      assert.throws(() => {
+        store.setPanelTheme({ borderOpacity: invalid });
+      }, /Panel border opacity out of bounds/u);
     }
     assert.equal(commits, 2);
   });
@@ -264,7 +328,7 @@ void describe("AppStateStore and ServerInit reconciliation", () => {
         activeRegions: false,
         splitIndicator: true,
         completionIndicator: false,
-        colorMode: OVERLAY_COLOR_MONOCHROME,
+        colorMode: OVERLAY_COLOR_THREAD,
         fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
       },
     ]);

@@ -35,22 +35,21 @@ interface IndicatorToggleSpec {
   readonly label: string;
 }
 
-const OVERLAY_SETTING_TOGGLES: readonly IndicatorToggleSpec[] = [
-  { key: "highContrast", label: "High Contrast:" },
-  { key: "renderIndicator", label: "Render Indicator:" },
+const LIVE_INDICATOR_TOGGLES: readonly IndicatorToggleSpec[] = [
+  { key: "renderIndicator", label: "Worker Cursors:" },
   { key: "activeRegions", label: "Active Regions:" },
 ];
 
 const FADE_INDICATOR_TOGGLES: readonly IndicatorToggleSpec[] = [
   { key: "cursorTrails", label: "Cursor Trails:" },
-  { key: "splitIndicator", label: "Split Indicator:" },
-  { key: "completionIndicator", label: "Completion Indicator:" },
+  { key: "splitIndicator", label: "Region Splits:" },
+  { key: "completionIndicator", label: "Completed Regions:" },
 ];
 
 const COLOR_MODE_OPTIONS: readonly (readonly [OverlayColorMode, string])[] = [
-  [OVERLAY_COLOR_MONOCHROME, "Monochrome"],
   [OVERLAY_COLOR_THREAD, "By Thread"],
   [OVERLAY_COLOR_PASS, "By Pass"],
+  [OVERLAY_COLOR_MONOCHROME, "Monochrome"],
 ];
 
 interface BoundToggle {
@@ -59,24 +58,16 @@ interface BoundToggle {
 }
 
 export function mountOverlaySettings(store: AppStateStore, signal: AbortSignal): AppStateView {
-  const overlaySettings = document.querySelector<HTMLFieldSetElement>("#overlay-settings");
+  const liveSettings = document.querySelector<HTMLFieldSetElement>("#overlay-live-settings");
   const fadeSettings = document.querySelector<HTMLFieldSetElement>("#overlay-fade-settings");
+  const styleSettings = document.querySelector<HTMLFieldSetElement>("#overlay-style-settings");
   assert(
-    overlaySettings && fadeSettings,
+    liveSettings && fadeSettings && styleSettings,
     "Required overlay settings elements not found in the DOM",
   );
 
   const initial = store.getSnapshot().indicators;
-  const colorModeControl = createSelectSetting(
-    "Color Mode:",
-    COLOR_MODE_OPTIONS,
-    initial.colorMode,
-    colorMode => {
-      store.setIndicators({ colorMode });
-    },
-    signal,
-  );
-  const overlayToggles = bindToggleSpecs(OVERLAY_SETTING_TOGGLES, initial, store, signal);
+  const liveToggles = bindToggleSpecs(LIVE_INDICATOR_TOGGLES, initial, store, signal);
   const fadeToggles = bindToggleSpecs(FADE_INDICATOR_TOGGLES, initial, store, signal);
   const fadeDurationControl = createSliderSetting(
     "Fade Duration (ms):",
@@ -92,22 +83,41 @@ export function mountOverlaySettings(store: AppStateStore, signal: AbortSignal):
     },
     signal,
   );
-
-  overlaySettings.append(
-    colorModeControl.element,
-    ...overlayToggles.map(toggle => toggle.control.element),
+  const colorModeControl = createSelectSetting(
+    "Color Mode:",
+    COLOR_MODE_OPTIONS,
+    initial.colorMode,
+    colorMode => {
+      store.setIndicators({ colorMode });
+    },
+    signal,
   );
+  const highContrastControl = createCheckboxSettingRow(
+    "High Contrast:",
+    initial.highContrast,
+    highContrast => {
+      store.setIndicators({ highContrast });
+    },
+    signal,
+  );
+  const nonFadeToggles: readonly BoundToggle[] = [
+    ...liveToggles,
+    { key: "highContrast", control: highContrastControl },
+  ];
+
+  liveSettings.append(...liveToggles.map(toggle => toggle.control.element));
   fadeSettings.append(
     ...fadeToggles.map(toggle => toggle.control.element),
     fadeDurationControl.element,
   );
-  syncOverlayControls(initial, overlayToggles, fadeToggles, colorModeControl, fadeDurationControl);
+  styleSettings.append(colorModeControl.element, highContrastControl.element);
+  syncOverlayControls(initial, nonFadeToggles, fadeToggles, colorModeControl, fadeDurationControl);
 
   return {
     sync: (state: AppStateSnapshot): void => {
       syncOverlayControls(
         state.indicators,
-        overlayToggles,
+        nonFadeToggles,
         fadeToggles,
         colorModeControl,
         fadeDurationControl,

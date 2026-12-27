@@ -220,6 +220,7 @@ export function buildMinimalDom(): {
     viewportStage,
     registerElement(byId, "button", "settings-button"),
     registerElement(byId, "button", "presets-button"),
+    registerElement(byId, "button", "diagnostics-button"),
     registerElement(byId, "button", "reset-view-button"),
     registerElement(byId, "button", "help-button"),
   );
@@ -238,9 +239,9 @@ export function buildMinimalDom(): {
 
   const groups: readonly (readonly [string, readonly string[]])[] = [
     ["general-tab", ["panel-theme-settings", "display-settings"]],
-    ["fractal-tab", ["fractal-settings"]],
+    ["fractal-tab", ["fractal-settings", "fractal-parameters"]],
     ["render-tab", ["render-settings"]],
-    ["overlay-tab", ["overlay-settings", "overlay-fade-settings"]],
+    ["overlay-tab", ["overlay-live-settings", "overlay-fade-settings", "overlay-style-settings"]],
     ["colors-tab", ["palette-overview", "color-editor", "color-editor-controls"]],
   ];
   for (const [tabId, childIds] of groups) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 
-import { PASS_LABELS } from "./pass_labels.ts";
+import { NATIVE_RESOLUTION_PASS_INDEX, PASS_LABELS, PASS_SPECS } from "./pass_labels.ts";
 import {
   CLIENT_COLOR_SETTINGS,
   CLIENT_FRACTAL_SETTINGS,
@@ -33,6 +33,11 @@ const GOLDEN_CLIENT_MESSAGES_URL = new URL(
 );
 const GOLDEN_SERVER_MESSAGES_URL = new URL(
   "../../../crates/fractal_state/src/server-messages.golden.json",
+  import.meta.url,
+);
+
+const RUST_PASSES_URL = new URL(
+  "../../../crates/fractal_engine/src/render/pass.rs",
   import.meta.url,
 );
 
@@ -144,8 +149,36 @@ void describe("Emitted protocol_api golden wire contract", () => {
     assert.deepEqual(roundTripped, expected);
   });
 
-  void it("preserves emitted wire numeric bounds and pass schedule count", () => {
+  void it("preserves emitted wire numeric bounds and Rust PASSES parity", () => {
+    const rustPassSource = readFileSync(RUST_PASSES_URL, "utf8");
+    const rustPasses = [
+      ...rustPassSource.matchAll(/RenderPass\s*\{\s*step:\s*(\d+),\s*samples:\s*(\d+)\s*\}/gu),
+    ].map(match => ({
+      step: Number(match[1]),
+      samples: Number(match[2]),
+    }));
+
+    assert.equal(rustPasses.length, PASS_COUNT);
+    assert.equal(PASS_SPECS.length, PASS_COUNT);
     assert.equal(PASS_LABELS.length, PASS_COUNT);
+    for (let index = 0; index < PASS_COUNT; index += 1) {
+      const rustPass = rustPasses[index];
+      const tsPass = PASS_SPECS[index];
+      assert.ok(rustPass && tsPass);
+      assert.equal(
+        tsPass.sampleWeight,
+        (rustPass.samples * rustPass.samples) / (rustPass.step * rustPass.step),
+      );
+      const expectedLabel =
+        rustPass.step > 1
+          ? `1/${(rustPass.step * rustPass.step).toString()}`
+          : `${(rustPass.samples * rustPass.samples).toString()}x`;
+      assert.equal(tsPass.label, expectedLabel);
+      assert.equal(PASS_LABELS[index], expectedLabel);
+    }
+    assert.equal(PASS_SPECS[NATIVE_RESOLUTION_PASS_INDEX]?.label, "1x");
+    assert.equal(PASS_SPECS[NATIVE_RESOLUTION_PASS_INDEX]?.sampleWeight, 1);
+
     assert.equal(MIN_ITERATIONS, 1);
     assert.equal(MAX_ITERATIONS, 10_000_000);
     assert.equal(MIN_COLOR_STEPS, 1);

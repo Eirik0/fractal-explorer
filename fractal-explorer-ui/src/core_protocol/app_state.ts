@@ -3,11 +3,20 @@ import {
   DEFAULT_JULIA_CX,
   DEFAULT_JULIA_CY,
   DEFAULT_PANEL_BACKGROUND_COLOR,
+  DEFAULT_PANEL_BLUR_PX,
+  DEFAULT_PANEL_BORDER_OPACITY,
   DEFAULT_PANEL_FOREGROUND_COLOR,
   DEFAULT_PANEL_OPACITY,
+  DEFAULT_PANEL_TEXT_SHADOW_OPACITY,
   type JuliaParams,
+  MAX_PANEL_BLUR_PX,
+  MAX_PANEL_BORDER_OPACITY,
   MAX_PANEL_OPACITY,
+  MAX_PANEL_TEXT_SHADOW_OPACITY,
+  MIN_PANEL_BLUR_PX,
+  MIN_PANEL_BORDER_OPACITY,
   MIN_PANEL_OPACITY,
+  MIN_PANEL_TEXT_SHADOW_OPACITY,
   type PanelThemeState,
 } from "./app_state_api.ts";
 import { assert } from "./assert.ts";
@@ -44,6 +53,9 @@ export interface AppStateView {
 
 export interface PanelThemePatch {
   readonly opacity?: number | undefined;
+  readonly blurPx?: number | undefined;
+  readonly textShadowOpacity?: number | undefined;
+  readonly borderOpacity?: number | undefined;
   readonly background?: string | undefined;
   readonly foreground?: string | undefined;
 }
@@ -74,6 +86,9 @@ export function createInitialAppState(init: ServerInit): AppStateSnapshot {
   return {
     panelTheme: {
       opacity: DEFAULT_PANEL_OPACITY,
+      blurPx: DEFAULT_PANEL_BLUR_PX,
+      textShadowOpacity: DEFAULT_PANEL_TEXT_SHADOW_OPACITY,
+      borderOpacity: DEFAULT_PANEL_BORDER_OPACITY,
       background: DEFAULT_PANEL_BACKGROUND_COLOR,
       foreground: DEFAULT_PANEL_FOREGROUND_COLOR,
     },
@@ -180,18 +195,17 @@ export class AppStateStore {
   }
 
   public setPanelTheme(patch: PanelThemePatch): void {
-    const opacity = patch.opacity ?? this.#state.panelTheme.opacity;
-    assertValidPanelOpacity(opacity);
+    const current = this.#state.panelTheme;
     const nextTheme: PanelThemeState = {
-      opacity,
-      background: patch.background ?? this.#state.panelTheme.background,
-      foreground: patch.foreground ?? this.#state.panelTheme.foreground,
+      opacity: patch.opacity ?? current.opacity,
+      blurPx: patch.blurPx ?? current.blurPx,
+      textShadowOpacity: patch.textShadowOpacity ?? current.textShadowOpacity,
+      borderOpacity: patch.borderOpacity ?? current.borderOpacity,
+      background: patch.background ?? current.background,
+      foreground: patch.foreground ?? current.foreground,
     };
-    if (
-      nextTheme.opacity === this.#state.panelTheme.opacity
-      && nextTheme.background === this.#state.panelTheme.background
-      && nextTheme.foreground === this.#state.panelTheme.foreground
-    ) {
+    assertValidPanelTheme(nextTheme);
+    if (panelThemesEqual(nextTheme, current)) {
       return;
     }
     this.#commit({ ...this.#state, panelTheme: nextTheme }, "local");
@@ -381,11 +395,36 @@ function clonePalette(palette: readonly ColorStep[]): readonly ColorStep[] {
   }));
 }
 
-function assertValidPanelOpacity(opacity: number): void {
-  assert(
-    Number.isInteger(opacity) && opacity >= MIN_PANEL_OPACITY && opacity <= MAX_PANEL_OPACITY,
-    "Panel opacity out of bounds",
+function panelThemesEqual(a: PanelThemeState, b: PanelThemeState): boolean {
+  return (
+    a.opacity === b.opacity
+    && a.blurPx === b.blurPx
+    && a.textShadowOpacity === b.textShadowOpacity
+    && a.borderOpacity === b.borderOpacity
+    && a.background === b.background
+    && a.foreground === b.foreground
   );
+}
+
+function assertValidPanelTheme(theme: PanelThemeState): void {
+  assertIntegerInRange(theme.opacity, MIN_PANEL_OPACITY, MAX_PANEL_OPACITY, "Panel opacity");
+  assertIntegerInRange(theme.blurPx, MIN_PANEL_BLUR_PX, MAX_PANEL_BLUR_PX, "Panel blur");
+  assertIntegerInRange(
+    theme.textShadowOpacity,
+    MIN_PANEL_TEXT_SHADOW_OPACITY,
+    MAX_PANEL_TEXT_SHADOW_OPACITY,
+    "Panel text shadow",
+  );
+  assertIntegerInRange(
+    theme.borderOpacity,
+    MIN_PANEL_BORDER_OPACITY,
+    MAX_PANEL_BORDER_OPACITY,
+    "Panel border opacity",
+  );
+}
+
+function assertIntegerInRange(value: number, min: number, max: number, label: string): void {
+  assert(Number.isInteger(value) && value >= min && value <= max, `${label} out of bounds`);
 }
 
 function clampSelectedColorIndex(

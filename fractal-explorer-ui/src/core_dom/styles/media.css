@@ -14,11 +14,19 @@
     transform: none;
     transition: none;
   }
+
+  .status-bar-meter,
+  .status-bar-meter.auto-hidden {
+    transition: none;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
   :root {
     --color-bg: var(--color-bg-base);
+    --color-border: color-mix(in srgb, var(--color-fg) 46%, var(--color-bg-base));
+    --color-active-bg: color-mix(in srgb, var(--color-fg) 26%, var(--color-bg-base));
+    --panel-text-shadow: none;
   }
 
   #canvas-controls > button,
@@ -32,8 +40,21 @@
     background: rgb(0 0 0 / 75%);
   }
 
-  .status-pill {
+  .status-bar-notice {
     background: var(--color-warn-bg-base);
+  }
+
+  .status-bar-meter,
+  .diagnostics-pass {
+    background: var(--color-bg-base);
+  }
+
+  .diagnostics-pass::before {
+    background: color-mix(in srgb, hsl(144 60% 32%), var(--color-bg-base) 45%);
+  }
+
+  .diagnostics-pass.complete::before {
+    background: color-mix(in srgb, hsl(144 60% 24%), var(--color-bg-base) 55%);
   }
 }
 
@@ -45,16 +66,52 @@
   }
 
   .ui-panel,
+  .ui-interactive {
+    text-shadow: none;
+  }
+
+  .ui-panel,
   .ui-interactive,
-  .status-pill,
-  .status-pill > .status-pill-dismiss,
-  .status-pill > .status-pill-action,
+  .status-bar-notice:not(.hidden) + .status-bar-toast:not(.hidden),
+  .status-bar-dismiss,
+  .status-bar-action,
+  .status-bar-meter,
+  .diagnostics-pass,
   .palette-preview,
   .color-swatch,
   .shortcut-key,
   .julia-map-frame,
   .preset-thumbnail {
     border-color: ButtonBorder;
+  }
+
+  .diagnostics-pass.active,
+  .diagnostics-pass.complete {
+    color: CanvasText;
+    border-color: Highlight;
+  }
+
+  .diagnostics-pass::before,
+  .diagnostics-pass.active::before,
+  .diagnostics-pass.complete::before {
+    top: auto;
+    height: 3px;
+    background: Highlight;
+    border-right: 0;
+  }
+
+  .status-bar-tier {
+    background: Highlight;
+    border-color: ButtonBorder;
+  }
+
+  .status-bar-percent {
+    padding: 1px 6px;
+    color: CanvasText;
+    text-shadow: none;
+    background: Canvas;
+    border: 1px solid ButtonBorder;
+    border-radius: 3px;
   }
 
   .julia-map-reticle-horizontal,
@@ -94,9 +151,10 @@
 
   #viewport-stage:focus-visible,
   .dialog-body:focus-visible,
+  .diagnostics-body:focus-visible,
   .ui-interactive:focus-visible,
-  .status-pill > .status-pill-dismiss:focus-visible,
-  .status-pill > .status-pill-action:focus-visible,
+  .status-bar-dismiss:focus-visible,
+  .status-bar-action:focus-visible,
   .color-swatch:focus-visible,
   .julia-map-frame:focus-visible {
     outline-color: CanvasText;
@@ -126,8 +184,7 @@
     min-height: 44px;
   }
 
-  .dialog-close,
-  .panel-close {
+  .dialog-close {
     width: 44px;
     height: 44px;
   }
@@ -136,12 +193,12 @@
     min-height: 44px;
   }
 
-  .status-pill > .status-pill-dismiss {
+  .status-bar-dismiss {
     width: 44px;
     height: 44px;
   }
 
-  .status-pill > .status-pill-action {
+  .status-bar-action {
     min-height: 44px;
     padding: 4px 12px;
   }
@@ -199,7 +256,12 @@
     border-radius: 12px 12px 0 0;
   }
 
-  body.hud-panel-open .status-pill {
-    bottom: calc(var(--mobile-sheet-height) + 8px);
+  body.hud-panel-open .status-bar {
+    bottom: calc(var(--mobile-sheet-height) + 6px);
+  }
+
+  body.hud-panel-open .status-bar-meter {
+    height: 18px;
+    padding: 0 6px;
   }
 }

@@ -35,7 +35,7 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `fractal-explorer-ui/src/server/{connection_controller.ts,main.ts,workers/**}`,
   `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`,
   `fractal-explorer-ui/src/core_protocol/explorer_commands.ts`,
-  `fractal-explorer-ui/src/core_dom/{explorer_ui.ts,safe_url.ts,status_pill_dom.ts}`,
+  `fractal-explorer-ui/src/core_dom/{explorer_ui.ts,safe_url.ts}`,
   `fractal-explorer-ui/src/core_dom/{hud/**,input/**,settings/**}`, and
   `crates/fractal_core/src/cartesian_space.rs` (`ViewportView`) and
   `crates/fractal_engine/src/fractals/model.rs` (`Fractal::default_view`). Do not spend review

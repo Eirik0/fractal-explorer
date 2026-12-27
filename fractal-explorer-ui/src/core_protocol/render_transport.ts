@@ -5,7 +5,7 @@ import {
   type IndicatorSettings,
   MAX_OVERLAY_FADE_MS,
   MIN_OVERLAY_FADE_MS,
-  OVERLAY_COLOR_MONOCHROME,
+  OVERLAY_COLOR_THREAD,
   type OverlayResize,
 } from "./transport_api.ts";
 
@@ -16,7 +16,7 @@ export const DEFAULT_INDICATOR_SETTINGS: IndicatorSettings = {
   activeRegions: false,
   splitIndicator: false,
   completionIndicator: false,
-  colorMode: OVERLAY_COLOR_MONOCHROME,
+  colorMode: OVERLAY_COLOR_THREAD,
   fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
 };
 

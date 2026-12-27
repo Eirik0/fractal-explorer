@@ -1,6 +1,5 @@
-import { mountExplorerUi } from "../core_dom/explorer_ui.ts";
+import { type ExplorerHudShell, createExplorerHudShell } from "../core_dom/hud_shell.ts";
 import { getDevicePixelRatio } from "../core_dom/viewport.ts";
-import { createWakeLockController } from "../core_dom/wake_lock.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { createWorkerRenderTransport } from "../core_worker/worker_render_transport.ts";
@@ -38,6 +37,11 @@ async function bootWebApp(): Promise<void> {
   const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");
   assert(viewportStage && fractalCanvas && overlayCanvas, "Required canvas elements not found");
 
+  const hudShell = createExplorerHudShell();
+  if (coi.fallbackReason) {
+    hudShell.showDismissibleNotice(coi.fallbackReason);
+  }
+
   const isThreaded = coi.mode === WEB_MODE_THREADED;
   // Only SharedArrayBuffer-backed WebAssembly.Memory can cross Worker postMessage; single-threaded
   // fallback negotiates its unshared linear memory directly inside the Presenter Worker.
@@ -61,32 +65,52 @@ async function bootWebApp(): Promise<void> {
   bindPresenterLifecycle({
     presenter,
     viewportStage,
+    hudShell,
     module,
     memory: negotiated?.memory,
     fallbackReason: coi.fallbackReason,
   });
 
-  const bootMessage: WebWorkerBootMessage = negotiated
-    ? {
-        type: WEB_WORKER_BOOT,
-        mode: WEB_MODE_THREADED,
-        module,
-        memory: negotiated.memory,
-        maxPages: negotiated.maxPages,
-        maxThreads: Math.max(1, Math.floor(navigator.hardwareConcurrency || 4)),
-        fractalCanvas: offscreenFractal,
-        overlayCanvas: offscreenOverlay,
-        pixelRatio: initialPixelRatio,
-      }
-    : {
-        type: WEB_WORKER_BOOT,
-        mode: WEB_MODE_SINGLE,
-        module,
-        fractalCanvas: offscreenFractal,
-        overlayCanvas: offscreenOverlay,
-        pixelRatio: initialPixelRatio,
-      };
+  const bootMessage = createWebBootMessage({
+    negotiated,
+    module,
+    fractalCanvas: offscreenFractal,
+    overlayCanvas: offscreenOverlay,
+    pixelRatio: initialPixelRatio,
+  });
   presenter.postMessage(bootMessage, [offscreenFractal, offscreenOverlay]);
+}
+
+function createWebBootMessage(options: {
+  readonly negotiated:
+    | { readonly memory: WebAssembly.Memory; readonly maxPages: number }
+    | undefined;
+  readonly module: WebAssembly.Module;
+  readonly fractalCanvas: OffscreenCanvas;
+  readonly overlayCanvas: OffscreenCanvas;
+  readonly pixelRatio: number;
+}): WebWorkerBootMessage {
+  if (options.negotiated) {
+    return {
+      type: WEB_WORKER_BOOT,
+      mode: WEB_MODE_THREADED,
+      module: options.module,
+      memory: options.negotiated.memory,
+      maxPages: options.negotiated.maxPages,
+      maxThreads: Math.max(1, Math.floor(navigator.hardwareConcurrency || 4)),
+      fractalCanvas: options.fractalCanvas,
+      overlayCanvas: options.overlayCanvas,
+      pixelRatio: options.pixelRatio,
+    };
+  }
+  return {
+    type: WEB_WORKER_BOOT,
+    mode: WEB_MODE_SINGLE,
+    module: options.module,
+    fractalCanvas: options.fractalCanvas,
+    overlayCanvas: options.overlayCanvas,
+    pixelRatio: options.pixelRatio,
+  };
 }
 
 async function compileWasmModule(relativePath: string): Promise<WebAssembly.Module> {
@@ -109,17 +133,17 @@ async function compileWasmModule(relativePath: string): Promise<WebAssembly.Modu
 function bindPresenterLifecycle(options: {
   readonly presenter: Worker;
   readonly viewportStage: HTMLElement;
+  readonly hudShell: ExplorerHudShell;
   readonly module: WebAssembly.Module;
   readonly memory: WebAssembly.Memory | undefined;
   readonly fallbackReason: string | undefined;
 }): void {
   const transport = createWorkerRenderTransport(options.presenter);
-  const wakeLock = createWakeLockController();
-  let initialized = false;
+  let mounted = false;
 
   options.presenter.addEventListener("message", (event: MessageEvent<unknown>) => {
     if (isWorkerRenderStatus(event.data)) {
-      wakeLock.setActive(event.data.progress.phase === "restarting" || event.data.progress.active);
+      options.hudShell.setRenderStatus(event.data);
       return;
     }
     if (isWebSpawnComputeWorkersMessage(event.data)) {
@@ -133,17 +157,17 @@ function bindPresenterLifecycle(options: {
       }
       return;
     }
-    if (initialized || !isWebHostReadyMessage(event.data)) {
+    if (mounted || !isWebHostReadyMessage(event.data)) {
       return;
     }
-    initialized = true;
+    mounted = true;
     const ready = event.data;
     if (options.memory && ready.coordinatorSlab) {
       spawnCoordinatorWorker(options.module, options.memory, ready.coordinatorSlab);
       spawnComputeWorkers(options.module, options.memory, 0, ready.computeSlabs);
     }
     const store = new AppStateStore(createInitialAppState(ready.init));
-    mountExplorerUi({
+    options.hudShell.mountExplorer({
       store,
       transport,
       viewportStage: options.viewportStage,

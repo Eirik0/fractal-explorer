@@ -1,19 +1,31 @@
 import { assert } from "./assert.ts";
 import { PASS_COUNT } from "./protocol_api.ts";
 
-export const PASS_LABELS: readonly string[] = [
-  "1/4096",
-  "1/256",
-  "1/64",
-  "1/16",
-  "1/4",
-  "1x",
-  "4x",
-  "16x",
-  "64x",
-  "256x",
-  "1024x",
-  "4096x",
+export interface PassSpec {
+  readonly label: string;
+  readonly sampleWeight: number;
+}
+
+// Matches Rust `PASSES` in `crates/fractal_engine/src/render/pass.rs` (`step` 64..1, `samples` 1..64).
+export const PASS_SPECS: readonly PassSpec[] = [
+  { label: "1/4096", sampleWeight: 1 / 4096 },
+  { label: "1/256", sampleWeight: 1 / 256 },
+  { label: "1/64", sampleWeight: 1 / 64 },
+  { label: "1/16", sampleWeight: 1 / 16 },
+  { label: "1/4", sampleWeight: 1 / 4 },
+  { label: "1x", sampleWeight: 1 },
+  { label: "4x", sampleWeight: 4 },
+  { label: "16x", sampleWeight: 16 },
+  { label: "64x", sampleWeight: 64 },
+  { label: "256x", sampleWeight: 256 },
+  { label: "1024x", sampleWeight: 1024 },
+  { label: "4096x", sampleWeight: 4096 },
 ];
 
-assert(PASS_LABELS.length === PASS_COUNT, "PASS_LABELS must match Rust PASS_COUNT");
+export const PASS_LABELS: readonly string[] = PASS_SPECS.map(spec => spec.label);
+export const NATIVE_RESOLUTION_PASS_INDEX: number = PASS_SPECS.findIndex(
+  spec => spec.sampleWeight === 1,
+);
+
+assert(PASS_SPECS.length === PASS_COUNT, "PASS_SPECS must match Rust PASS_COUNT");
+assert(NATIVE_RESOLUTION_PASS_INDEX >= 0, "PASS_SPECS must contain the 1x native-resolution pass");

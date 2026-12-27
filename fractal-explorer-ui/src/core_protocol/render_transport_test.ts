@@ -10,7 +10,7 @@ import {
   DEFAULT_OVERLAY_FADE_MS,
   MAX_OVERLAY_FADE_MS,
   MIN_OVERLAY_FADE_MS,
-  OVERLAY_COLOR_MONOCHROME,
+  OVERLAY_COLOR_THREAD,
 } from "./transport_api.ts";
 
 void describe("RenderTransport helpers and overlay defaults", () => {
@@ -21,7 +21,7 @@ void describe("RenderTransport helpers and overlay defaults", () => {
     assert.equal(nextClientSeq(0xffff_ffff), 1);
   });
 
-  void it("exports off-by-default monochrome indicator defaults and validates fadeDurationMs bounds", () => {
+  void it("exports off-by-default By Thread indicator defaults and validates fadeDurationMs bounds", () => {
     assert.deepEqual(DEFAULT_INDICATOR_SETTINGS, {
       highContrast: false,
       renderIndicator: false,
@@ -29,7 +29,7 @@ void describe("RenderTransport helpers and overlay defaults", () => {
       activeRegions: false,
       splitIndicator: false,
       completionIndicator: false,
-      colorMode: OVERLAY_COLOR_MONOCHROME,
+      colorMode: OVERLAY_COLOR_THREAD,
       fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
     });
     assert.equal(MAX_OVERLAY_FADE_MS, 4000);

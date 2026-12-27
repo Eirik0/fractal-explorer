@@ -5,6 +5,8 @@ export const KEYBOARD_ROTATION_STEP: number = Math.PI / 12;
 export const SHORTCUT_TOGGLE_KEY = "?";
 export const PRESETS_TOGGLE_KEY_LOWER = "p";
 export const PRESETS_TOGGLE_KEY_UPPER = "P";
+export const DIAGNOSTICS_TOGGLE_KEY_LOWER = "d";
+export const DIAGNOSTICS_TOGGLE_KEY_UPPER = "D";
 export const RESET_VIEW_KEY_LOWER = "r";
 export const RESET_VIEW_KEY_UPPER = "R";
 export const RESET_VIEW_HOME_KEY = "Home";
@@ -51,6 +53,7 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       { keys: ["]"], description: "Rotate view clockwise (15°)" },
       { keys: [RESET_VIEW_KEY_UPPER, RESET_VIEW_HOME_KEY], description: "Reset view" },
       { keys: [PRESETS_TOGGLE_KEY_UPPER], description: "Toggle preset gallery" },
+      { keys: [DIAGNOSTICS_TOGGLE_KEY_UPPER], description: "Toggle diagnostics panel" },
       { keys: [SHORTCUT_TOGGLE_KEY], description: "Toggle shortcuts dialog" },
       { keys: ["Esc"], description: "Cancel marquee or close open dialog / panel" },
     ],
