@@ -27,8 +27,9 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `completed_passes`/`completedPasses`, `enabled_passes`/`enabledPasses`,
   `viewport_pose`/`centerX`/`centerY`/`scaleInv`/`rotation`, `TransformView` (`pan?`/`anchored?`)/
   `SetView`, `max_iterations`/`maxIterations`, `pass_mask`/`passMask`, `render_id`/`renderId`,
-  `workers`, `splits`, `completed`, `tiles`, `FRAME_HEADER_WORDS` (`20`), `FRAME_SLOT_HEADER_WORDS`
-  (`25`), `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`) across `wire.rs`,
+  `workers`, `splits`, `completed`, `tiles`, `presets`, `PresetDescriptor`/`PresetView`,
+  `FRAME_HEADER_WORDS` (`20`), `FRAME_SLOT_HEADER_WORDS` (`25`),
+  `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`) across `wire.rs`, `presets.rs`,
   `frame_codec.rs`, `crates/fractal_wasm/src/abi.rs`, `render/config.rs`, `*_api.ts`,
   `worker_transport.ts`,
   `fractal-explorer-ui/src/server/{connection_controller.ts,main.ts,workers/**}`,
@@ -93,19 +94,32 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `--z-hud` (zero `chrome` identifiers), keep `mountExplorerUi` (`core_dom/explorer_ui.ts`)
   registering marquee `Escape` cancellation before `HudSurfaceCoordinator` (`core_dom/hud/`) so
   cancelling a marquee never dismisses an open panel while non-modal panels stay pinned on canvas
-  clicks and the `?` shortcuts modal (`shortcuts_dialog_dom.ts` + `shortcut_registry.ts`) restores
-  focus cleanly on close, keep `Viewport` minimal (zero unnecessary getters/setters; derive stage
-  metrics from `#viewport-stage` + `Viewport.getScale()`), keep keyboard shortcuts focus-scoped in
-  two tiers (block all shortcuts including `R` and `?` on editable form controls
-  `INPUT`/`SELECT`/`TEXTAREA`/`contentEditable`, block canvas commands while a modal dialog is open,
-  and additionally block canvas navigation `Arrows`, `+`/`-`, `[`/`]`, and `Home` when focus is on
-  `<button>`, `<a>`, or inside `.ui-panel` / `<dialog>`), keep the `General`, `Fractal`, `Render`,
-  `Overlay`, and `Colors` tabs layout-stable when adding/removing palette stops or switching
-  Mandelbrot/Julia parameters (routing fractal switches through `ExplorerCommands.setFractalKind` so
-  `CLIENT_FRACTAL_SETTINGS` precedes `CLIENT_RESET_VIEW` while live `cx`/`cy` updates preserve the
-  Julia camera pose; keeping zero TS escape-time math by backing `settings/julia_map/` with a static
-  Rust-rendered `mandelbrot_map.png` loaded via `toSafeUrl()` + `setAttribute("src", ...)`, CSS
-  `--reticle-*` crosshair, rAF-coalesced `<= 1` `store.setJuliaParams` per frame, 1-axis
+  clicks and preserve `scrollContainer.scrollTop` across close/reopen, uniform inline `<svg>`
+  `.hud-icon` triggers in `index.html`, the curated Preset Gallery
+  (`core_dom/hud/preset_gallery_dom.ts`, `createPresetGalleryDom`, `P` shortcut,
+  `All`/`Mandelbrot`/`Julia` filter pills backed by exhaustive `FAMILY_LABELS` and
+  `resolvePresetThumbnailUrl`, pinned header/filters with a scrolling `.preset-grid`, unwrapped
+  `.preset-name`/`.preset-subtitle`, `presets/{mandelbrot,julia}/*.png` with `loading="lazy"` before
+  `src` via `toSafeUrl()`, staying open on desktop preset clicks and auto-closing on compact
+  `<= 640px` viewports, routing jumps through `ExplorerCommands.applyPreset` ->
+  `AppStateStore.setFractal` for resize-invariant `CLIENT_SET_VIEW` without `CLIENT_RESET_VIEW`
+  bounce, and verified 1-to-1 against Rust `PRESETS` and emitted Vite bundles in
+  `static_assets_test.ts` and `server_main_test.ts`), and the `?` shortcuts modal
+  (`shortcuts_dialog_dom.ts` + `shortcut_registry.ts`) restores focus cleanly on close, keep
+  `Viewport` minimal (zero unnecessary getters/setters; derive stage metrics from
+  `#viewport-stage` + `Viewport.getScale()`), keep keyboard shortcuts focus-scoped in two tiers
+  (block all shortcuts including `R`, `P`, and `?` on editable form controls
+  `INPUT`/`SELECT`/`TEXTAREA`/`contentEditable`, block canvas commands and `P` while a modal dialog
+  is open, and additionally block canvas navigation `Arrows`, `+`/`-`, `[`/`]`, and `Home` when
+  focus is on `<button>`, `<a>`, or inside `.ui-panel` / `<dialog>`), keep the `General`, `Fractal`,
+  `Render` (using `MAX_ITERATIONS = 10_000_000` and a decoupled `1,000` log-slider floor while
+  preserving wire/input `MIN_ITERATIONS = 1`), `Overlay`, and `Colors` tabs layout-stable when
+  adding/removing palette stops or switching Mandelbrot/Julia parameters (routing fractal switches
+  through `ExplorerCommands.setFractalKind` so `CLIENT_FRACTAL_SETTINGS` precedes
+  `CLIENT_RESET_VIEW` while live `cx`/`cy` updates preserve the Julia camera pose; keeping zero TS
+  escape-time math by backing `settings/julia_map/` with a static Rust-rendered RGB
+  `Palette::default()` `mandelbrot_map.png` loaded via `toSafeUrl()` + `setAttribute("src", ...)`,
+  CSS `--reticle-*` crosshair, rAF-coalesced `<= 1` `store.setJuliaParams` per frame, 1-axis
   `Arrow`/`Shift+Arrow` fine nudging, and compact decimal `cx`/`cy` inputs in
   `settings/coordinate_input_dom.ts` with zero 1D range sliders), keeping client-only theme/overlay
   toggles out of `fractal_state` wire messages and isolating `fractal-explorer-ui/src/core_worker/`,

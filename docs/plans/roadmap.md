@@ -41,6 +41,11 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
       `env_var`, `bin_path`, `bin_path_windows`). Omit/delete this item if `tarski` extracts to
       standalone `mise`-installed releases first.
 
+- [ ] **Run Rust example test modules automatically in `just check` and CI:** Pass `--all-targets`
+      to `cargo nextest run --locked --workspace` in `.github/ci.toml` and `justfile` (and run
+      `just fix-ci`) so any future `examples/` test module runs automatically without requiring
+      manual `[[example]] test = true` opt-ins.
+
 - [ ] **Expand `proptest` property suites across `tools/tarski/` parsers and codecs:** Extend
       `tools/tarski/`'s `[dev-dependencies]` `proptest` coverage beyond
       `tools/tarski/crates/tarski_core/src/vfs/gitignore.rs` to the remaining hand-written parsers
@@ -63,23 +68,18 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `ViewportPose`/`RotatedRow`, grouped optional `TransformView`/`SetView`, direct single-surface
       deferred zero-black resize, and `#viewport-stage` pinch/wheel/marquee/`Ctrl+Drag`/keyboard
       controls.
-- [x] **HUD surface coordinator, `?` shortcut modal, per-fractal default views, & inline live
-      Mandelbrot $c$-map (`4b` PR 1):** Modular `core_dom/styles/`, unified `mountExplorerUi`,
+- [x] **HUD coordinator, `?` shortcuts modal, inline RGB Mandelbrot $c$-map, & Curated Preset
+      Gallery (`4b`):** Modular `core_dom/styles/`, unified `mountExplorerUi`,
       `HudSurfaceCoordinator` (`--z-hud`), `?` shortcuts modal, `Fractal::default_view` +
-      `ExplorerCommands`, Rust-rendered `240x240` grayscale `mandelbrot_map.png` loaded via
-      `toSafeUrl()`, inline rAF-coalesced 2D Mandelbrot pad with `Arrow`/`Shift+Arrow` nudging, and
-      compact decimal `cx`/`cy` inputs.
-- [ ] **Curated Preset Gallery (`4b` PR 2):**
-  - Add a pure `const` Rust preset catalog in `crates/fractal_state/src/presets.rs` (~20 strictly
-    geometric presets: 10 deep `10^-4..10^-12` `f64` Mandelbrot landmarks + 10 Julia varieties
-    including full-precision Golden-Mean Siegel Disk $\varphi - 1$, compile-time `const` invariant
-    checks, `ServerInit.presets`), a dev-only Rust `16x` AA RGB PNG thumbnail generator (lifting and
-    generalizing `crates/fractal_state/examples/generate_mandelbrot_map/` into a shared asset
-    generator—also regenerating `mandelbrot_map.png` in RGB using `Palette::default()` while keeping
-    `Fractal::Julia`'s default view at `center = (0.0, 0.0), span = 3.2`—or evaluating a dev-only
-    PNG crate rather than duplicating the custom PNG/DEFLATE codec), and a Preset Gallery panel
-    (`core_dom/hud/presets/{mandelbrot,julia}/*.png`, family filter pills, always stay-open on click
-    across all viewports) backed by resize-invariant `SetView`.
+      `ExplorerCommands` (`applyPreset`), raised `10M` max-iterations cap with `1k..10M` log slider,
+      pure `const` Rust preset catalog (`fractal_state::presets`, 24 geometric landmarks—12
+      shallow-to-deep Mandelbrot + 12 paired Julia including Siegel and parabolic implosion
+      dust—with compile-time `const` invariants and 4K `CartesianSpace::from_view` parity tests on
+      `ServerInit.presets`), shared `16x` RGB PNG asset generator (`examples/generate_assets/`)
+      rendering RGB `mandelbrot_map.png` + 24 preset thumbnails, inline rAF-coalesced 2D Mandelbrot
+      pad with decimal `cx`/`cy` inputs, uniform inline `<svg>` top-left HUD icons, and Preset
+      Gallery (`P` shortcut, family filter pills, desktop stay-open / mobile `<= 640px` auto-close
+      with scroll-position restoration, and bidirectional Rust-to-bundle PNG parity).
 - [ ] **Scalable top HUD bar, bottom status bar, `Ctrl+Z` Undo/Redo, & AA accessibility / mobile
       polish (`4c`):**
   - Split HUD into a compact **top-left HUD action bar** (`Settings`, `Presets`, `Undo`/`Redo` on
@@ -117,6 +117,16 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
     overflow past `262k` iterations) tracking actual executed loop steps (excluding 0-step
     cardioid/bulb shortcuts) plus parent-to-child exponentially weighted moving-average rate
     inheritance.
+- [ ] **Early escape-time fractals (`Burning Ship`, `Tricorn`) & `effectiveStrategy` (including
+      Cantor-dust Julia `Scanline` auto-fallback) (`4g`):**
+  - Add register-resident scalar + SIMD escape-time kernels for **Burning Ship** (upright conjugated
+    recurrence `(|Re(z)| - i|Im(z)|)^2 + c` so it renders mast-up with bow on the left at $\theta =
+    0$ under upward `+Im(c)`) and **Tricorn / Mandelbar**, paired with the shared
+    `effectiveStrategy = Scanline` engine seam (enforced for non-holomorphic fractals and for
+    totally disconnected Cantor-dust Julia sets detected via a bounded $z_0 = 0$ critical-orbit
+    probe with main-cardioid/period-2 bulb short-circuit and `CycleDetector`), while keeping
+    non-holomorphic `FloatExpJacobian` DE/3D shading, `Celtic`, `Multibrot`, and `Newton` in
+    Phase 8.
 
 ---
 
@@ -230,6 +240,19 @@ platforms, and stream multi-gigapixel exports without RAM blowups or premature s
     (backed by hostile-input fuzz corpora in `just check-deep`), and register a
     `security-untrusted-boundaries` specialist in `project.toml` `[[review.specialists]]` once
     hostile PNG, URL, and file-export parsers land.
+- [ ] **Lazy idle-worker progressive thumbnails, `IndexedDB` cache, & on-demand repo
+      `gallery.json`:**
+  - Add a low-priority `ThumbnailQueue` in `fractal_engine` scheduled strictly after the main canvas
+    settles `1x` (or when workers are idle; cooperative `YieldBudget` on `wasm-single`), rendering
+    visible Preset Gallery cards via `IntersectionObserver` (`1x` -> `4x` AA) and live
+    `mandelbrot_map` mini-renders with the active palette/shading, backed by `IndexedDB` thumbnail
+    caching.
+  - Retire **all** checked-in static preset PNGs, `mandelbrot_map.png`, their `tEXt` framing-sync
+    scaffolding, and `crates/fractal_state/examples/generate_assets/`, unify built-in presets with
+    user-saved `bookmarks.json` inside `#presets-panel`, and support an expandable repo-hosted
+    `gallery.json` fetched on demand via same-origin `'self'` CSP on GitHub Pages (transitioning
+    gallery filters to a capped `Featured` tab plus family `<select>` once `> 4` fractal families
+    exist).
 - [ ] **Direct-to-disk server PNG exports & decoupled Save-Only Mode:**
   - Keep `fractal_engine` producing pure raw RGB pixel strips (`3 B/px`), using the small
     `#![forbid(unsafe_code)]` pure-Rust `png` crate in native host crates (`fractal_server`, Phase 7
@@ -295,15 +318,15 @@ incrementally.
 Expand register-resident native kernels across non-holomorphic folding and convergent root-finding
 families ahead of deep-zoom perturbation and the general formula compiler.
 
-- [ ] **Escape-time & non-holomorphic folding kernels:** Add **Burning Ship** (using the upright
-      conjugated recurrence `(|Re(z)| - i|Im(z)|)^2 + c` so it renders mast-up with bow on the left
-      at $\theta = 0$ under upward `+Im(c)`, while Phase 10 supports either sign), **Tricorn /
-      Mandelbar**, **Celtic**, and integer-power **Multibrot**—forcing `Scanline`
-      (`effectiveStrategy`) across **Burning Ship, Tricorn, Celtic, and Newton** alike, and
-      propagating a **shared-exponent `FloatExpJacobian` (`[f64; 4] + i32`)** for $2\times 2$ real
-      cotangent pullback $J_n^T z_n / |z_n|^2$ with rank-1 fold-pre-image zero-norm ($\|J_n^T
-      z_n\| == 0$) guards so non-holomorphic DE and 3D normals never overflow past `10^-150` or
-      produce `0/0 = NaN` spikes.
+- [ ] **Remaining non-holomorphic folding kernels, `Multibrot`, & `FloatExp` $2\times 2$ real
+      Jacobians:** Add **Celtic** and integer-power **Multibrot** (building on `4g`'s **Burning
+      Ship**, **Tricorn / Mandelbar**, and `effectiveStrategy = Scanline` seam, with Phase 10
+      supporting arbitrary fold signs), and propagate a **shared-exponent `FloatExpJacobian`
+      (`[f64; 4] + i32`)** across Burning Ship, Tricorn, and Celtic for $2\times 2$ real cotangent
+      pullback $J_n^T z_n / |z_n|^2$ with rank-1 fold-pre-image zero-norm ($\|J_n^T z_n\| == 0$)
+      guards so non-holomorphic DE and 3D normals never overflow past `10^-150` or produce
+      `0/0 = NaN` spikes (updating Preset Gallery filters to a capped `Featured` tab plus family
+      `<select>` once `> 4` fractal families land).
 - [ ] **Overflow/zero-safe convergent Newton kernels:** Add built-in **Newton fractals** (`z^3 - 1`,
       `z^4 - 1`, canonical polynomials) using Smith scaled complex division with immediate
       zero-denominator/`NaN` bailout (guarding critical points such as $z_0 = 0$) and pre-image-safe
