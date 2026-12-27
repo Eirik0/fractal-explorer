@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use fractal_core::{Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
 
-use super::pass::PassMask;
+use super::pass::{PASS_COUNT, PASSES, PassMask};
 
 /// Snapshot of one currently executing worker's attribution, task generation, region, and cursor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,12 +38,20 @@ pub struct FrameUpdate {
   pub pass_index: u32,
   pub completed_passes: u32,
   pub enabled_passes: u32,
+  pub pass_progress: [u8; PASS_COUNT],
   pub viewport_pose: ViewportPose,
   pub image: Arc<SafeImage>,
   pub workers: Vec<ActiveWorker>,
   pub splits: Vec<OverlayRect>,
   pub completed: Vec<OverlayRect>,
   pub tiles: Vec<Rect<u32>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct ActiveWatermark {
+  render_id: u32,
+  acknowledged_seq: u32,
+  pass_progress: [u8; PASS_COUNT],
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -54,11 +62,7 @@ enum FrameWatermarkState {
     render_id: u32,
     acknowledged_seq: u32,
   },
-  Active {
-    render_id: u32,
-    acknowledged_seq: u32,
-    pass_index: u32,
-  },
+  Active(ActiveWatermark),
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -81,25 +85,12 @@ impl FrameWatermark {
     self.active_workers.clear();
   }
 
-  fn matches_active(
-    &self,
-    render_id: u32,
-    acknowledged_seq: u32,
-    pass_index: u32,
-    workers: &[ActiveWorker],
-  ) -> bool {
-    self.state == FrameWatermarkState::Active { render_id, acknowledged_seq, pass_index }
-      && self.active_workers == workers
+  fn matches_active(&self, active: ActiveWatermark, workers: &[ActiveWorker]) -> bool {
+    self.state == FrameWatermarkState::Active(active) && self.active_workers == workers
   }
 
-  fn record_active(
-    &mut self,
-    render_id: u32,
-    acknowledged_seq: u32,
-    pass_index: u32,
-    workers: &[ActiveWorker],
-  ) {
-    self.state = FrameWatermarkState::Active { render_id, acknowledged_seq, pass_index };
+  fn record_active(&mut self, active: ActiveWatermark, workers: &[ActiveWorker]) {
+    self.state = FrameWatermarkState::Active(active);
     self.active_workers.clear();
     self.active_workers.extend_from_slice(workers);
   }
@@ -128,50 +119,42 @@ impl FrameCursor {
     }
 
     let enabled_passes = u32::from(state.passes.bits());
-    let (pass_index, completed_passes, workers, render_active) = if state.active_workers.is_empty()
-    {
-      if self.watermark.matches_idle(state.render_id, state.acknowledged_seq) {
-        return None;
-      }
-      let final_pass = u32::try_from(state.passes.last_pass()).expect("pass index fits in u32");
-      (final_pass, enabled_passes, Vec::new(), false)
-    } else {
-      let mut min_pass = u8::MAX;
-      let mut active_workers = Vec::with_capacity(state.active_workers.len());
-      for entry in &state.active_workers {
-        let current_pass = entry.control.current_pass();
-        min_pass = min_pass.min(current_pass);
-        active_workers.push(ActiveWorker {
-          worker_id: entry.worker_id,
-          pass_index: u32::from(current_pass),
-          task_id: entry.task_id,
-          bounds: entry.bounds,
-          cursor: entry.control.current_pixel(),
-        });
-      }
-      let active_pass = u32::from(min_pass);
-      let completed = enabled_passes & ((1_u32 << active_pass) - 1);
-      (active_pass, completed, active_workers, true)
-    };
-
-    // Hold initial publication while any worker is still on a coarse first pass (`step > 1`) so
-    // dirty tiles and initial splits stay accumulated until 100% of the viewport reflects the new
-    // pose coherently.
-    if render_active && completed_passes == 0 && state.passes.starts_with_coarse_pass() {
-      return None;
-    }
+    let (pass_index, completed_passes, pass_progress, workers, active_watermark) =
+      if state.active_workers.is_empty() {
+        if self.watermark.matches_idle(state.render_id, state.acknowledged_seq) {
+          return None;
+        }
+        let final_pass = u32::try_from(state.passes.last_pass()).expect("pass index fits in u32");
+        (final_pass, enabled_passes, compute_idle_pass_progress(state.passes), Vec::new(), None)
+      } else {
+        // Hold initial publication while any worker is still on a coarse first pass (`step > 1`)
+        // so dirty tiles and initial splits stay accumulated and we skip lock-held worker/progress
+        // work until 100% of the viewport reflects the new pose coherently.
+        if state.passes.starts_with_coarse_pass()
+          && state
+            .active_workers
+            .iter()
+            .any(|entry| usize::from(entry.control.current_pass()) == state.passes.first_pass())
+        {
+          return None;
+        }
+        let (active_pass, progress, workers) =
+          snapshot_active_state(state.passes, expected_size, &state.active_workers);
+        let completed = enabled_passes & ((1_u32 << active_pass) - 1);
+        let watermark = ActiveWatermark {
+          render_id: state.render_id,
+          acknowledged_seq: state.acknowledged_seq,
+          pass_progress: progress,
+        };
+        (active_pass, completed, progress, workers, Some(watermark))
+      };
 
     let mut tiles = Vec::new();
     image.drain_dirty_tiles(|rect| tiles.push(rect));
 
-    if render_active
+    if let Some(active) = active_watermark
       && tiles.is_empty()
-      && self.watermark.matches_active(
-        state.render_id,
-        state.acknowledged_seq,
-        pass_index,
-        &workers,
-      )
+      && self.watermark.matches_active(active, &workers)
     {
       assert!(
         state.splits.is_empty(),
@@ -185,8 +168,8 @@ impl FrameCursor {
     }
 
     let image = Arc::clone(image);
-    if render_active {
-      self.watermark.record_active(state.render_id, state.acknowledged_seq, pass_index, &workers);
+    if let Some(active) = active_watermark {
+      self.watermark.record_active(active, &workers);
     } else {
       self.watermark.record_idle(state.render_id, state.acknowledged_seq);
     }
@@ -197,6 +180,7 @@ impl FrameCursor {
       pass_index,
       completed_passes,
       enabled_passes,
+      pass_progress,
       viewport_pose: state.viewport_pose,
       image,
       workers,
@@ -414,6 +398,78 @@ pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Opti
   };
 
   [top, bottom, left, right]
+}
+
+fn compute_idle_pass_progress(passes: PassMask) -> [u8; PASS_COUNT] {
+  let mut progress = [0_u8; PASS_COUNT];
+  for (pass_index, _) in passes.iter_from(0) {
+    progress[pass_index] = u8::MAX;
+  }
+  progress
+}
+
+fn snapshot_active_state(
+  passes: PassMask,
+  image_size: Size<u32>,
+  active_workers: &[ActiveWorkerEntry],
+) -> (u32, [u8; PASS_COUNT], Vec<ActiveWorker>) {
+  let mut min_pass = u8::MAX;
+  let mut remaining = [0_u64; PASS_COUNT];
+  let mut workers = Vec::with_capacity(active_workers.len());
+  for entry in active_workers {
+    // Load `samples_remaining` (`Acquire`) before `current_pass` (`Acquire`), reversing the
+    // worker's `set_current_pass(next, Release) -> set_samples_remaining(rem, Release)` order.
+    // Observing pass `k + 1`'s remaining samples synchronizes-with its `Release` store so
+    // `current_pass` is guaranteed `>= k + 1` on weakly ordered targets (ARM64), and deriving
+    // `min_pass`, `ActiveWorker.pass_index`, and `pass_progress` from that single read prevents
+    // tearing across pass transitions (`pass_progress[k] == 255` right before `current_pass`
+    // advances to `k + 1` remains valid).
+    let worker_remaining = entry.control.samples_remaining();
+    let current_pass_u8 = entry.control.current_pass();
+    let current_pass = usize::from(current_pass_u8);
+    min_pass = min_pass.min(current_pass_u8);
+    workers.push(ActiveWorker {
+      worker_id: entry.worker_id,
+      pass_index: u32::from(current_pass_u8),
+      task_id: entry.task_id,
+      bounds: entry.bounds,
+      cursor: entry.control.current_pixel(),
+    });
+
+    let mut future_samples = 0_u64;
+    for (future_pass, pass) in passes.iter_after(current_pass) {
+      let pass_samples = pass.total_samples(entry.bounds.size);
+      remaining[future_pass] = remaining[future_pass].saturating_add(pass_samples);
+      future_samples = future_samples.saturating_add(pass_samples);
+    }
+    let current_total = PASSES[current_pass].total_samples(entry.bounds.size);
+    let current_remaining = worker_remaining.saturating_sub(future_samples).min(current_total);
+    remaining[current_pass] = remaining[current_pass].saturating_add(current_remaining);
+  }
+
+  let mut progress = [0_u8; PASS_COUNT];
+  for (pass_index, pass) in passes.iter_from(0) {
+    let total = pass.total_samples(image_size);
+    progress[pass_index] = encode_progress_byte(total, remaining[pass_index]);
+  }
+  (u32::from(min_pass), progress, workers)
+}
+
+const fn encode_progress_byte(total: u64, remaining: u64) -> u8 {
+  if remaining == 0 {
+    return u8::MAX;
+  }
+  if remaining >= total {
+    return 0;
+  }
+  let completed = total - remaining;
+  #[expect(
+    clippy::cast_possible_truncation,
+    reason = "completed < total guarantees (completed * 255) / total <= 254 fits in u8"
+  )]
+  {
+    ((completed as u128 * u8::MAX as u128) / total as u128) as u8
+  }
 }
 
 const _: () = {

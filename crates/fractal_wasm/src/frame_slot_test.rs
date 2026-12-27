@@ -3,9 +3,13 @@
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
-use fractal_core::{Point, Rect, Rgb, Size};
+use fractal_core::{Point, Rect, Rgb, Size, ViewportPose};
 use fractal_engine::render::{ActiveWorker, OverlayRect};
-use fractal_state::frame_codec::pack_worker_pass;
+use fractal_state::frame_codec::{
+  FRAME_PASS_PROGRESS_OFFSET_WORDS,
+  FRAME_POSE_OFFSET_WORDS,
+  pack_worker_pass,
+};
 
 use super::*;
 
@@ -37,7 +41,7 @@ impl SharedFrameSlot {
 
   #[must_use]
   pub(crate) fn read_pose(&self) -> ViewportPose {
-    let header = &self.header.0[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS];
+    let header = &self.header.0[FRAME_POSE_OFFSET_WORDS..FRAME_PASS_PROGRESS_OFFSET_WORDS];
     ViewportPose {
       center: Point::new(read_f64_pair(&header[0..2]), read_f64_pair(&header[2..4])),
       scale_inv: read_f64_pair(&header[4..6]),
@@ -105,6 +109,7 @@ fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
     pass_index: 5,
     completed_passes: 0b0010_0000,
     enabled_passes: 0b0011_1111,
+    pass_progress: [255, 255, 255, 255, 128, 255, 0, 0, 0, 0, 0, 0],
     viewport_pose: ViewportPose {
       center: Point::new(-0.5, 0.25),
       scale_inv: 0.0125,
@@ -148,8 +153,8 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
 
   assert!(slot.try_acquire_read());
   assert!(!slot.try_acquire_read());
-  assert_eq!(FRAME_SLOT_HEADER_WORDS, 25);
-  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 21);
+  assert_eq!(FRAME_SLOT_HEADER_WORDS, 28);
+  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 24);
   assert_eq!(slot.header_word(0), 1);
   assert_eq!(slot.header_word(1), 3);
   assert_eq!(slot.header_word(2), 9);
@@ -160,7 +165,15 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
   assert_eq!(slot.header_word(9), 2);
   assert_eq!(slot.header_word(10), 1);
   assert_eq!(slot.header_word(11), 1);
-  assert_eq!(slot.header_word(21), 4);
+  assert_eq!(
+    [slot.header_word(20), slot.header_word(21), slot.header_word(22)],
+    [
+      u32::from_le_bytes([255, 255, 255, 255]),
+      u32::from_le_bytes([128, 255, 0, 0]),
+      u32::from_le_bytes([0, 0, 0, 0]),
+    ]
+  );
+  assert_eq!(slot.header_word(24), 4);
   assert_eq!(
     slot.read_pose(),
     ViewportPose { center: Point::new(-0.5, 0.25), scale_inv: 0.0125, rotation: 0.5 }
@@ -220,6 +233,7 @@ fn frame_slot_grows_uncapped_telemetry_bursts_without_truncation() {
       pass_index: 4,
       completed_passes: 0b1111,
       enabled_passes: 0b1_1111,
+      pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image,
       workers: Vec::new(),
@@ -272,6 +286,7 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       pass_index: 4,
       completed_passes: 0b1111,
       enabled_passes: 0b1_1111,
+      pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: exact_threshold_workers,
@@ -304,6 +319,7 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       pass_index: 5,
       completed_passes: 0b1_1111,
       enabled_passes: 0b11_1111,
+      pass_progress: [255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: Vec::new(),

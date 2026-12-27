@@ -243,12 +243,19 @@ fn encode_dirty_frame(
   let mut tiles = Vec::new();
   image.drain_dirty_tiles(|tile| tiles.push(tile));
   let enabled_passes = u32::from(passes.bits());
+  let mut pass_progress = [0_u8; fractal_engine::render::PASS_COUNT];
+  for (pass_index, progress) in pass_progress.iter_mut().enumerate() {
+    if (enabled_passes & (1_u32 << pass_index)) != 0 {
+      *progress = u8::MAX;
+    }
+  }
   let frame = FrameUpdate {
     render_id: 1,
     acknowledged_seq: 1,
     pass_index: 5,
     completed_passes: enabled_passes,
     enabled_passes,
+    pass_progress,
     viewport_pose: space.pose(),
     image: Arc::clone(image),
     workers: Vec::new(),

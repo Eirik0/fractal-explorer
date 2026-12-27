@@ -126,6 +126,7 @@ fn origin_deep_zoom_and_extreme_zoom_out_preserve_valid_bounds() {
     zoom_out.zoom(Point::new(400.0, 300.0), -0.5);
   }
   assert!(zoom_out.is_valid());
+  assert!((zoom_out.scale_inv * (800.0_f64 * 600.0_f64).sqrt()).is_finite());
   let saturated_out = zoom_out;
   zoom_out.zoom(Point::new(400.0, 300.0), -0.5);
   assert_eq!(zoom_out, saturated_out);
@@ -162,25 +163,9 @@ fn origin_deep_zoom_and_extreme_zoom_out_preserve_valid_bounds() {
 
 #[test]
 fn is_valid_rejects_any_single_non_finite_endpoint() {
-  let bad_origin_x = CartesianSpace {
-    image_size: Size::new(4, 4),
-    origin: Point::new(f64::NAN, 0.0),
-    scale_inv: 1.0,
-    rotation: 0.0,
-    step_cos: 1.0,
-    step_sin: 0.0,
-  };
-  assert!(!bad_origin_x.is_valid());
-
-  let bad_origin_y = CartesianSpace {
-    image_size: Size::new(4, 4),
-    origin: Point::new(0.0, f64::NAN),
-    scale_inv: 1.0,
-    rotation: 0.0,
-    step_cos: 1.0,
-    step_sin: 0.0,
-  };
-  assert!(!bad_origin_y.is_valid());
+  let base = CartesianSpace::from_center_and_scale(Size::new(4, 4), Point::new(0.0, 0.0), 1.0);
+  assert!(!CartesianSpace { origin: Point::new(f64::NAN, 0.0), ..base }.is_valid());
+  assert!(!CartesianSpace { origin: Point::new(0.0, f64::NAN), ..base }.is_valid());
 
   let bad_end_x = CartesianSpace {
     image_size: Size::new(4, 1),
@@ -586,6 +571,19 @@ fn rotated_validity_bounds_and_resize_clamping() {
   assert!(diagonal_above.is_valid());
   assert_ne!(diagonal_above.transform_point(Point::new(1.0, 0.0)), diagonal_above.origin);
   assert_ne!(diagonal_above.transform_point(Point::new(0.0, 1.0)), diagonal_above.origin);
+
+  // Reject poses whose area span (`scale_inv * sqrt(w * h)`) overflows f64::MAX even when all
+  // four corners stay finite (e.g., centered 1000x1000 at scale_inv = 2.0e305 across rotations).
+  for angle in [0.0, diagonal] {
+    let span_overflow = CartesianSpace::from_center_scale_and_rotation(
+      Size::new(1_000, 1_000),
+      Point::new(0.0, 0.0),
+      2.0e305,
+      angle,
+    );
+    assert!(span_overflow.origin.x.is_finite() && span_overflow.origin.y.is_finite());
+    assert!(!span_overflow.is_valid());
+  }
 }
 
 #[test]

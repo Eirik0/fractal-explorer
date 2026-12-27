@@ -4,7 +4,7 @@ import { createWakeLockController } from "../core_dom/wake_lock.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { createWorkerRenderTransport } from "../core_worker/worker_render_transport.ts";
-import { parseWorkerRenderActivity } from "../core_worker/worker_transport.ts";
+import { isWorkerRenderStatus } from "../core_worker/worker_transport.ts";
 import { bootstrapCrossOriginIsolation } from "./coi_bootstrap.ts";
 import { negotiateWasmMemory } from "./runtime/wasm_memory.ts";
 import {
@@ -118,9 +118,8 @@ function bindPresenterLifecycle(options: {
   let initialized = false;
 
   options.presenter.addEventListener("message", (event: MessageEvent<unknown>) => {
-    const activityMessage = parseWorkerRenderActivity(event.data);
-    if (activityMessage) {
-      wakeLock.setActive(activityMessage.active);
+    if (isWorkerRenderStatus(event.data)) {
+      wakeLock.setActive(event.data.progress.phase === "restarting" || event.data.progress.active);
       return;
     }
     if (isWebSpawnComputeWorkersMessage(event.data)) {

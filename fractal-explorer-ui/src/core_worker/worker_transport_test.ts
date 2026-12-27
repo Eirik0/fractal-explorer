@@ -13,18 +13,18 @@ import {
   WORKER_INDICATOR_SETTINGS,
   WORKER_INIT,
   WORKER_OVERLAY_RESIZE,
-  WORKER_RENDER_ACTIVITY,
+  WORKER_RENDER_STATUS,
   type WorkerMessage,
 } from "./worker_api.ts";
 import {
+  isWorkerRenderStatus,
   parseServerMessage,
-  parseWorkerRenderActivity,
   readServerMessage,
   readWorkerMessage,
 } from "./worker_transport.ts";
 
 void describe("worker_transport boundary helpers", () => {
-  void it("narrows ServerMessage JSON strings and MessageEvent payloads", () => {
+  void it("narrows ServerMessage JSON strings, MessageEvent payloads, and WORKER_RENDER_STATUS tags", () => {
     const sampleServer: ServerMessage = {
       type: SERVER_INIT,
       threads: { maxThreads: 8, threadCount: 6 },
@@ -56,40 +56,27 @@ void describe("worker_transport boundary helpers", () => {
       readWorkerMessage({ data: sampleWorker } as MessageEvent<unknown>),
       sampleWorker,
     );
-  });
 
-  void it("parses shared WORKER_RENDER_ACTIVITY payloads and rejects disjoint tags and malformed values", () => {
-    assert.deepEqual(parseWorkerRenderActivity({ type: WORKER_RENDER_ACTIVITY, active: true }), {
-      type: WORKER_RENDER_ACTIVITY,
-      active: true,
-    });
-    assert.deepEqual(parseWorkerRenderActivity({ type: WORKER_RENDER_ACTIVITY, active: false }), {
-      type: WORKER_RENDER_ACTIVITY,
-      active: false,
-    });
+    assert.equal(
+      isWorkerRenderStatus({
+        type: WORKER_RENDER_STATUS,
+        progress: { phase: "empty", active: true },
+      }),
+      true,
+    );
 
-    for (const disjointTag of [
-      WORKER_INIT,
-      WORKER_OVERLAY_RESIZE,
-      WORKER_INDICATOR_SETTINGS,
-      WORKER_CLIENT_MESSAGE,
-      10,
-      12,
-      SERVER_INIT,
-    ]) {
-      assert.equal(parseWorkerRenderActivity({ type: disjointTag, active: true }), undefined);
-    }
-
-    for (const malformed of [
+    for (const nonStatus of [
       undefined,
       "4",
       4,
       {},
-      { type: WORKER_RENDER_ACTIVITY },
-      { type: WORKER_RENDER_ACTIVITY, active: 1 },
-      { type: WORKER_RENDER_ACTIVITY, active: "true" },
+      { type: WORKER_INIT },
+      { type: WORKER_OVERLAY_RESIZE },
+      { type: WORKER_INDICATOR_SETTINGS },
+      { type: WORKER_CLIENT_MESSAGE },
+      { type: SERVER_INIT },
     ]) {
-      assert.equal(parseWorkerRenderActivity(malformed), undefined);
+      assert.equal(isWorkerRenderStatus(nonStatus), false);
     }
   });
 });

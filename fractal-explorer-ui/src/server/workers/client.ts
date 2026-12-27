@@ -7,12 +7,12 @@ import {
 } from "../../core_protocol/protocol_api.ts";
 import { decodeFrame, encodeFrameAck, isFrameSettled } from "../../core_worker/frame_decoder.ts";
 import { FramePresenter } from "../../core_worker/frame_presenter.ts";
+import { WorkerRenderStatusTracker } from "../../core_worker/render_status_tracker.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_INIT,
   WORKER_OVERLAY_RESIZE,
-  WORKER_RENDER_ACTIVITY,
 } from "../../core_worker/worker_api.ts";
 import { parseServerMessage, readWorkerMessage } from "../../core_worker/worker_transport.ts";
 import {
@@ -66,6 +66,7 @@ export interface FractalClientDeps {
 
 export class FractalClientSession {
   readonly #deps: FractalClientDeps;
+  readonly #statusTracker = new WorkerRenderStatusTracker();
 
   readonly #renderFrame = (now: number): void => {
     this.#onAnimationFrame(now);
@@ -78,7 +79,6 @@ export class FractalClientSession {
   #lastViewportSize: ViewportDimensions | undefined = undefined;
   #retryTimer: number | undefined = undefined;
   #rafScheduled = false;
-  #renderActive = false;
   #lastSubmittedSeq = 0;
   #visible = true;
   #superseded = false;
@@ -147,8 +147,8 @@ export class FractalClientSession {
       },
     });
     this.#lastViewportSize = undefined;
+    this.#statusTracker.reset();
     this.#lastSubmittedSeq = 0;
-    this.#setRenderActive(false);
     this.#superseded = false;
     this.#retryAttempt = 0;
     this.#connect();
@@ -233,8 +233,10 @@ export class FractalClientSession {
     assert(this.#presenter, "handleSocketMessage called before initialization");
     const frame = decodeFrame(event.data);
     this.#pendingAckSocket = socket;
-    this.#presenter.applyFrame(frame);
-    this.#setRenderActive(!isFrameSettled(frame, this.#lastSubmittedSeq));
+    if (this.#presenter.applyFrame(frame)) {
+      this.#statusTracker.recordHeader(frame);
+      this.#syncRenderStatus(!isFrameSettled(frame, this.#lastSubmittedSeq));
+    }
     this.#ensureRaf();
   }
 
@@ -242,6 +244,7 @@ export class FractalClientSession {
     this.#superseded = false;
     this.#retryAttempt = 0;
     this.#lastSubmittedSeq = 0;
+    this.#statusTracker.clearHeader();
     this.#clearRetryTimer();
     this.#deps.postMessage(message);
     // On reconnect, immediately replay cached viewport dimensions with seq 0 (aligning with
@@ -265,7 +268,7 @@ export class FractalClientSession {
     }
     assert(this.#presenter, "handleSocketClose called before initialization");
     this.#teardownSocket();
-    this.#setRenderActive(false);
+    this.#syncRenderStatus(false);
     this.#presenter.clearOverlay();
     this.#ensureRaf();
 
@@ -349,18 +352,16 @@ export class FractalClientSession {
     const socket = this.#socket;
     if (socket?.readyState === WebSocket.OPEN) {
       this.#lastSubmittedSeq = envelope.seq;
-      this.#setRenderActive(true);
+      this.#syncRenderStatus(true);
       socket.send(JSON.stringify(envelope));
     }
   }
 
-  #setRenderActive(active: boolean): void {
-    if (this.#renderActive === active) {
-      return;
+  #syncRenderStatus(active: boolean): void {
+    const next = this.#statusTracker.nextUpdate(active, this.#lastSubmittedSeq);
+    if (next) {
+      this.#deps.postMessage(next);
     }
-    this.#renderActive = active;
-    const message: ServerWorkerOutgoingMessage = { type: WORKER_RENDER_ACTIVITY, active };
-    this.#deps.postMessage(message);
   }
 }
 

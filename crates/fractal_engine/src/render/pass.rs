@@ -107,6 +107,10 @@ pub(super) struct RenderPass {
 }
 
 impl RenderPass {
+  pub(super) fn total_samples(self, size: Size<u32>) -> u64 {
+    self.grid_size(size).area() * self.samples_per_pixel()
+  }
+
   pub(super) const fn grid_size(self, size: Size<u32>) -> Size<u32> {
     Size::new(size.width.div_ceil(self.step), size.height.div_ceil(self.step))
   }

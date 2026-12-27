@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { ACTIVE_WORKER_WORDS, OVERLAY_RECT_WORDS } from "../../core_worker/frame_api.ts";
+import {
+  ACTIVE_WORKER_WORDS,
+  FRAME_PASS_PROGRESS_OFFSET_WORDS,
+  FRAME_POSE_OFFSET_WORDS,
+  OVERLAY_RECT_WORDS,
+} from "../../core_worker/frame_api.ts";
 import { type FramePresenter, type StridedFrameUpdate } from "../../core_worker/frame_presenter.ts";
 import {
   FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
@@ -45,6 +50,12 @@ void describe("WasmFrameSlot", () => {
 
     const headerWord = headerPtr >>> 2;
     u32.set([9, 3, 4, 5, 0b11111, 0b111111, 4, 4, 1, 1, 1, 1], headerWord);
+    const poseView = new DataView(memory.buffer, headerPtr + FRAME_POSE_OFFSET_WORDS * 4, 32);
+    poseView.setFloat64(0, -0.5, true);
+    poseView.setFloat64(8, 0.25, true);
+    poseView.setFloat64(16, 0.0125, true);
+    poseView.setFloat64(24, 0.5, true);
+    u32.set([0xffff_ffff, (128 << 8) | 0xff, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
     u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = pixelsPtr;
     u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
     u32[headerWord + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = workersPtr;
@@ -59,16 +70,28 @@ void describe("WasmFrameSlot", () => {
 
     const applied: StridedFrameUpdate[] = [];
     const fakePresenter = {
-      applyStridedFrame: (input: StridedFrameUpdate): void => {
+      applyStridedFrame: (input: StridedFrameUpdate): boolean => {
         applied.push(input);
+        return true;
       },
     } as unknown as FramePresenter;
 
     const metadata = slot.consumeInto(fakePresenter);
     assert.deepEqual(metadata, {
+      frameSeq: 9,
+      renderId: 3,
       acknowledgedSeq: 4,
+      passIndex: 5,
       completedPasses: 0b11111,
       enabledPasses: 0b111111,
+      passProgress: [255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0],
+      width: 4,
+      height: 4,
+      workerCount: 1,
+      splitCount: 1,
+      completedCount: 1,
+      tileCount: 1,
+      viewportPose: { centerX: -0.5, centerY: 0.25, scaleInv: 0.0125, rotation: 0.5 },
     });
     assert.equal(doorbellCount, 1);
     assert.equal(
@@ -94,6 +117,19 @@ void describe("WasmFrameSlot", () => {
     slot.acknowledge(9);
     assert.equal(Atomics.load(u32, (controlPtr >>> 2) + FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX), 9);
     assert.equal(doorbellCount, 2);
+
+    // When FramePresenter rejects a stale-size frame, consumeInto returns undefined while still
+    // releasing the slot back to EMPTY and notifying the doorbell.
+    Atomics.store(u32, (controlPtr >>> 2) + FRAME_SLOT_CONTROL_STATE_INDEX, FRAME_SLOT_READY);
+    const rejectingPresenter = {
+      applyStridedFrame: (): boolean => false,
+    } as unknown as FramePresenter;
+    assert.equal(slot.consumeInto(rejectingPresenter), undefined);
+    assert.equal(
+      Atomics.load(u32, (controlPtr >>> 2) + FRAME_SLOT_CONTROL_STATE_INDEX),
+      FRAME_SLOT_EMPTY,
+    );
+    assert.equal(doorbellCount, 3);
   });
 
   void it("rejects out-of-bounds dynamic telemetry offsets and restores EMPTY state on failure", () => {
@@ -105,6 +141,12 @@ void describe("WasmFrameSlot", () => {
     const u32 = new Uint32Array(memory.buffer);
     const headerWord = headerPtr >>> 2;
     u32.set([1, 1, 1, 5, 32, 32, 4, 4, 1, 0, 0, 0], headerWord);
+    new DataView(memory.buffer, headerPtr + FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(
+      16,
+      1,
+      true,
+    );
+    u32.set([0, 255 << 8, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
     u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = 1_024;
     u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
     // Out-of-bounds byte offset past the 64 KiB single page.
@@ -116,7 +158,7 @@ void describe("WasmFrameSlot", () => {
       doorbellCount += 1;
     });
     const fakePresenter = {
-      applyStridedFrame: (): void => {},
+      applyStridedFrame: (): boolean => true,
     } as unknown as FramePresenter;
 
     assert.throws(() => slot.consumeInto(fakePresenter), /telemetry slice offset exceeds/u);

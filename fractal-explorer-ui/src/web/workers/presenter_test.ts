@@ -15,9 +15,14 @@ import {
   OVERLAY_COLOR_MONOCHROME,
 } from "../../core_protocol/transport_api.ts";
 import {
+  FRAME_PASS_PROGRESS_OFFSET_WORDS,
+  FRAME_POSE_OFFSET_WORDS,
+} from "../../core_worker/frame_api.ts";
+import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
-  WORKER_RENDER_ACTIVITY,
+  WORKER_RENDER_STATUS,
+  type WorkerRenderStatus,
 } from "../../core_worker/worker_api.ts";
 import {
   COMMAND_RING_READ_INDEX,
@@ -152,7 +157,15 @@ function writeSlotFrame(
   },
   frameSeq: number,
   color: number,
-  acknowledgedSeq = 1,
+  {
+    acknowledgedSeq = 1,
+    width = 4,
+    height = 4,
+  }: {
+    readonly acknowledgedSeq?: number;
+    readonly width?: number;
+    readonly height?: number;
+  } = {},
 ): void {
   const u32 = new Uint32Array(memory.buffer);
   const h = offsets.headerPtr >>> 2;
@@ -160,25 +173,27 @@ function writeSlotFrame(
     offsets.workersPtr !== undefined
     && offsets.splitsPtr !== undefined
     && offsets.completedPtr !== undefined;
+  const telemetryCount = hasTelemetry ? 1 : 0;
   u32[h] = frameSeq;
   u32[h + 1] = 1;
   u32[h + 2] = acknowledgedSeq;
   u32[h + 3] = 5;
   u32[h + 4] = 0b111111;
   u32[h + 5] = 0b111111;
-  u32[h + 6] = 4;
-  u32[h + 7] = 4;
-  u32[h + 8] = hasTelemetry ? 1 : 0;
-  u32[h + 9] = hasTelemetry ? 1 : 0;
-  u32[h + 10] = hasTelemetry ? 1 : 0;
+  u32[h + 6] = width;
+  u32[h + 7] = height;
+  u32[h + 8] = telemetryCount;
+  u32[h + 9] = telemetryCount;
+  u32[h + 10] = telemetryCount;
   u32[h + 11] = 1;
-  new DataView(memory.buffer, (h + 12) * 4, 32).setFloat64(16, 1, true);
+  new DataView(memory.buffer, (h + FRAME_POSE_OFFSET_WORDS) * 4, 32).setFloat64(16, 1, true);
+  u32.set([0xffff_ffff, 0x0000_ffff, 0], h + FRAME_PASS_PROGRESS_OFFSET_WORDS);
   u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = offsets.pixelsPtr;
-  u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
+  u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = width;
   if (hasTelemetry) {
-    u32.set([((5 << 16) | 0) >>> 0, 1, 2, 2, 0, 0, 4, 4], offsets.workersPtr >>> 2);
-    u32.set([((5 << 16) | 0) >>> 0, 0, 0, 2, 4], offsets.splitsPtr >>> 2);
-    u32.set([((5 << 16) | 1) >>> 0, 2, 0, 2, 4], offsets.completedPtr >>> 2);
+    u32.set([((5 << 16) | 0) >>> 0, 1, 2, 2, 0, 0, width, height], offsets.workersPtr >>> 2);
+    u32.set([((5 << 16) | 0) >>> 0, 0, 0, 2, height], offsets.splitsPtr >>> 2);
+    u32.set([((5 << 16) | 1) >>> 0, 2, 0, 2, height], offsets.completedPtr >>> 2);
     u32[h + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = offsets.workersPtr;
     u32[h + FRAME_SLOT_SPLITS_BYTE_OFFSET_WORD] = offsets.splitsPtr;
     u32[h + FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD] = offsets.completedPtr;
@@ -190,10 +205,10 @@ function writeSlotFrame(
   const t = offsets.tilesPtr >>> 2;
   u32[t] = 0;
   u32[t + 1] = 0;
-  u32[t + 2] = 4;
-  u32[t + 3] = 4;
+  u32[t + 2] = width;
+  u32[t + 3] = height;
   const p = offsets.pixelsPtr >>> 2;
-  u32.fill(color, p, p + 16);
+  u32.fill(color, p, p + width * height);
   Atomics.store(u32, (offsets.controlPtr >>> 2) + FRAME_SLOT_CONTROL_STATE_INDEX, FRAME_SLOT_READY);
 }
 
@@ -308,8 +323,10 @@ void describe("WebPresenterSession", () => {
         [],
       );
       assert.deepEqual(
-        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
-        [{ type: WORKER_RENDER_ACTIVITY, active: true }],
+        posted
+          .filter((message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS)
+          .map(message => message.progress),
+        [{ phase: "empty", active: true }],
       );
 
       // Raising above the high-water mark clamps to maxThreads and spawns only the delta slots.
@@ -344,13 +361,27 @@ void describe("WebPresenterSession", () => {
         fadeDurationMs: DEFAULT_OVERLAY_FADE_MS,
       });
 
-      // Simulate a command followed by Coordinator publishing a stale frame (ackSeq 0 < seq 5),
-      // verifying polling stays active until a frame acknowledging seq 5 arrives.
+      // Simulate a command followed by Coordinator publishing a stale-size 2x2 frame (dropped by
+      // FramePresenter without overwriting status) and a matching-size stale ackSeq=0 frame,
+      // verifying polling stays active and restarting stays true until ackSeq 5 arrives.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
         payload: { seq: 5, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
       });
-      writeSlotFrame(memory, offsets, 6, 0xff00_0001, 0);
+      writeSlotFrame(memory, offsets, 5, 0xff00_00ff, {
+        acknowledgedSeq: 0,
+        width: 2,
+        height: 2,
+      });
+      rafQueue.shift()?.(4);
+      assert.equal(fractalCanvas.context.puts.length, 0);
+      assert.equal(
+        posted.filter(
+          (message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS,
+        ).length,
+        1,
+      );
+      writeSlotFrame(memory, offsets, 6, 0xff00_0001, { acknowledgedSeq: 0 });
       rafQueue.shift()?.(8);
       assert.equal(rafQueue.length, 1);
 
@@ -368,15 +399,26 @@ void describe("WebPresenterSession", () => {
         },
         7,
         0xffaa_bbcc,
-        5,
+        { acknowledgedSeq: 5 },
       );
       rafQueue.shift()?.(16);
       assert.ok(overlayCanvas.context.strokes > 0);
       assert.deepEqual(
-        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+        posted
+          .filter((message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS)
+          .map(message =>
+            message.progress.phase === "progress"
+              ? {
+                  phase: message.progress.phase,
+                  active: message.progress.active,
+                  passProgress5: message.progress.passProgress[5],
+                }
+              : { phase: message.progress.phase },
+          ),
         [
-          { type: WORKER_RENDER_ACTIVITY, active: true },
-          { type: WORKER_RENDER_ACTIVITY, active: false },
+          { phase: "empty" },
+          { phase: "restarting" },
+          { phase: "progress", active: false, passProgress5: 255 },
         ],
       );
       // Advance past default 550 ms fade so OverlayRenderer stops requesting animation frames.
@@ -516,8 +558,10 @@ void describe("WebPresenterSession", () => {
       rafQueue.shift()?.(8);
       assert.deepEqual(acknowledgedFrames, []);
       assert.deepEqual(
-        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
-        [{ type: WORKER_RENDER_ACTIVITY, active: true }],
+        posted
+          .filter((message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS)
+          .map(message => message.progress),
+        [{ phase: "empty", active: true }],
       );
 
       // Tick 2: final slice publishes frame 1 (RUNNING_BIT === 0) while ackCooperativeFrame(1)
@@ -526,8 +570,14 @@ void describe("WebPresenterSession", () => {
       assert.deepEqual(acknowledgedFrames, [1]);
       assert.equal(fractalCanvas.context.puts[0]?.pixel0, 0xff11_1111);
       assert.deepEqual(
-        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
-        [{ type: WORKER_RENDER_ACTIVITY, active: true }],
+        posted
+          .filter((message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS)
+          .map(message =>
+            message.progress.phase === "progress"
+              ? { phase: message.progress.phase, active: message.progress.active }
+              : { phase: message.progress.phase },
+          ),
+        [{ phase: "empty" }, { phase: "progress", active: true }],
       );
 
       // Tick 3: consumes frame 2 flushed by ackCooperativeFrame(1), acknowledges frame 2, and goes idle.
@@ -536,10 +586,17 @@ void describe("WebPresenterSession", () => {
       assert.equal(fractalCanvas.context.puts[1]?.pixel0, 0xff22_2222);
       assert.equal(rafQueue.length, 0);
       assert.deepEqual(
-        posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
+        posted
+          .filter((message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS)
+          .map(message =>
+            message.progress.phase === "progress"
+              ? { phase: message.progress.phase, active: message.progress.active }
+              : { phase: message.progress.phase },
+          ),
         [
-          { type: WORKER_RENDER_ACTIVITY, active: true },
-          { type: WORKER_RENDER_ACTIVITY, active: false },
+          { phase: "empty" },
+          { phase: "progress", active: true },
+          { phase: "progress", active: false },
         ],
       );
     } finally {

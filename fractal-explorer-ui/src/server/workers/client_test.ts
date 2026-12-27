@@ -10,9 +10,15 @@ import {
   WEBSOCKET_CLOSE_SUPERSEDED,
 } from "../../core_protocol/protocol_api.ts";
 import {
+  FRAME_HEADER_WORDS,
+  FRAME_PASS_PROGRESS_OFFSET_WORDS,
+  FRAME_POSE_OFFSET_WORDS,
+} from "../../core_worker/frame_api.ts";
+import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INIT,
-  WORKER_RENDER_ACTIVITY,
+  WORKER_RENDER_STATUS,
+  type WorkerRenderStatus,
 } from "../../core_worker/worker_api.ts";
 import { type ClientWebSocket, FractalClientSession } from "./client.ts";
 import {
@@ -299,14 +305,15 @@ void describe("FractalClientSession reconnect and preemption", () => {
     });
 
     // Deliver binary frame seq=1 on socket 1 without firing rAF yet.
-    const frameWords = new Uint32Array(25);
+    const frameWords = new Uint32Array(FRAME_HEADER_WORDS + 5);
     frameWords.set([1, 1, 1, 5, 32, 32, 1, 1, 0, 0, 0, 1], 0);
-    const poseView = new DataView(frameWords.buffer, 48, 32);
+    const poseView = new DataView(frameWords.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32);
     poseView.setFloat64(0, 0, true);
     poseView.setFloat64(8, 0, true);
     poseView.setFloat64(16, 1, true);
     poseView.setFloat64(24, 0, true);
-    frameWords.set([0, 0, 1, 1, 0xff11_2233], 20);
+    frameWords.set([0, 255 << 8, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    frameWords.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     first.emitBinary(frameWords.buffer);
 
     // Close socket 1 and reconnect socket 2 before the queued rAF tick fires.
@@ -323,7 +330,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     assert.equal(second.sent.length, sentBeforeRaf);
   });
 
-  void it("tracks render activity across commands, in-progress frames, completion, and disconnect", () => {
+  void it("tracks throttled render status across commands, pass progress, completion, and disconnect", () => {
     const { session, posted, sockets } = createHarness();
     const socket = sockets[0];
     assert.ok(socket);
@@ -333,42 +340,133 @@ void describe("FractalClientSession reconnect and preemption", () => {
       type: WORKER_CLIENT_MESSAGE,
       payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
     });
-    assert.deepEqual(
-      posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
-      [{ type: WORKER_RENDER_ACTIVITY, active: true }],
-    );
+    const statusMessages = (): readonly WorkerRenderStatus[] =>
+      posted.filter(
+        (message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS,
+      );
+    assert.equal(statusMessages().length, 1);
+    const initialStatus = statusMessages()[0];
+    assert.ok(initialStatus?.progress.phase === "empty");
+    assert.equal(initialStatus.progress.active, true);
+    assert.equal(initialStatus.viewport, undefined);
 
-    // Partial pass frame (completedPasses 16 is a strict subset of enabledPasses 48) stays active.
-    const partialFrame = new Uint32Array(25);
+    // Partial pass frame (completedPasses 16 is a strict subset of enabledPasses 48) stays active,
+    // enters live progress, and emits one status update; an identical repeat frame is throttled.
+    const partialFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
     partialFrame.set([1, 1, 1, 4, 16, 48, 1, 1, 0, 0, 0, 1], 0);
-    new DataView(partialFrame.buffer, 48, 32).setFloat64(16, 1, true);
-    partialFrame.set([0, 0, 1, 1, 0xff11_2233], 20);
+    new DataView(partialFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
+    partialFrame.set([0, (128 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    partialFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     socket.emitBinary(partialFrame.buffer);
-    assert.equal(posted.filter(message => message.type === WORKER_RENDER_ACTIVITY).length, 1);
+    assert.equal(statusMessages().length, 2);
+    const partialStatus = statusMessages()[1];
+    assert.ok(partialStatus?.progress.phase === "progress");
+    assert.equal(partialStatus.progress.active, true);
+    assert.equal(partialStatus.progress.passProgress[5], 128);
+    socket.emitBinary(partialFrame.buffer);
+    assert.equal(statusMessages().length, 2);
 
-    // Final completed frame matching seq=1 clears render activity to false.
-    const completeFrame = new Uint32Array(25);
-    completeFrame.set([2, 1, 1, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
-    new DataView(completeFrame.buffer, 48, 32).setFloat64(16, 1, true);
-    completeFrame.set([0, 0, 1, 1, 0xff11_2233], 20);
-    socket.emitBinary(completeFrame.buffer);
-    assert.deepEqual(
-      posted.filter(message => message.type === WORKER_RENDER_ACTIVITY),
-      [
-        { type: WORKER_RENDER_ACTIVITY, active: true },
-        { type: WORKER_RENDER_ACTIVITY, active: false },
-      ],
-    );
-
-    // Sending another command then disconnecting clears render activity before posting status.
+    // Interrupting mid-pass with a resize preserves live active progress without resetting to
+    // phase="restarting", and any in-flight stale-size frame dropped by FramePresenter must not
+    // overwrite the cached status dimensions.
     session.handleMessage({
       type: WORKER_CLIENT_MESSAGE,
       payload: { seq: 2, command: { type: CLIENT_RESIZE, width: 2, height: 2 } },
     });
+    assert.equal(statusMessages().length, 2);
+
+    const staleSizeFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
+    staleSizeFrame.set([2, 1, 1, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
+    new DataView(staleSizeFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 2, true);
+    staleSizeFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    staleSizeFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
+    socket.emitBinary(staleSizeFrame.buffer);
+    assert.equal(statusMessages().length, 2);
+
+    // Final completed frame matching seq=2 and size=2x2 clears render activity.
+    const completeFrame = new Uint32Array(FRAME_HEADER_WORDS + 8);
+    completeFrame.set([3, 2, 2, 5, 48, 48, 2, 2, 0, 0, 0, 1], 0);
+    new DataView(completeFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
+    completeFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    completeFrame.set(
+      [0, 0, 2, 2, 0xff11_2233, 0xff11_2233, 0xff11_2233, 0xff11_2233],
+      FRAME_HEADER_WORDS,
+    );
+    socket.emitBinary(completeFrame.buffer);
+    assert.equal(statusMessages().length, 3);
+    const completeStatus = statusMessages()[2];
+    assert.ok(completeStatus?.progress.phase === "progress");
+    assert.equal(completeStatus.progress.active, false);
+    assert.equal(completeStatus.progress.passProgress[5], 255);
+    assert.equal(completeStatus.viewport?.width, 2);
+
+    // Starting a new command from settled drops stale settled progress (phase="restarting"), and
+    // disconnecting before a new frame arrives pauses the restarting state rather than resurrecting
+    // the stale settled seq=2 header.
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      payload: { seq: 3, command: { type: CLIENT_RESIZE, width: 3, height: 3 } },
+    });
+    const restartingStatus = statusMessages().at(-1);
+    assert.ok(restartingStatus?.progress.phase === "restarting");
+    assert.equal(restartingStatus.progress.active, true);
     socket.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
-    assert.deepEqual(posted.slice(-2), [
-      { type: WORKER_RENDER_ACTIVITY, active: false },
-      { type: SERVER_CONNECTION_STATUS, status: CONNECTION_SUPERSEDED },
-    ]);
+    const [lastStatus, lastConnection] = posted.slice(-2);
+    assert.ok(
+      lastStatus?.type === WORKER_RENDER_STATUS && lastStatus.progress.phase === "restarting",
+    );
+    assert.equal(lastStatus.progress.active, false);
+    assert.equal(lastStatus.progress.enabledPasses, 48);
+    assert.deepEqual(lastConnection, {
+      type: SERVER_CONNECTION_STATUS,
+      status: CONNECTION_SUPERSEDED,
+    });
+  });
+
+  void it("keeps render active when a stale-size settled frame arrives after offline resize and reconnect", () => {
+    const { session, posted, sockets } = createHarness();
+    const first = sockets[0];
+    assert.ok(first);
+    first.emitText(JSON.stringify(SAMPLE_INIT));
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
+    });
+
+    // Drop the socket, resize offline to 2x2, and reconnect (which replays CLIENT_RESIZE 2x2 seq=0).
+    first.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      payload: { seq: 2, command: { type: CLIENT_RESIZE, width: 2, height: 2 } },
+    });
+    session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: true });
+    const second = sockets[1];
+    assert.ok(second);
+    second.emitText(JSON.stringify(SAMPLE_INIT));
+
+    const statusCountBeforeStale = posted.filter(
+      (message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS,
+    ).length;
+
+    // A stale settled 1x1 frame with ackSeq=0 arriving before the replayed 2x2 resize finishes
+    // must be discarded by FramePresenter without flipping renderActive to false/Idle.
+    const staleReconnectFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
+    staleReconnectFrame.set([1, 1, 0, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
+    new DataView(staleReconnectFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(
+      16,
+      1,
+      true,
+    );
+    staleReconnectFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    staleReconnectFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
+    second.emitBinary(staleReconnectFrame.buffer);
+
+    const statusMessages = posted.filter(
+      (message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS,
+    );
+    assert.equal(statusMessages.length, statusCountBeforeStale);
+    const lastReconnectStatus = statusMessages.at(-1);
+    assert.ok(lastReconnectStatus?.progress.phase === "empty");
+    assert.equal(lastReconnectStatus.progress.active, true);
   });
 });

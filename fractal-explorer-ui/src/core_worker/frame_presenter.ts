@@ -62,12 +62,12 @@ export class FramePresenter {
     this.#resetDirtyGrid(this.#targetWidth, this.#targetHeight);
   }
 
-  public applyFrame(frame: DecodedFrame): void {
+  public applyFrame(frame: DecodedFrame): boolean {
     // Always record the received frameSeq so stale-size frames discarded across a resize still
     // release their server in-flight credit on the next rAF tick.
     this.#pendingAckFrameSeq = frame.frameSeq;
     if (frame.width !== this.#targetWidth || frame.height !== this.#targetHeight) {
-      return;
+      return false;
     }
 
     if (frame.tiles.length > 0) {
@@ -80,12 +80,13 @@ export class FramePresenter {
     // Store only detached FrameTelemetry fields so tile.pixels views do not pin the incoming
     // WebSocket pixel ArrayBuffer across rAF (or while a tab is hidden).
     this.#enqueueTelemetry(frame);
+    return true;
   }
 
-  public applyStridedFrame(frame: StridedFrameUpdate): void {
+  public applyStridedFrame(frame: StridedFrameUpdate): boolean {
     this.#pendingAckFrameSeq = frame.frameSeq;
     if (frame.width !== this.#targetWidth || frame.height !== this.#targetHeight) {
-      return;
+      return false;
     }
 
     assert(frame.stridePixels >= frame.width, "Strided frame stride must be at least frame width");
@@ -98,6 +99,7 @@ export class FramePresenter {
       this.#blitStridedTiles(frame);
     }
     this.#enqueueTelemetry(frame);
+    return true;
   }
 
   public resizeFractal(width: number, height: number): boolean {
