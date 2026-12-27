@@ -17,7 +17,7 @@ import {
 } from "./testing/bundle_assets.ts";
 
 const MAP_GENERATOR_URL = new URL(
-  "../../../crates/fractal_state/examples/generate_mandelbrot_map/main.rs",
+  "../../../crates/fractal_state/examples/generate_assets/main.rs",
   import.meta.url,
 );
 
@@ -34,7 +34,7 @@ function buildExpectedMapFramingChunk(): Uint8Array {
 
 function readRustConstant(source: string, name: string): number {
   const match = new RegExp(`^const\\s+${name}:\\s*f64\\s*=\\s*([^;]+);$`, "mu").exec(source);
-  assert.ok(match?.[1], `Missing Rust constant ${name} in generate_mandelbrot_map/main.rs`);
+  assert.ok(match?.[1], `Missing Rust constant ${name} in generate_assets/main.rs`);
   return Number(match[1].replaceAll("_", ""));
 }
 
