@@ -43,5 +43,6 @@ export function createSampleServerInit(): ServerInit {
     strategy: RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
     passMask: 511,
     palette: [{ r: 0, g: 7, b: 100, steps: 32 }],
+    presets: [],
   };
 }

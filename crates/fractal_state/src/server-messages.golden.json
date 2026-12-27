@@ -6,7 +6,16 @@
     "maxIterations": 100000,
     "strategy": "1",
     "passMask": 511,
-    "palette": [{ "r": 0, "g": 7, "b": 100, "steps": 32 }]
+    "palette": [{ "r": 0, "g": 7, "b": 100, "steps": 32 }],
+    "presets": [
+      {
+        "id": "seahorse_valley",
+        "name": "Seahorse Valley",
+        "subtitle": "Cusp spirals",
+        "fractal": { "fractal": "1" },
+        "view": { "centerX": -0.745428, "centerY": 0.113009, "span": 0.0006, "rotation": 0.35 }
+      }
+    ]
   },
   {
     "type": "0",
@@ -15,6 +24,15 @@
     "maxIterations": 25000,
     "strategy": "0",
     "passMask": 33,
-    "palette": [{ "r": 12, "g": 34, "b": 56, "steps": 128 }]
+    "palette": [{ "r": 12, "g": 34, "b": 56, "steps": 128 }],
+    "presets": [
+      {
+        "id": "julia_spiral_galaxy",
+        "name": "Spiral Galaxy",
+        "subtitle": "c = -0.8 + 0.156i",
+        "fractal": { "fractal": "0", "cx": -0.8, "cy": 0.156 },
+        "view": { "centerX": 0.25, "centerY": -0.25, "span": 3.2, "rotation": -0.5 }
+      }
+    ]
   }
 ]

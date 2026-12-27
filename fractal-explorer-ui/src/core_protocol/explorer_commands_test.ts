@@ -24,6 +24,7 @@ const SAMPLE_INIT: ServerInit = {
   strategy: RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
   passMask: 63,
   palette: [{ r: 0, g: 7, b: 100, steps: 32 }],
+  presets: [],
 };
 
 void describe("ExplorerCommands", () => {

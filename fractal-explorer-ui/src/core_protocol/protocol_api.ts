@@ -128,6 +128,21 @@ export interface ThreadConfig {
   readonly threadCount: number;
 }
 
+export interface PresetView {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly span: number;
+  readonly rotation: number;
+}
+
+export interface PresetDescriptor {
+  readonly id: string;
+  readonly name: string;
+  readonly subtitle: string;
+  readonly fractal: FractalDescriptor;
+  readonly view: PresetView;
+}
+
 export interface ServerInit {
   readonly type: typeof SERVER_INIT;
   readonly threads: ThreadConfig;
@@ -136,6 +151,7 @@ export interface ServerInit {
   readonly strategy: RenderStrategyDescriptor;
   readonly passMask: number;
   readonly palette: readonly ColorStep[];
+  readonly presets: readonly PresetDescriptor[];
 }
 
 export type ServerMessage = ServerInit;

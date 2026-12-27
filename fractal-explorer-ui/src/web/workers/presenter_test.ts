@@ -136,6 +136,7 @@ const SAMPLE_SERVER_INIT: ServerInit = {
   strategy: RENDER_STRATEGY_MARIANI_SILVER,
   passMask: 0b111111,
   palette: [{ r: 0, g: 0, b: 0, steps: 16 }],
+  presets: [],
 };
 
 function writeSlotFrame(

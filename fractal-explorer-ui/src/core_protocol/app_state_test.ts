@@ -51,6 +51,7 @@ function makeServerInit(overrides?: Partial<ServerInit>): ServerInit {
       { r: 0, g: 0, b: 0, steps: 16 },
       { r: 255, g: 255, b: 255, steps: 32 },
     ],
+    presets: [],
     ...overrides,
   };
 }
