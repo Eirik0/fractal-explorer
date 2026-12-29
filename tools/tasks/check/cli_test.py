@@ -219,6 +219,7 @@ run = ["npx tsc -b tools/vscode-tarski/tsconfig.json"]
 id = "check-tests-vsix"
 emoji = "V"
 toolchains = ["node"]
+job_deps = ["check-types-ts"]
 targets = ["vscode-tarski"]
 step_name = "VSIX"
 run = [

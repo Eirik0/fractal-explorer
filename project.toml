@@ -252,6 +252,12 @@ paths = ["fractal-explorer-ui/tests/bundle_smoke/**"]
 stratum = "s2"
 
 [[targets]]
+deps = ["fractal-server", "ui-server", "ui-web"]
+id = "ui-e2e"
+paths = ["fractal-explorer-ui/tests/e2e_browser/**"]
+stratum = "s2"
+
+[[targets]]
 deps = ["ci-tools", "tarski"]
 id = "agent-scripts"
 paths = [
@@ -295,9 +301,9 @@ artifact_name = "fractal_wasm"
 initial_memory_bytes = 16777216
 max_memory_bytes = 2147483648
 package = "fractal_wasm"
-single_target_dir = "target/wasm-single"
+single_target_dir = ".cache/wasm-single"
 stack_size_bytes = 1048576
-threaded_target_dir = "target/wasm-threaded"
+threaded_target_dir = ".cache/wasm-threaded"
 
 [release]
 archive_prefix = "fractal_explorer"

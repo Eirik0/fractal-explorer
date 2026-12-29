@@ -264,27 +264,37 @@ def _make_check_node(
   extra_tokens, always = _node_extra_tokens(node_id, repo_root, info.file_digest, info.dir_digest)
   if info.external_tarski_token and "tarski" in job.tool_deps:
     extra_tokens = (*extra_tokens, info.external_tarski_token)
-  producers = {j.produces_tool: j.id for j in config.jobs if j.produces_tool is not None}
-  has_types_ts = any(j.id == "check-types-ts" for j in config.jobs)
-  derived_needs: list[str] = []
-  if is_vsix and info.has_vsix and has_types_ts:
-    derived_needs.append("check-types-ts")
-  for tool_id in job.tool_deps:
-    producer_id = producers.get(tool_id)
-    if producer_id is not None and producer_id != node_id and producer_id not in derived_needs:
-      derived_needs.append(producer_id)
+  derived_needs = _derive_node_needs(node_id, job, config)
   return NodeSpec(
     id=node_id,
     commands=commands,
     env={**config.env, **job.env},
     input_files=inputs,
-    needs=tuple(derived_needs),
+    needs=derived_needs,
     expected_outputs=tuple(outs),
     require_vsix_archive=is_vsix and info.has_vsix and info.vsix_archive is None,
     extra_tokens=extra_tokens,
     always_run=always,
     skip_vsix_tsc_if_built=is_vsix and "check-types-ts" in derived_needs,
   )
+
+
+def _derive_node_needs(
+  node_id: str,
+  job: JobSpec,
+  config: CiConfig,
+) -> tuple[str, ...]:
+  producers = {j.produces_tool: j.id for j in config.jobs if j.produces_tool is not None}
+  derived_needs: list[str] = []
+  for tool_id in job.tool_deps:
+    producer_id = producers.get(tool_id)
+    if producer_id is not None and producer_id != node_id and producer_id not in derived_needs:
+      derived_needs.append(producer_id)
+  for dep_id in job.job_deps:
+    resolved_dep = "check-embed" if dep_id == "check-bundle" else dep_id
+    if resolved_dep != node_id and resolved_dep not in derived_needs:
+      derived_needs.append(resolved_dep)
+  return tuple(derived_needs)
 
 
 def _adapt_commands(run: Sequence[str], node_id: str, tarski_str: str) -> tuple[str, ...]:

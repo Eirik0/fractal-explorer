@@ -43,6 +43,7 @@ class JobSpec:
   targets: tuple[str, ...] = ()
   filter_globs: tuple[str, ...] = ()
   include_artifact_deps: bool = False
+  job_deps: tuple[str, ...] = ()
   tool_deps: tuple[str, ...] = ()
   produces_tool: str | None = None
   fetch_depth: int | None = None

@@ -26,6 +26,7 @@ EXPECTED_FOUNDATION_RUST_JOBS = frozenset(
     "check-miri",
     "check-deep-native",
     "check-deep-wasm",
+    "check-deep-browser",
     "check-mutants",
     "check-bundle",
   }
@@ -181,7 +182,13 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   ui_server_prefix, dep_prefix = _discover_ui_artifact_prefixes(live_config)
   ui_plan = detect.evaluate_changes(live_config, "pull_request", (f"{ui_server_prefix}main.ts",))
   ui_jobs = {item.job.id for item in ui_plan.decisions if item.run}
-  assert {"check-bundle", "check-tests-ui", "check-lint-ts", "check-lint-ts-ast"} <= ui_jobs
+  assert {
+    "check-bundle",
+    "check-deep-browser",
+    "check-tests-ui",
+    "check-lint-ts",
+    "check-lint-ts-ast",
+  } <= ui_jobs
   assert {
     "check-tarski",
     "check-lint-rust",
@@ -202,6 +209,7 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
     "bundle",
     "bundle-windows",
     "bundle-macos",
+    "deep-browser",
   }
 
   if dep_prefix:
@@ -221,6 +229,7 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   smoke_plan = detect.evaluate_changes(live_config, "pull_request", (smoke_file,))
   smoke_jobs = {item.job.id for item in smoke_plan.decisions if item.run}
   assert "check-bundle" in smoke_jobs
+  assert "check-deep-browser" not in smoke_jobs
   assert "check-tests-ui" not in smoke_jobs
   assert "check-tests-rust" not in smoke_jobs
 
@@ -269,6 +278,25 @@ def test_unowned_paths_filtered_dep_propagation_and_ui_artifact_deps() -> None:
   )
   assert up_css_plan.decisions[0].run is False
   assert up_css_plan.lane_decisions[0].run is False
+
+
+@pytest.mark.live_repo
+def test_e2e_browser_target_routing_isolates_tier1_bundle() -> None:
+  live_config = config.load_config()
+  e2e_target = live_config.targets["ui-e2e"]
+  e2e_pattern = e2e_target.paths[0]
+  e2e_file = (
+    f"{e2e_pattern.split('*', 1)[0]}host_boot_test.ts" if "*" in e2e_pattern else e2e_pattern
+  )
+  assert e2e_target.stratum == "s2"
+  e2e_plan = detect.evaluate_changes(live_config, "pull_request", (e2e_file,))
+  e2e_jobs = {item.job.id for item in e2e_plan.decisions if item.run}
+  assert "check-deep-browser" in e2e_jobs
+  assert {"check-bundle", "check-tests-ui", "check-tests-rust", "check-deep-wasm"}.isdisjoint(
+    e2e_jobs
+  )
+  e2e_lanes = {lane.leg.yaml_id for lane in e2e_plan.lane_decisions if lane.run}
+  assert e2e_lanes == {"tarski", "node", "deep-browser"}
 
 
 @pytest.mark.live_repo

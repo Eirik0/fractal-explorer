@@ -313,6 +313,8 @@ def test_cache_warm_workflow_toolchain_and_cache_key_parity() -> None:
   assert live_config.cache_warm is not None
   cache_warm_path = config.REPO_ROOT / ".github" / "workflows" / "cache-warm.yaml"
   cache_warm_env = _extract_top_level_yaml_env(cache_warm_path)
+  assert live_config.env["NODE_VERSION"] == cache_warm_env["NODE_VERSION"]
+  assert live_config.env["PLAYWRIGHT_VERSION"] == cache_warm_env["PLAYWRIGHT_VERSION"]
   assert live_config.env["PYTHON_VERSION"] == cache_warm_env["PYTHON_VERSION"]
   assert live_config.env["RUST_NIGHTLY_TOOLCHAIN"] == cache_warm_env["RUST_NIGHTLY_TOOLCHAIN"]
   assert live_config.env["RUST_STABLE_TOOLCHAIN"] == cache_warm_env["RUST_STABLE_TOOLCHAIN"]
@@ -330,15 +332,16 @@ def test_cache_warm_workflow_toolchain_and_cache_key_parity() -> None:
     if toolchain.uses.startswith("actions/cache@")
   }
   assert len(cache_shas) == 1
-  setup_tarski_text = (
-    config.REPO_ROOT / ".github" / "actions" / "setup-tarski" / "action.yaml"
-  ).read_text(encoding="utf-8")
-  setup_tarski_cache_shas = {
-    target.partition("@")[2]
-    for line in setup_tarski_text.splitlines()
-    if (target := _extract_uses_target(line)) is not None and target.startswith("actions/cache/")
-  }
-  assert setup_tarski_cache_shas == cache_shas
+  for action_name in ("setup-tarski", "setup-playwright"):
+    action_text = (
+      config.REPO_ROOT / ".github" / "actions" / action_name / "action.yaml"
+    ).read_text(encoding="utf-8")
+    action_cache_shas = {
+      target.partition("@")[2]
+      for line in action_text.splitlines()
+      if (target := _extract_uses_target(line)) is not None and target.startswith("actions/cache/")
+    }
+    assert action_cache_shas == cache_shas
 
   miri_lane = next(lane for lane in live_config.lanes if lane.id == "miri")
   warm_miri_cache = next(
@@ -348,6 +351,21 @@ def test_cache_warm_workflow_toolchain_and_cache_key_parity() -> None:
     if cache.toolchain.id == "cache-miri-sysroot"
   )
   assert miri_lane.env["MIRI_SYSROOT"] == warm_miri_cache.env["MIRI_SYSROOT"]
+
+  e2e_lane = next(lane for lane in live_config.lanes if lane.id == "deep-browser")
+  assert e2e_lane.env["PLAYWRIGHT_BROWSERS_PATH"] == "${{ github.workspace }}/.cache/ms-playwright"
+
+
+@pytest.mark.live_repo
+def test_playwright_version_matches_locked_dev_dependency() -> None:
+  live_config = config.load_config()
+  package_lock = decoders.load_json_object(
+    (config.REPO_ROOT / "package-lock.json").read_text(encoding="utf-8")
+  )
+  lock_packages = cast("dict[str, dict[str, object]]", package_lock["packages"])
+  locked_playwright = str(lock_packages["node_modules/playwright-core"]["version"])
+  assert _is_exact_semver(locked_playwright)
+  assert live_config.env["PLAYWRIGHT_VERSION"] == locked_playwright
 
 
 @pytest.mark.live_repo

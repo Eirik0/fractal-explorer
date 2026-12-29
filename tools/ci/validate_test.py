@@ -488,3 +488,92 @@ checks = ["check-consumer"]
   )
   with pytest.raises(ValueError, match="cannot declare shards = 2 on a produces_tool lane"):
     config.parse_config(producer_sharded_toml, repo_root=tmp_path, project_toml="")
+
+
+def test_validate_job_deps_enforces_existence_tier_parity_and_acyclic_graph(
+  tmp_path: Path,
+) -> None:
+  _prepare_repo(tmp_path)
+  valid_toml = (
+    BASE_TOML
+    + """
+[[jobs]]
+id = "check-deep-a"
+emoji = "🔬"
+tier = "deep"
+toolchains = ["node"]
+paths = ["@node"]
+step_name = "Deep A"
+run = ["echo a"]
+
+[[jobs]]
+id = "check-deep-b"
+emoji = "🎭"
+tier = "deep"
+toolchains = ["node"]
+job_deps = ["check-deep-a"]
+paths = ["@node"]
+step_name = "Deep B"
+run = ["echo b"]
+
+[[lanes]]
+id = "s0-tarski"
+emoji = "🏛️"
+runners = ["ubuntu"]
+checks = ["check-s0"]
+
+[[lanes]]
+id = "static-other"
+emoji = "🐍"
+runners = ["ubuntu"]
+checks = ["check-other"]
+
+[[lanes]]
+id = "static-consumer"
+emoji = "🧫"
+runners = ["ubuntu"]
+checks = ["check-consumer"]
+
+[[lanes]]
+id = "deep"
+emoji = "🔬"
+runners = ["ubuntu"]
+checks = ["check-deep-a", "check-deep-b"]
+"""
+  )
+  parsed = config.parse_config(valid_toml, repo_root=tmp_path, project_toml="")
+  jobs_by_id = {job.id: job for job in parsed.jobs}
+  assert jobs_by_id["check-deep-b"].job_deps == ("check-deep-a",)
+
+  error_cases: tuple[tuple[str, str], ...] = (
+    (
+      valid_toml.replace('job_deps = ["check-deep-a"]', 'job_deps = ["check-deep-b"]'),
+      "cannot list itself in job_deps",
+    ),
+    (
+      valid_toml.replace('job_deps = ["check-deep-a"]', 'job_deps = ["check-missing"]'),
+      "references unknown job_deps 'check-missing'",
+    ),
+    (
+      valid_toml.replace('job_deps = ["check-deep-a"]', 'job_deps = ["check-other"]'),
+      r"cannot declare job_deps 'check-other' \(tier 'check'\)",
+    ),
+    (
+      valid_toml.replace(
+        'id = "check-deep-a"\nemoji = "🔬"\ntier = "deep"\ntoolchains = ["node"]',
+        'id = "check-deep-a"\nemoji = "🔬"\ntier = "deep"\ntoolchains = ["node"]\n'
+        'job_deps = ["check-deep-b"]',
+      ),
+      "Cycle detected in CI job_deps graph",
+    ),
+    (
+      valid_toml.replace(
+        'produces_tool = "tarski"\n',
+        'produces_tool = "tarski"\njob_deps = ["check-consumer"]\n',
+      ),
+      "Cycle detected in CI job_deps graph",
+    ),
+  )
+  for variant, pattern in error_cases:
+    with pytest.raises(ValueError, match=pattern):
+      config.parse_config(variant, repo_root=tmp_path, project_toml="")

@@ -1,0 +1,43 @@
+name: 🎭 Setup Playwright Chromium
+description: Restore or install pinned Playwright Chromium browser binary into .cache/ms-playwright
+
+inputs:
+  playwright-version:
+    description: Exact pinned playwright-core semver version used for cache key parity
+    required: true
+  browsers-path:
+    description: Workspace-relative directory for cached Playwright browser binaries
+    required: false
+    default: ".cache/ms-playwright"
+  install-deps:
+    description: Whether to install Linux OS shared libraries for Chromium via playwright-core
+    required: false
+    default: "false"
+
+runs:
+  using: "composite"
+  steps:
+    - name: 🗄️ Restore Playwright Chromium cache
+      id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.browsers-path }}
+        key:
+          playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ inputs.playwright-version }}
+    - name: 🎭 Install Playwright Chromium (cache miss fallback)
+      if: steps.restore.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/${{ inputs.browsers-path }}
+      run: npx playwright-core install chromium
+    - name: 💾 Save Playwright Chromium cache
+      if: steps.restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.browsers-path }}
+        key:
+          playwright-chromium-${{ runner.os }}-${{ runner.arch }}-${{ inputs.playwright-version }}
+    - name: 📦 Install Playwright Chromium system dependencies
+      if: inputs.install-deps == 'true' && runner.os == 'Linux'
+      shell: bash
+      run: npx playwright-core install-deps chromium

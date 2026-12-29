@@ -98,6 +98,7 @@ def test_render_workflow_lane_packing_invariants() -> None:
     "rust-windows",
     "rust-macos",
     "bundle",
+    "deep-browser",
     "miri",
     "mutants",
     "s0-mutants",
@@ -106,6 +107,8 @@ def test_render_workflow_lane_packing_invariants() -> None:
   for absent_lane in (
     "s0-tarski-cross-windows",
     "s0-tarski-cross-macos",
+    "deep-browser-windows",
+    "deep-browser-macos",
     "miri-windows",
     "miri-macos",
     "mutants-windows",
@@ -296,6 +299,7 @@ def test_lane_soft_needs_per_lane_summaries_and_caching_wiring() -> None:
     "miri",
     "deep-native",
     "deep-wasm",
+    "deep-browser",
     "bundle",
     "mutants",
   ):
@@ -309,6 +313,7 @@ def test_lane_soft_needs_per_lane_summaries_and_caching_wiring() -> None:
     "rust",
     "rust-windows",
     "bundle-windows",
+    "deep-browser",
     "miri",
   )
   for no_tarski_lane in no_tarski_lanes:
@@ -339,8 +344,16 @@ def test_lane_soft_needs_per_lane_summaries_and_caching_wiring() -> None:
   assert f"cargo +{live_config.env['RUST_NIGHTLY_TOOLCHAIN']} miri setup\n" in miri_block
 
   wasm_block = _extract_job_block(rendered_yaml, "deep-wasm")
-  assert "target/wasm-threaded\n            target/wasm-single" in wasm_block
+  assert ".cache/wasm-threaded\n            .cache/wasm-single" in wasm_block
   assert wasm_block.index("setup-rust-wasm") < wasm_block.index("setup-rust-wasm-audit")
+
+  e2e_block = _extract_job_block(rendered_yaml, "deep-browser")
+  assert "name: 🔭 deep-browser / 🐧 ubuntu\n" in e2e_block
+  assert "PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/.cache/ms-playwright" in e2e_block
+  assert "uses: $/.github/actions/setup-playwright\n" in e2e_block
+  assert 'install-deps: "true"\n' in e2e_block
+  assert ".cache/wasm-threaded\n            .cache/wasm-single" in e2e_block
+  assert e2e_block.index("setup-rust-wasm") < e2e_block.index("setup-rust\n")
 
 
 def test_check_or_write_workflow_audits_repo_workflow_permissions(tmp_path: Path) -> None:

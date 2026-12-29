@@ -7,6 +7,8 @@ on:
   push:
     branches: [main]
     paths:
+      - .github/actions/setup-node/**
+      - .github/actions/setup-playwright/**
       - .github/actions/setup-rust/**
       - .github/actions/setup-tarski/**
       - .github/ci-workflows.toml
@@ -14,6 +16,8 @@ on:
       - .github/workflows/cache-warm.yaml
       - Cargo.lock
       - Cargo.toml
+      - package-lock.json
+      - package.json
       - project.toml
       - rust-toolchain.toml
       - tools/tarski/**
@@ -33,6 +37,8 @@ defaults:
 
 env:
   CARGO_TERM_COLOR: always
+  NODE_VERSION: 26.13.1
+  PLAYWRIGHT_VERSION: 1.66.1
   PYTHON_VERSION: 3.15.3
   RUST_NIGHTLY_TOOLCHAIN: nightly-2026-12-03
   RUST_STABLE_TOOLCHAIN: 1.100.1
@@ -62,6 +68,24 @@ jobs:
         with:
           toolchain: ${{ env.RUST_STABLE_TOOLCHAIN }}
           save-cargo-cache: "true"
+
+  warm-playwright:
+    name: 🍿 warm-playwright / 🐧 ubuntu
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 🛒 Checkout repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: 🐸 Set up Node.js
+        uses: $/.github/actions/setup-node
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: 🍿 Warm Playwright Chromium cache
+        uses: $/.github/actions/setup-playwright
+        with:
+          playwright-version: ${{ env.PLAYWRIGHT_VERSION }}
 
   warm-nightly:
     name: 🌙 warm-nightly / 🐧 ubuntu
@@ -97,8 +121,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            target/wasm-threaded
-            target/wasm-single
+            .cache/wasm-threaded
+            .cache/wasm-single
           key: |-
             wasm-build-std-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'project.toml', 'tools/tasks/build_wasm.py') }}
       - name: 🐍 Set up Python
