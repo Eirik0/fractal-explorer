@@ -16,7 +16,8 @@ import {
 } from "../core_protocol/protocol_api.ts";
 import { type RenderTransport } from "../core_protocol/render_transport.ts";
 import { type OverlayResize } from "../core_protocol/transport_api.ts";
-import { mountExplorerUi } from "./explorer_ui.ts";
+import { type ExplorerUiHandle, mountExplorerUi } from "./explorer_ui.ts";
+import { formatRenderStatus } from "./hud/render_status_format.ts";
 
 type GenericListener = (event: unknown) => void;
 
@@ -66,6 +67,7 @@ class FakeDomNode {
   public type = "";
   public value = "";
   public textContent = "";
+  public title = "";
   public htmlFor = "";
   public min = "";
   public max = "";
@@ -96,6 +98,14 @@ class FakeDomNode {
       if (node instanceof FakeDomNode) node.parent = this;
       this.children.push(node);
     }
+  }
+
+  public replaceChildren(...nodes: (FakeDomNode | string)[]): void {
+    for (const child of this.children) {
+      if (child instanceof FakeDomNode) child.parent = undefined;
+    }
+    this.children.length = 0;
+    this.append(...nodes);
   }
 
   public before(...nodes: (FakeDomNode | string)[]): void {
@@ -242,6 +252,7 @@ interface ExplorerUiFixture {
   readonly stage: FakeDomNode;
   readonly settingsButton: FakeDomNode;
   readonly presetsButton: FakeDomNode;
+  readonly diagnosticsButton: FakeDomNode;
   readonly settingsPane: FakeDomNode;
   readonly resetButton: FakeDomNode;
   readonly helpButton: FakeDomNode;
@@ -258,6 +269,8 @@ function createExplorerUiFixture(): ExplorerUiFixture {
   settingsButton.id = "settings-button";
   const presetsButton = new FakeDomNode("button");
   presetsButton.id = "presets-button";
+  const diagnosticsButton = new FakeDomNode("button");
+  diagnosticsButton.id = "diagnostics-button";
   const resetButton = new FakeDomNode("button");
   resetButton.id = "reset-view-button";
   const helpButton = new FakeDomNode("button");
@@ -275,9 +288,11 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     "panel-theme-settings",
     "display-settings",
     "fractal-settings",
+    "fractal-parameters",
     "render-settings",
-    "overlay-settings",
+    "overlay-live-settings",
     "overlay-fade-settings",
+    "overlay-style-settings",
     "palette-overview",
     "color-editor",
     "color-editor-controls",
@@ -287,7 +302,15 @@ function createExplorerUiFixture(): ExplorerUiFixture {
     fractalTab.append(section);
   }
   settingsPane.append(fractalTabButton, fractalTab);
-  body.append(stage, settingsButton, presetsButton, resetButton, helpButton, settingsPane);
+  body.append(
+    stage,
+    settingsButton,
+    presetsButton,
+    diagnosticsButton,
+    resetButton,
+    helpButton,
+    settingsPane,
+  );
 
   const globalListeners = new Map<string, Set<GenericListener>>();
   const savedGlobals = new Map<string, PropertyDescriptor | undefined>();
@@ -318,20 +341,25 @@ function createExplorerUiFixture(): ExplorerUiFixture {
       });
     },
   );
-  overrideGlobal("document", {
+  const fakeDocument = {
     body,
     documentElement: new FakeDomNode("html"),
     activeElement: stage,
     createElement: (tag: string): FakeDomNode => new FakeDomNode(tag),
     querySelector: (selector: string): FakeDomNode | undefined => body.querySelector(selector),
     querySelectorAll: (selector: string): FakeDomNode[] => body.querySelectorAll(selector),
+  };
+  Object.defineProperty(fakeDocument, "createElementNS", {
+    value: (_namespace: string, tag: string): FakeDomNode => new FakeDomNode(tag),
   });
+  overrideGlobal("document", fakeDocument);
 
   return {
     body,
     stage,
     settingsButton,
     presetsButton,
+    diagnosticsButton,
     settingsPane,
     resetButton,
     helpButton,
@@ -368,6 +396,59 @@ function createExplorerUiFixture(): ExplorerUiFixture {
   };
 }
 
+function assertDiagnosticsPanelFlow(
+  fixture: ExplorerUiFixture,
+  presetsPanel: FakeDomNode,
+  explorerUi: ExplorerUiHandle,
+): void {
+  const diagnosticsPanel = fixture.body.querySelector("#diagnostics-panel");
+  assert.ok(diagnosticsPanel);
+  assert.equal(diagnosticsPanel.classList.has("hidden"), true);
+  fixture.dispatchGlobalKeyDown("d");
+  assert.equal(presetsPanel.classList.has("hidden"), true);
+  assert.equal(diagnosticsPanel.classList.has("hidden"), false);
+  assert.equal(fixture.diagnosticsButton.attributes.get("aria-expanded"), "true");
+  assert.equal(
+    diagnosticsPanel.querySelector(".diagnostics-center")?.textContent,
+    "-0.600 + 0.000i",
+  );
+  assert.equal(
+    diagnosticsPanel.querySelector(".diagnostics-resolution")?.textContent,
+    "1000 × 1000",
+  );
+  explorerUi.setRenderStatus(
+    formatRenderStatus({
+      progress: {
+        phase: "progress",
+        active: true,
+        passIndex: 5,
+        completedPasses: 0b1_1111,
+        enabledPasses: 0b11_1111,
+        passProgress: [255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0],
+      },
+      viewport: {
+        pose: { centerX: 0, centerY: -1.25, scaleInv: 3.2 / 800, rotation: 0.35 },
+        width: 800,
+        height: 600,
+      },
+    }),
+  );
+  assert.equal(
+    diagnosticsPanel.querySelector(".diagnostics-center")?.textContent,
+    "0.000 - 1.250i",
+  );
+  assert.equal(diagnosticsPanel.querySelector(".diagnostics-resolution")?.textContent, "800 × 600");
+  const diagnosticsBody = diagnosticsPanel.querySelector(".diagnostics-body");
+  assert.ok(diagnosticsBody);
+  diagnosticsBody.scrollTop = 84;
+  fixture.dispatchGlobalKeyDown("d");
+  assert.equal(diagnosticsPanel.classList.has("hidden"), true);
+  diagnosticsBody.scrollTop = 0;
+  fixture.diagnosticsButton.dispatch("click");
+  assert.equal(diagnosticsPanel.classList.has("hidden"), false);
+  assert.equal(diagnosticsBody.scrollTop, 84);
+}
+
 void describe("mountExplorerUi", () => {
   void it("mounts viewport, HUD surfaces, shortcuts dialog, and tears down cleanly", () => {
     const fixture = createExplorerUiFixture();
@@ -385,14 +466,35 @@ void describe("mountExplorerUi", () => {
 
     try {
       const store = new AppStateStore(createInitialAppState(SAMPLE_INIT));
-      const dispose = mountExplorerUi({
+      const toasts: string[] = [];
+      const explorerUi = mountExplorerUi({
         store,
         transport,
         viewportStage: fixture.stage as unknown as HTMLElement,
+        showToast: text => {
+          toasts.push(text);
+        },
         presets: SAMPLE_INIT.presets,
         maxPixels: 480_000,
         threadsNotice: "Single-threaded fallback",
       });
+      explorerUi.setRenderStatus(
+        formatRenderStatus({
+          progress: {
+            phase: "progress",
+            active: false,
+            passIndex: 5,
+            completedPasses: 0b11_1111,
+            enabledPasses: 0b11_1111,
+            passProgress: [255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0],
+          },
+          viewport: {
+            pose: { centerX: -0.6, centerY: 0, scaleInv: 3.1 / 1_000, rotation: 0 },
+            width: 1_000,
+            height: 1_000,
+          },
+        }),
+      );
 
       assert.equal(overlayResizes.length, 1);
       assert.deepEqual(messages[0], { type: CLIENT_RESIZE, width: 800, height: 600 });
@@ -419,6 +521,7 @@ void describe("mountExplorerUi", () => {
 
       fixture.resetButton.dispatch("click");
       assert.deepEqual(messages[1], { type: CLIENT_RESET_VIEW });
+      assert.equal(toasts.at(-1), "View reset");
 
       const fractalSelect = fixture.settingsPane
         .querySelector("#fractal-settings")
@@ -458,6 +561,7 @@ void describe("mountExplorerUi", () => {
       assert.ok(firstPresetCard);
       firstPresetCard.dispatch("click");
       assert.equal(presetsPanel.classList.has("hidden"), false);
+      assert.equal(toasts.at(-1), "Preset: Seahorse Valley");
       assert.deepEqual(messages.at(-1), {
         type: CLIENT_SET_VIEW,
         centerX: -0.745_428,
@@ -490,7 +594,9 @@ void describe("mountExplorerUi", () => {
       assert.equal(presetsPanel.classList.has("hidden"), false);
       assert.equal(presetGrid.scrollTop, 215);
 
-      dispose();
+      assertDiagnosticsPanelFlow(fixture, presetsPanel, explorerUi);
+
+      explorerUi.dispose();
 
       assert.equal(fixture.body.classList.has("hud-panel-open"), false);
 

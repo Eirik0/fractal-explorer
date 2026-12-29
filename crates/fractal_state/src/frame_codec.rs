@@ -4,11 +4,13 @@ use std::error::Error;
 use std::fmt;
 
 use fractal_core::{Rect, Size};
-use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect};
+use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect, PASS_COUNT};
 
 pub const FRAME_ACK_WORDS: usize = 1;
-pub const FRAME_HEADER_WORDS: usize = 20;
+pub const PASS_PROGRESS_WORDS: usize = 3;
 pub const FRAME_POSE_OFFSET_WORDS: usize = 12;
+pub const FRAME_PASS_PROGRESS_OFFSET_WORDS: usize = 20;
+pub const FRAME_HEADER_WORDS: usize = 23;
 pub const ACTIVE_WORKER_WORDS: usize = 8;
 pub const OVERLAY_RECT_WORDS: usize = 5;
 pub const TILE_HEADER_WORDS: usize = 4;
@@ -16,7 +18,9 @@ pub const NO_CURSOR_COORD: u32 = 4_294_967_295;
 
 const _: () = {
   assert!(FRAME_POSE_OFFSET_WORDS.is_multiple_of(2));
-  assert!(FRAME_POSE_OFFSET_WORDS + 8 == FRAME_HEADER_WORDS);
+  assert!(FRAME_POSE_OFFSET_WORDS + 8 == FRAME_PASS_PROGRESS_OFFSET_WORDS);
+  assert!(PASS_PROGRESS_WORDS * 4 == PASS_COUNT);
+  assert!(FRAME_PASS_PROGRESS_OFFSET_WORDS + PASS_PROGRESS_WORDS == FRAME_HEADER_WORDS);
   assert!(NO_CURSOR_COORD == u32::MAX);
 };
 
@@ -79,6 +83,7 @@ pub fn encode_frame(frame_seq: u32, frame: &FrameUpdate) -> Vec<u8> {
 /// - `u32[0..12]`: `[frame_seq, render_id, acknowledged_seq, pass_index, completed_passes,
 ///   enabled_passes, width, height, worker_count, split_count, completed_count, tile_count]`
 /// - `f64[0..4]` (offset `48` B, 8-byte aligned): `[center_x, center_y, scale_inv, rotation]`
+/// - `u32[20..23]` (offset `80` B): 12 packed `u8` per-pass sample-coverage bytes (`0..=255`)
 /// - variable payload: `workers` (`8w`: `[packed_worker_pass, task_id, cursor_x, cursor_y,
 ///   bounds_x, bounds_y, bounds_w, bounds_h]`), `splits` (`5w`: `[packed_worker_pass, x, y, width,
 ///   height]`), `completed` (`5w`: `[packed_worker_pass, x, y, width, height]`), and `tiles` (`4w`
@@ -99,34 +104,8 @@ pub fn encode_frame_into(frame_seq: u32, frame: &FrameUpdate, frame_data: &mut V
     *writer.next().expect("frame buffer pre-sized for all words") = value.to_le_bytes();
   };
 
-  let size = frame.image.size();
-  let worker_count = u32::try_from(frame.workers.len()).expect("worker count fits in u32");
-  let split_count = u32::try_from(frame.splits.len()).expect("split count fits in u32");
-  let completed_count = u32::try_from(frame.completed.len()).expect("completed count fits in u32");
-  let tile_count = u32::try_from(frame.tiles.len()).expect("tile count fits in u32");
-
-  write_u32(frame_seq);
-  write_u32(frame.render_id);
-  write_u32(frame.acknowledged_seq);
-  write_u32(frame.pass_index);
-  write_u32(frame.completed_passes);
-  write_u32(frame.enabled_passes);
-  write_u32(size.width);
-  write_u32(size.height);
-  write_u32(worker_count);
-  write_u32(split_count);
-  write_u32(completed_count);
-  write_u32(tile_count);
-
-  for value in [
-    frame.viewport_pose.center.x,
-    frame.viewport_pose.center.y,
-    frame.viewport_pose.scale_inv,
-    frame.viewport_pose.rotation,
-  ] {
-    let bytes = value.to_le_bytes();
-    write_u32(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]));
-    write_u32(u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]));
+  for word in encode_frame_header_words(frame_seq, frame) {
+    write_u32(word);
   }
 
   for worker in &frame.workers {
@@ -147,6 +126,47 @@ pub fn encode_frame_into(frame_seq: u32, frame: &FrameUpdate, frame_data: &mut V
   drop(write_u32);
 
   write_dirty_tiles(frame, writer.into_slice());
+}
+
+/// Encodes the fixed 23-word binary frame header shared by WebSocket frames and the Wasm
+/// `SharedFrameSlot`.
+#[must_use]
+pub fn encode_frame_header_words(frame_seq: u32, frame: &FrameUpdate) -> [u32; FRAME_HEADER_WORDS] {
+  let size = frame.image.size();
+  let worker_count = u32::try_from(frame.workers.len()).expect("worker count fits in u32");
+  let split_count = u32::try_from(frame.splits.len()).expect("split count fits in u32");
+  let completed_count = u32::try_from(frame.completed.len()).expect("completed count fits in u32");
+  let tile_count = u32::try_from(frame.tiles.len()).expect("tile count fits in u32");
+  let [real_low, real_high] = encode_f64_words(frame.viewport_pose.center.x);
+  let [imaginary_low, imaginary_high] = encode_f64_words(frame.viewport_pose.center.y);
+  let [scale_low, scale_high] = encode_f64_words(frame.viewport_pose.scale_inv);
+  let [rotation_low, rotation_high] = encode_f64_words(frame.viewport_pose.rotation);
+  let [progress_0, progress_1, progress_2] = encode_pass_progress_words(frame.pass_progress);
+  [
+    frame_seq,
+    frame.render_id,
+    frame.acknowledged_seq,
+    frame.pass_index,
+    frame.completed_passes,
+    frame.enabled_passes,
+    size.width,
+    size.height,
+    worker_count,
+    split_count,
+    completed_count,
+    tile_count,
+    real_low,
+    real_high,
+    imaginary_low,
+    imaginary_high,
+    scale_low,
+    scale_high,
+    rotation_low,
+    rotation_high,
+    progress_0,
+    progress_1,
+    progress_2,
+  ]
 }
 
 /// Encodes an [`ActiveWorker`] into its fixed 8-word wire/shared-memory layout.
@@ -190,6 +210,22 @@ pub const fn pack_worker_pass(worker_id: u32, pass_index: u32) -> u32 {
   u32::from_le_bytes([w0, w1, p0, p1])
 }
 
+const fn encode_f64_words(value: f64) -> [u32; 2] {
+  let bytes = value.to_le_bytes();
+  [
+    u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+    u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]),
+  ]
+}
+
+const fn encode_pass_progress_words(progress: [u8; PASS_COUNT]) -> [u32; PASS_PROGRESS_WORDS] {
+  [
+    u32::from_le_bytes([progress[0], progress[1], progress[2], progress[3]]),
+    u32::from_le_bytes([progress[4], progress[5], progress[6], progress[7]]),
+    u32::from_le_bytes([progress[8], progress[9], progress[10], progress[11]]),
+  ]
+}
+
 fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
   let size = frame.image.size();
   assert!(size.width > 0, "frame width must be non-zero");
@@ -204,6 +240,15 @@ fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
     0,
     "completed_passes must be a subset of enabled_passes"
   );
+  for (pass_index, &progress) in frame.pass_progress.iter().enumerate() {
+    let bit = 1_u32 << pass_index;
+    if (frame.enabled_passes & bit) == 0 {
+      assert_eq!(progress, 0, "disabled pass must report zero pass_progress");
+    }
+    if (frame.completed_passes & bit) != 0 {
+      assert_eq!(progress, u8::MAX, "completed pass must report full pass_progress");
+    }
+  }
 
   for worker in &frame.workers {
     assert_worker_pass_fits(worker.worker_id, worker.pass_index);

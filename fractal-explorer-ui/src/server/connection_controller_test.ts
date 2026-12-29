@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { type ActionStatusPill } from "../core_dom/status_pill_dom.ts";
+import { type PersistentActionNotice } from "../core_dom/hud/status_alerts_dom.ts";
 import {
   RECONNECT_BADGE_DELAY_MS,
   ServerConnectionController,
@@ -29,8 +29,7 @@ function createHarness() {
   let hideCalls = 0;
   let nextTimerId = 1;
 
-  const pill: ActionStatusPill = {
-    element: {} as unknown as HTMLDivElement,
+  const notice: PersistentActionNotice = {
     show: (text, actionLabel) => {
       shows.push({ text, actionLabel });
     },
@@ -58,7 +57,7 @@ function createHarness() {
         timer.canceled = true;
       }
     },
-    pill,
+    notice,
   });
 
   return {

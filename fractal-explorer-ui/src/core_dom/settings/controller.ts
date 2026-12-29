@@ -7,7 +7,6 @@ import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
 import { type ExplorerCommands } from "../../core_protocol/explorer_commands.ts";
 import { type RenderTransport } from "../../core_protocol/render_transport.ts";
-import { createStatusPill } from "../status_pill_dom.ts";
 import { type Viewport } from "../viewport.ts";
 import { mountColorSettings } from "./color.ts";
 import { mountFractalSettings } from "./fractal.ts";
@@ -32,19 +31,13 @@ export function initializeSettingsController(
 
   assert(settingsPane, "Required settings elements not found in the DOM");
 
-  const threadsNotice = options.threadsNotice;
   const views: readonly AppStateView[] = [
     mountGeneralSettings(store, viewport, signal),
     mountFractalSettings(store, options.commands, signal),
-    mountRenderSettings(store, signal, threadsNotice),
+    mountRenderSettings(store, signal, options.threadsNotice),
     mountOverlaySettings(store, signal),
     mountColorSettings(store, signal),
   ];
-
-  const statusPill = threadsNotice ? createStatusPill(threadsNotice, signal) : undefined;
-  if (statusPill) {
-    settingsPane.before(statusPill);
-  }
 
   const syncAll = (state: AppStateSnapshot): void => {
     for (const view of views) {
@@ -58,7 +51,6 @@ export function initializeSettingsController(
   syncAll(store.getSnapshot());
 
   return (): void => {
-    statusPill?.remove();
     unsubscribe();
     unbindTransport();
     abort.abort();

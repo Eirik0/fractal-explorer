@@ -466,9 +466,11 @@ constants = [
   "DIRTY_TILE_SIZE",
   "FRAME_ACK_WORDS",
   "FRAME_HEADER_WORDS",
+  "FRAME_PASS_PROGRESS_OFFSET_WORDS",
   "FRAME_POSE_OFFSET_WORDS",
   "NO_CURSOR_COORD",
   "OVERLAY_RECT_WORDS",
+  "PASS_PROGRESS_WORDS",
   "TILE_HEADER_WORDS",
 ]
 output = "fractal-explorer-ui/src/core_worker/frame_api.ts"

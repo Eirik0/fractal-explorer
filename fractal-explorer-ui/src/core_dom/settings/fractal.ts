@@ -27,7 +27,11 @@ export function mountFractalSettings(
   signal: AbortSignal,
 ): AppStateView {
   const fractalSettings = document.querySelector<HTMLFieldSetElement>("#fractal-settings");
-  assert(fractalSettings, "Required fractal settings element not found in the DOM");
+  const fractalParameters = document.querySelector<HTMLFieldSetElement>("#fractal-parameters");
+  assert(
+    fractalSettings && fractalParameters,
+    "Required fractal settings elements not found in the DOM",
+  );
 
   const initial = store.getSnapshot();
   const selectControl = createSelectRow(
@@ -68,14 +72,14 @@ export function mountFractalSettings(
   });
 
   const coordinatesGrid = createDiv("julia-coordinates", cxControl.element, cyControl.element);
-  const fractalParams = createDiv("settings-group-body", juliaMap.element, coordinatesGrid);
-  fractalSettings.append(selectControl.element, fractalParams);
+  fractalSettings.append(selectControl.element);
+  fractalParameters.append(juliaMap.element, coordinatesGrid);
 
   return {
     sync: (state: AppStateSnapshot): void => {
       selectControl.sync(state.fractal.fractal);
       const isJulia = state.fractal.fractal === FRACTAL_JULIA;
-      fractalParams.classList.toggle("hidden", !isJulia);
+      fractalParameters.classList.toggle("hidden", !isJulia);
       if (!isJulia) {
         juliaMap.cancelPending();
       }

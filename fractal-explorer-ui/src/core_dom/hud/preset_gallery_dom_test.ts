@@ -142,7 +142,6 @@ void describe("createPresetGalleryDom", () => {
       const gallery = createPresetGalleryDom({
         presets: SAMPLE_PRESETS,
         onSelectPreset: () => {},
-        onClose: () => {},
       });
       const panel = gallery.panel as unknown as FakeDomNode;
       const [grid] = panel.findAllByClass("preset-grid");
@@ -151,7 +150,9 @@ void describe("createPresetGalleryDom", () => {
       assert.equal(panel.id, "presets-panel");
       assert.equal(grid.classList.has("preset-grid"), true);
       assert.equal(panel.classList.has("hidden"), true);
-      assert.equal(panel.attributes.get("aria-labelledby"), "presets-panel-title");
+      assert.equal(panel.attributes.get("aria-label"), "Presets");
+      assert.equal(panel.findAllByClass("panel-header").length, 0);
+      assert.equal(panel.findAllByClass("panel-close").length, 0);
 
       const [firstImage, secondImage] = panel.findAllByTag("IMG");
       assert.ok(firstImage && secondImage);
@@ -179,15 +180,11 @@ void describe("createPresetGalleryDom", () => {
     withFakeDocument(() => {
       const abort = new AbortController();
       const selectedPresets: PresetDescriptor[] = [];
-      let closeCount = 0;
 
       const gallery = createPresetGalleryDom({
         presets: SAMPLE_PRESETS,
         onSelectPreset: preset => {
           selectedPresets.push(preset);
-        },
-        onClose: () => {
-          closeCount += 1;
         },
         signal: abort.signal,
       });
@@ -198,9 +195,8 @@ void describe("createPresetGalleryDom", () => {
       const [allFilter, mandelbrotFilter, juliaFilter] =
         panel.findAllByClass("preset-filter-button");
       const [mandelbrotCard, juliaCard] = panel.findAllByClass("preset-card");
-      const [closeButton] = panel.findAllByClass("panel-close");
       assert.ok(allFilter && mandelbrotFilter && juliaFilter);
-      assert.ok(mandelbrotCard && juliaCard && closeButton);
+      assert.ok(mandelbrotCard && juliaCard);
 
       assert.equal(allFilter.attributes.get("aria-pressed"), "true");
       assert.equal(mandelbrotFilter.attributes.get("aria-pressed"), "false");
@@ -227,23 +223,17 @@ void describe("createPresetGalleryDom", () => {
       assert.equal(mandelbrotCard.classList.has("hidden"), true);
       assert.equal(juliaCard.classList.has("hidden"), false);
 
-      // Selecting a preset invokes onSelectPreset without invoking onClose.
+      // Selecting a preset invokes onSelectPreset without hiding the gallery.
       juliaCard.dispatch("click");
       assert.deepEqual(selectedPresets, [SAMPLE_PRESETS[1]]);
-      assert.equal(closeCount, 0);
 
       allFilter.dispatch("click");
       assert.equal(mandelbrotCard.classList.has("hidden"), false);
       assert.equal(juliaCard.classList.has("hidden"), false);
 
-      closeButton.dispatch("click");
-      assert.equal(closeCount, 1);
-
       abort.abort();
       mandelbrotCard.dispatch("click");
-      closeButton.dispatch("click");
       assert.equal(selectedPresets.length, 1);
-      assert.equal(closeCount, 1);
     });
   });
 });

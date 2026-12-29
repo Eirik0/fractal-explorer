@@ -13,7 +13,6 @@ export const PRESET_THUMBNAIL_HEIGHT = 128;
 export interface PresetGalleryDomOptions {
   readonly presets: readonly PresetDescriptor[];
   readonly onSelectPreset: (preset: PresetDescriptor) => void;
-  readonly onClose: () => void;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -46,7 +45,7 @@ export function createPresetGalleryDom(options: PresetGalleryDomOptions): Preset
   const panel = document.createElement("section");
   panel.id = "presets-panel";
   panel.classList.add("ui-panel", "floating-panel", "presets-panel", "hidden");
-  panel.setAttribute("aria-labelledby", "presets-panel-title");
+  panel.setAttribute("aria-label", "Presets");
 
   let activeFilter: PresetFamilyFilter | undefined = undefined;
   let savedScrollTop = 0;
@@ -75,12 +74,11 @@ export function createPresetGalleryDom(options: PresetGalleryDomOptions): Preset
     savedScrollTop = 0;
   };
 
-  const header = createPanelHeader(options.onClose, listenerOptions);
   const filterBar = createFilterBar(applyFilter, listenerOptions);
   filterButtons = filterBar.buttons;
   applyFilter("all");
 
-  panel.append(header, filterBar.container, grid);
+  panel.append(filterBar.container, grid);
   return {
     panel,
     saveScroll: (): void => {
@@ -90,28 +88,6 @@ export function createPresetGalleryDom(options: PresetGalleryDomOptions): Preset
       grid.scrollTop = savedScrollTop;
     },
   };
-}
-
-function createPanelHeader(
-  onClose: () => void,
-  listenerOptions: AddEventListenerOptions | undefined,
-): HTMLElement {
-  const title = document.createElement("h2");
-  title.id = "presets-panel-title";
-  title.classList.add("panel-title");
-  title.textContent = "Presets";
-
-  const closeButton = document.createElement("button");
-  closeButton.type = "button";
-  closeButton.classList.add("ui-interactive", "panel-close");
-  closeButton.ariaLabel = "Close presets";
-  closeButton.textContent = "\u2715";
-  closeButton.addEventListener("click", onClose, listenerOptions);
-
-  const header = document.createElement("header");
-  header.classList.add("panel-header");
-  header.append(title, closeButton);
-  return header;
 }
 
 function createFilterBar(

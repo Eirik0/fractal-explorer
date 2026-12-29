@@ -34,6 +34,7 @@ struct GoldenBinaryFrame {
   pass_index: u32,
   completed_passes: u32,
   enabled_passes: u32,
+  pass_progress: [u8; PASS_COUNT],
   width: u32,
   height: u32,
   viewport_pose: GoldenPose,
@@ -119,6 +120,7 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
       pass_index: case.pass_index,
       completed_passes: case.completed_passes,
       enabled_passes: case.enabled_passes,
+      pass_progress: case.pass_progress,
       viewport_pose: ViewportPose::new(
         Point::new(case.viewport_pose.center_x, case.viewport_pose.center_y),
         case.viewport_pose.scale_inv,
@@ -183,10 +185,55 @@ fn encode_frame_rejects_out_of_bounds_overlay_rect() {
     pass_index: 5,
     completed_passes: 0,
     enabled_passes: 1 << 5,
+    pass_progress: [0_u8; PASS_COUNT],
     viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
     image: Arc::new(SafeImage::new(Size::new(4, 4))),
     workers: Vec::new(),
     splits: vec![OverlayRect::new(0, 5, Rect::new(Point::new(2, 0), Size::new(4, 2)))],
+    completed: Vec::new(),
+    tiles: Vec::new(),
+  };
+  std::hint::black_box(encode_frame(1, &frame));
+}
+
+#[test]
+#[should_panic(expected = "disabled pass must report zero pass_progress")]
+fn encode_frame_rejects_nonzero_progress_on_disabled_pass() {
+  let mut pass_progress = [0_u8; PASS_COUNT];
+  pass_progress[0] = 1;
+  let frame = FrameUpdate {
+    render_id: 1,
+    acknowledged_seq: 1,
+    pass_index: 5,
+    completed_passes: 0,
+    enabled_passes: 1 << 5,
+    pass_progress,
+    viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
+    image: Arc::new(SafeImage::new(Size::new(4, 4))),
+    workers: Vec::new(),
+    splits: Vec::new(),
+    completed: Vec::new(),
+    tiles: Vec::new(),
+  };
+  std::hint::black_box(encode_frame(1, &frame));
+}
+
+#[test]
+#[should_panic(expected = "completed pass must report full pass_progress")]
+fn encode_frame_rejects_incomplete_progress_on_completed_pass() {
+  let mut pass_progress = [0_u8; PASS_COUNT];
+  pass_progress[5] = 254;
+  let frame = FrameUpdate {
+    render_id: 1,
+    acknowledged_seq: 1,
+    pass_index: 5,
+    completed_passes: 1 << 5,
+    enabled_passes: 1 << 5,
+    pass_progress,
+    viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
+    image: Arc::new(SafeImage::new(Size::new(4, 4))),
+    workers: Vec::new(),
+    splits: Vec::new(),
     completed: Vec::new(),
     tiles: Vec::new(),
   };

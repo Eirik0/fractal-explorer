@@ -113,7 +113,6 @@
   padding: 2px;
   margin: -2px;
   overflow-y: auto;
-  scrollbar-gutter: stable;
   overscroll-behavior: contain;
 }
 
@@ -208,6 +207,10 @@
 }
 
 /* Inline Mandelbrot c-Map & Julia Coordinate Inputs */
+.julia-map-control > .setting-label {
+  text-align: center;
+}
+
 .julia-map-frame {
   position: relative;
   width: 100%;

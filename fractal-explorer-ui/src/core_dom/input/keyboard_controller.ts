@@ -7,6 +7,8 @@ import { type RenderTransport } from "../../core_protocol/render_transport.ts";
 import { type Viewport } from "../viewport.ts";
 import {
   CANVAS_NAVIGATION_ACTIONS,
+  DIAGNOSTICS_TOGGLE_KEY_LOWER,
+  DIAGNOSTICS_TOGGLE_KEY_UPPER,
   KEYBOARD_PAN_FRACTION,
   PRESETS_TOGGLE_KEY_LOWER,
   PRESETS_TOGGLE_KEY_UPPER,
@@ -36,6 +38,7 @@ export interface KeyboardControllerOptions {
   readonly isModalOpen?: (() => boolean) | undefined;
   readonly onResetView?: (() => void) | undefined;
   readonly onTogglePresets?: (() => void) | undefined;
+  readonly onToggleDiagnostics?: (() => void) | undefined;
   readonly onToggleShortcuts?: (() => void) | undefined;
 }
 
@@ -58,25 +61,12 @@ export function initializeKeyboardController(
 
   const isModalOpen = options?.isModalOpen;
   const onResetView = options?.onResetView;
-  const onTogglePresets = options?.onTogglePresets;
-  const onToggleShortcuts = options?.onToggleShortcuts;
 
   globalThis.addEventListener(
     "keydown",
     (event: KeyboardEvent) => {
       const info = extractShortcutEventInfo(event, isModalOpen?.() ?? false);
-      if (isShortcutsToggleEvent(info)) {
-        if (onToggleShortcuts) {
-          event.preventDefault();
-          onToggleShortcuts();
-        }
-        return;
-      }
-      if (isPresetsToggleEvent(info)) {
-        if (onTogglePresets) {
-          event.preventDefault();
-          onTogglePresets();
-        }
+      if (handleUiToggleShortcut(event, info, options)) {
         return;
       }
       const command = resolveKeyboardCommand(info, readStage);
@@ -109,6 +99,16 @@ export function isPresetsToggleEvent(info: ShortcutEventInfo): boolean {
   );
 }
 
+export function isDiagnosticsToggleEvent(info: ShortcutEventInfo): boolean {
+  return (
+    (info.key === DIAGNOSTICS_TOGGLE_KEY_LOWER || info.key === DIAGNOSTICS_TOGGLE_KEY_UPPER)
+    && !info.hasModifier
+    && !info.repeat
+    && !info.isModalOpen
+    && !isEditableTarget(info)
+  );
+}
+
 export function resolveKeyboardCommand(
   info: ShortcutEventInfo,
   readStage: () => KeyboardStageMetrics,
@@ -126,6 +126,35 @@ export function resolveKeyboardCommand(
     return info.repeat ? undefined : { type: CLIENT_RESET_VIEW };
   }
   return resolveNavigationTransform(info.key, readStage);
+}
+
+function handleUiToggleShortcut(
+  event: KeyboardEvent,
+  info: ShortcutEventInfo,
+  options: KeyboardControllerOptions | undefined,
+): boolean {
+  if (isShortcutsToggleEvent(info)) {
+    if (options?.onToggleShortcuts) {
+      event.preventDefault();
+      options.onToggleShortcuts();
+    }
+    return true;
+  }
+  if (isPresetsToggleEvent(info)) {
+    if (options?.onTogglePresets) {
+      event.preventDefault();
+      options.onTogglePresets();
+    }
+    return true;
+  }
+  if (isDiagnosticsToggleEvent(info)) {
+    if (options?.onToggleDiagnostics) {
+      event.preventDefault();
+      options.onToggleDiagnostics();
+    }
+    return true;
+  }
+  return false;
 }
 
 function dispatchKeyboardCommand(

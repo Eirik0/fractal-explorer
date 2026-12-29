@@ -89,6 +89,7 @@ function makeDecodedFrame(
     passIndex: 5,
     completedPasses: 32,
     enabledPasses: 32,
+    passProgress: [0, 0, 0, 0, 0, 255, 0, 0, 0, 0, 0, 0],
     width: 4,
     height: 4,
     viewportPose: { centerX: 0, centerY: 0, scaleInv: 1, rotation: 0 },

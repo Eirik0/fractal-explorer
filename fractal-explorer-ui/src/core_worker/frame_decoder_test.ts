@@ -4,9 +4,11 @@ import { describe, it } from "node:test";
 
 import * as fc from "fast-check";
 
+import { PASS_COUNT } from "../core_protocol/protocol_api.ts";
 import {
   ACTIVE_WORKER_WORDS,
   FRAME_HEADER_WORDS,
+  FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
   OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
@@ -16,6 +18,7 @@ import {
   EMPTY_WORDS,
   OVERLAY_RECT_OFFSET,
   decodeFrame,
+  decodeFrameHeader,
   encodeFrameAck,
   isFrameSettled,
   readTelemetryWord,
@@ -39,6 +42,7 @@ interface GoldenBinaryFrame {
   readonly passIndex: number;
   readonly completedPasses: number;
   readonly enabledPasses: number;
+  readonly passProgress: readonly number[];
   readonly width: number;
   readonly height: number;
   readonly viewportPose: {
@@ -60,13 +64,67 @@ const GOLDEN_BINARY_FRAMES_URL = new URL(
   import.meta.url,
 );
 
-function buildTestFrameBuffer(params: {
+function writeTestPassProgress(
+  words: Uint32Array,
+  completedPasses: number,
+  explicitProgress: readonly number[] | undefined,
+): void {
+  const progress =
+    explicitProgress
+    ?? Array.from({ length: PASS_COUNT }, (_, index) =>
+      (completedPasses & (1 << index)) !== 0 ? 255 : 0,
+    );
+  for (let wordIndex = 0; wordIndex < 3; wordIndex += 1) {
+    const base = wordIndex * 4;
+    const b0 = progress[base] ?? 0;
+    const b1 = progress[base + 1] ?? 0;
+    const b2 = progress[base + 2] ?? 0;
+    const b3 = progress[base + 3] ?? 0;
+    words[FRAME_PASS_PROGRESS_OFFSET_WORDS + wordIndex] =
+      (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+  }
+}
+
+function writeTestTiles(
+  words: Uint32Array,
+  startOffset: number,
+  tiles: readonly GoldenTile[],
+): void {
+  let offset = startOffset;
+  for (const tile of tiles) {
+    words.set([tile.x, tile.y, tile.width, tile.height], offset);
+    offset += TILE_HEADER_WORDS;
+    words.set(tile.pixels, offset);
+    offset += tile.pixels.length;
+  }
+}
+
+function buildTestFrameBuffer({
+  frameSeq,
+  renderId,
+  acknowledgedSeq,
+  passIndex,
+  completedPasses = 0,
+  enabledPasses = 0x1ff,
+  passProgress,
+  width,
+  height,
+  centerX,
+  centerY,
+  scaleInv,
+  rotation = 0,
+  workers = [],
+  splits = [],
+  completed = [],
+  tiles = [],
+}: {
   readonly frameSeq: number;
   readonly renderId: number;
   readonly acknowledgedSeq: number;
   readonly passIndex: number;
   readonly completedPasses?: number;
   readonly enabledPasses?: number;
+  readonly passProgress?: readonly number[];
   readonly width: number;
   readonly height: number;
   readonly centerX: number;
@@ -78,28 +136,20 @@ function buildTestFrameBuffer(params: {
   readonly completed?: readonly number[];
   readonly tiles?: readonly GoldenTile[];
 }): ArrayBuffer {
-  const workers = params.workers ?? [];
-  const splits = params.splits ?? [];
-  const completed = params.completed ?? [];
-  const tiles = params.tiles ?? [];
-  let tileWords = 0;
-  for (const tile of tiles) {
-    tileWords += TILE_HEADER_WORDS + tile.pixels.length;
-  }
-
+  const tileWords = tiles.reduce((sum, tile) => sum + TILE_HEADER_WORDS + tile.pixels.length, 0);
   const words = new Uint32Array(
     FRAME_HEADER_WORDS + workers.length + splits.length + completed.length + tileWords,
   );
   words.set(
     [
-      params.frameSeq,
-      params.renderId,
-      params.acknowledgedSeq,
-      params.passIndex,
-      params.completedPasses ?? 0,
-      params.enabledPasses ?? 0x1ff,
-      params.width,
-      params.height,
+      frameSeq,
+      renderId,
+      acknowledgedSeq,
+      passIndex,
+      completedPasses,
+      enabledPasses,
+      width,
+      height,
       workers.length / ACTIVE_WORKER_WORDS,
       splits.length / OVERLAY_RECT_WORDS,
       completed.length / OVERLAY_RECT_WORDS,
@@ -109,10 +159,11 @@ function buildTestFrameBuffer(params: {
   );
 
   const poseView = new DataView(words.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32);
-  poseView.setFloat64(0, params.centerX, true);
-  poseView.setFloat64(8, params.centerY, true);
-  poseView.setFloat64(16, params.scaleInv, true);
-  poseView.setFloat64(24, params.rotation ?? 0, true);
+  poseView.setFloat64(0, centerX, true);
+  poseView.setFloat64(8, centerY, true);
+  poseView.setFloat64(16, scaleInv, true);
+  poseView.setFloat64(24, rotation, true);
+  writeTestPassProgress(words, completedPasses, passProgress);
 
   let offset = FRAME_HEADER_WORDS;
   words.set(workers, offset);
@@ -121,13 +172,7 @@ function buildTestFrameBuffer(params: {
   offset += splits.length;
   words.set(completed, offset);
   offset += completed.length;
-
-  for (const tile of tiles) {
-    words.set([tile.x, tile.y, tile.width, tile.height], offset);
-    offset += TILE_HEADER_WORDS;
-    words.set(tile.pixels, offset);
-    offset += tile.pixels.length;
-  }
+  writeTestTiles(words, offset, tiles);
 
   return words.buffer;
 }
@@ -149,6 +194,7 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       assert.equal(decoded.passIndex, testCase.passIndex, testCase.name);
       assert.equal(decoded.completedPasses, testCase.completedPasses, testCase.name);
       assert.equal(decoded.enabledPasses, testCase.enabledPasses, testCase.name);
+      assert.deepEqual(decoded.passProgress, testCase.passProgress, testCase.name);
       assert.equal(decoded.width, testCase.width, testCase.name);
       assert.equal(decoded.height, testCase.height, testCase.name);
       assert.equal(
@@ -247,6 +293,71 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         }),
       ),
     );
+    assert.throws(() =>
+      decodeFrame(
+        buildTestFrameBuffer({
+          frameSeq: 1,
+          renderId: 1,
+          acknowledgedSeq: 1,
+          passIndex: 5,
+          completedPasses: 0,
+          enabledPasses: 1 << 5,
+          passProgress: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          width: 4,
+          height: 4,
+          centerX: 0,
+          centerY: 0,
+          scaleInv: 1,
+        }),
+      ),
+    );
+    assert.throws(() =>
+      decodeFrame(
+        buildTestFrameBuffer({
+          frameSeq: 1,
+          renderId: 1,
+          acknowledgedSeq: 1,
+          passIndex: 5,
+          completedPasses: 1 << 5,
+          enabledPasses: 1 << 5,
+          passProgress: [0, 0, 0, 0, 0, 254, 0, 0, 0, 0, 0, 0],
+          width: 4,
+          height: 4,
+          centerX: 0,
+          centerY: 0,
+          scaleInv: 1,
+        }),
+      ),
+    );
+    const shiftedWords = new Uint32Array(FRAME_HEADER_WORDS + 4);
+    const sampleWords = new Uint32Array(
+      buildTestFrameBuffer({
+        frameSeq: 5,
+        renderId: 2,
+        acknowledgedSeq: 3,
+        passIndex: 5,
+        completedPasses: 0b1_1111,
+        enabledPasses: 0b11_1111,
+        passProgress: [255, 255, 255, 255, 255, 99, 0, 0, 0, 0, 0, 0],
+        width: 8,
+        height: 6,
+        centerX: -0.5,
+        centerY: 0.25,
+        scaleInv: 0.125,
+        rotation: 0.5,
+      }),
+    );
+    shiftedWords.set(sampleWords, 4);
+    const shiftedHeader = decodeFrameHeader(shiftedWords, 4);
+    assert.equal(shiftedHeader.frameSeq, 5);
+    assert.equal(shiftedHeader.passIndex, 5);
+    assert.deepEqual(shiftedHeader.passProgress, [255, 255, 255, 255, 255, 99, 0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(shiftedHeader.viewportPose, {
+      centerX: -0.5,
+      centerY: 0.25,
+      scaleInv: 0.125,
+      rotation: 0.5,
+    });
     assert.throws(() => encodeFrameAck(-1));
     assert.throws(() => encodeFrameAck(0x1_0000_0000));
   });
@@ -306,6 +417,10 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       acknowledgedSeq: u32Arbitrary,
       passIndex: fc.integer({ min: 0, max: 11 }),
       enabledPasses: fc.integer({ min: 1, max: 0x0fff }),
+      passProgressRaw: fc.array(fc.integer({ min: 0, max: 255 }), {
+        minLength: PASS_COUNT,
+        maxLength: PASS_COUNT,
+      }),
       width: fc.integer({ min: 4, max: 16 }),
       height: fc.integer({ min: 4, max: 16 }),
       centerX: fc.double({ min: -100, max: 100, noNaN: true }),
@@ -351,6 +466,12 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         }
 
         const completedPasses = spec.enabledPasses & ((1 << spec.passIndex) - 1);
+        const passProgress = spec.passProgressRaw.map((value, index) => {
+          const bit = 1 << index;
+          if ((spec.enabledPasses & bit) === 0) return 0;
+          if ((completedPasses & bit) !== 0) return 255;
+          return value;
+        });
         const buffer = buildTestFrameBuffer({
           frameSeq: spec.frameSeq,
           renderId: spec.renderId,
@@ -358,6 +479,7 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           passIndex: spec.passIndex,
           completedPasses,
           enabledPasses: spec.enabledPasses,
+          passProgress,
           width: spec.width,
           height: spec.height,
           centerX: spec.centerX,
@@ -377,6 +499,7 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         assert.equal(decoded.passIndex, spec.passIndex);
         assert.equal(decoded.completedPasses, completedPasses);
         assert.equal(decoded.enabledPasses, spec.enabledPasses);
+        assert.deepEqual(decoded.passProgress, passProgress);
         assert.equal(Object.is(decoded.viewportPose.centerX, spec.centerX), true);
         assert.equal(Object.is(decoded.viewportPose.centerY, spec.centerY), true);
         assert.equal(Object.is(decoded.viewportPose.scaleInv, spec.scaleInv), true);

@@ -1,12 +1,10 @@
-import { mountExplorerUi } from "../core_dom/explorer_ui.ts";
-import { createActionStatusPill } from "../core_dom/status_pill_dom.ts";
+import { createExplorerHudShell } from "../core_dom/hud_shell.ts";
 import { getDevicePixelRatio, getInitialCanvasSize } from "../core_dom/viewport.ts";
-import { createWakeLockController } from "../core_dom/wake_lock.ts";
 import { AppStateStore, createInitialAppState } from "../core_protocol/app_state.ts";
 import { assert } from "../core_protocol/assert.ts";
 import { WORKER_INIT, type WorkerMessage } from "../core_worker/worker_api.ts";
 import { createWorkerRenderTransport } from "../core_worker/worker_render_transport.ts";
-import { parseWorkerRenderActivity, readServerMessage } from "../core_worker/worker_transport.ts";
+import { isWorkerRenderStatus, readServerMessage } from "../core_worker/worker_transport.ts";
 import {
   ServerConnectionController,
   createReconnectMessage,
@@ -17,11 +15,7 @@ import {
 const viewportStage = document.querySelector<HTMLDivElement>("#viewport-stage");
 const fractalCanvas = document.querySelector<HTMLCanvasElement>("#fractal-canvas");
 const overlayCanvas = document.querySelector<HTMLCanvasElement>("#overlay-canvas");
-const settingsPane = document.querySelector<HTMLDivElement>("#settings-pane");
-assert(
-  viewportStage && fractalCanvas && overlayCanvas && settingsPane,
-  "Required canvas elements not found",
-);
+assert(viewportStage && fractalCanvas && overlayCanvas, "Required canvas elements not found");
 
 const initialPixelRatio = getDevicePixelRatio();
 const { width: initialWidth, height: initialHeight } = getInitialCanvasSize(initialPixelRatio);
@@ -35,13 +29,13 @@ const offscreenOverlay = overlayCanvas.transferControlToOffscreen();
 
 const worker = new Worker(new URL("workers/client.ts", import.meta.url), { type: "module" });
 const transport = createWorkerRenderTransport(worker);
-const wakeLock = createWakeLockController();
 let store: AppStateStore | undefined = undefined;
 
-const connectionPill = createActionStatusPill(() => {
-  connectionController.handleActionClick();
+const hudShell = createExplorerHudShell({
+  onActionClick: () => {
+    connectionController.handleActionClick();
+  },
 });
-settingsPane.before(connectionPill.element);
 
 const connectionController = new ServerConnectionController({
   postReconnect: force => {
@@ -54,13 +48,12 @@ const connectionController = new ServerConnectionController({
   cancelTimeout: id => {
     globalThis.clearTimeout(id);
   },
-  pill: connectionPill,
+  notice: hudShell.actionNotice,
 });
 
 worker.addEventListener("message", (event: MessageEvent<unknown>) => {
-  const activityMessage = parseWorkerRenderActivity(event.data);
-  if (activityMessage) {
-    wakeLock.setActive(activityMessage.active);
+  if (isWorkerRenderStatus(event.data)) {
+    hudShell.setRenderStatus(event.data);
     return;
   }
   const statusMessage = parseConnectionStatus(event.data);
@@ -72,7 +65,12 @@ worker.addEventListener("message", (event: MessageEvent<unknown>) => {
   connectionController.handleConnected();
   if (store === undefined) {
     store = new AppStateStore(createInitialAppState(message));
-    mountExplorerUi({ store, transport, viewportStage, presets: message.presets });
+    hudShell.mountExplorer({
+      store,
+      transport,
+      viewportStage,
+      presets: message.presets,
+    });
     return;
   }
   store.applyServerInit(message);

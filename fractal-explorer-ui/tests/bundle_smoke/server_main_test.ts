@@ -12,6 +12,7 @@ import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
   WORKER_INIT,
+  WORKER_RENDER_STATUS,
   type WorkerIndicatorSettings,
 } from "../../src/core_worker/worker_api.ts";
 import {
@@ -32,11 +33,110 @@ function assertInitialTabAccessibility(documentRoot: FakeElement): void {
   assert.equal(generalTab.tabIndex, -1);
 }
 
+interface ScheduledTimer {
+  readonly id: number;
+  readonly delayMs: number;
+  readonly callback: () => void;
+  canceled: boolean;
+}
+
+function requireById(byId: ReadonlyMap<string, FakeElement>, id: string): FakeElement {
+  const element = byId.get(id);
+  assert.ok(element, `Expected element #${id}`);
+  return element;
+}
+
+function assertStatusBarAndDiagnosticsSmoke(
+  documentRoot: FakeElement,
+  diagnosticsButton: FakeElement,
+  worker: FakeWorker,
+  sampleInit: ServerInit,
+  timers: readonly ScheduledTimer[],
+): void {
+  const statusBar = documentRoot.querySelector("#status-bar");
+  const statusNotice = documentRoot.querySelector(".status-bar-notice");
+  const diagnosticsPanel = documentRoot.querySelector("#diagnostics-panel");
+  assert.ok(statusBar && statusNotice && diagnosticsPanel);
+  assert.equal(statusNotice.classList.has("hidden"), true);
+  assert.equal(diagnosticsPanel.classList.has("hidden"), true);
+  worker.emitMessage({ type: SERVER_CONNECTION_STATUS, status: CONNECTION_SUPERSEDED });
+  assert.equal(statusBar.classList.has("hidden"), false);
+  assert.equal(statusNotice.classList.has("hidden"), false);
+  worker.emitMessage(sampleInit);
+  assert.equal(statusNotice.classList.has("hidden"), true);
+
+  worker.emitMessage({
+    type: WORKER_RENDER_STATUS,
+    progress: {
+      phase: "progress",
+      active: false,
+      passIndex: 5,
+      completedPasses: 0b11_1111,
+      enabledPasses: 0b11_1111,
+      passProgress: [255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0],
+    },
+    viewport: {
+      pose: {
+        centerX: -0.6,
+        centerY: 0,
+        scaleInv: 3.1 / 1_000,
+        rotation: 0,
+      },
+      width: 1_000,
+      height: 1_000,
+    },
+  });
+  const meter = statusBar.querySelector(".status-bar-meter");
+  const percent = statusBar.querySelector(".status-bar-percent");
+  assert.ok(meter && percent);
+  assert.equal(statusBar.querySelectorAll(".status-bar-tier").length, 6);
+  assert.equal(meter.classList.has("auto-hidden"), false);
+  assert.equal(percent.textContent, "");
+  assert.equal(percent.classList.has("hidden"), true);
+
+  // Settle-hold timer fires and hides the standalone progress bar cleanly.
+  const settleTimer = timers.at(-1);
+  assert.ok(settleTimer);
+  assert.equal(settleTimer.delayMs, 600);
+  assert.equal(settleTimer.canceled, false);
+  settleTimer.callback();
+  assert.equal(meter.classList.has("auto-hidden"), true);
+
+  // Opening Diagnostics reveals complex Center, Scale, Angle, Resolution, and per-pass badges.
+  diagnosticsButton.dispatch("click");
+  assert.equal(diagnosticsPanel.classList.has("hidden"), false);
+  assert.equal(diagnosticsButton.classList.has("active"), true);
+  assert.equal(
+    diagnosticsPanel.querySelector(".diagnostics-center")?.textContent,
+    "-0.600 + 0.000i",
+  );
+  assert.equal(diagnosticsPanel.querySelector(".diagnostics-scale")?.textContent, "3.10");
+  assert.equal(diagnosticsPanel.querySelector(".diagnostics-rotation")?.textContent, "0.0°");
+  assert.equal(
+    diagnosticsPanel.querySelector(".diagnostics-resolution")?.textContent,
+    "1000 × 1000",
+  );
+  assert.equal(
+    diagnosticsPanel.querySelector(".diagnostics-render-status")?.textContent,
+    "Ready at 1x",
+  );
+  const passNodes = diagnosticsPanel.querySelectorAll(".diagnostics-pass");
+  assert.equal(passNodes.length, 6);
+  assert.equal(
+    passNodes.every(node => node.style.getPropertyValue("--pass-progress") === "100.0%"),
+    true,
+  );
+  diagnosticsButton.dispatch("click");
+  assert.equal(diagnosticsPanel.classList.has("hidden"), true);
+  assert.equal(diagnosticsButton.classList.has("active"), false);
+}
+
 void describe("Oxc production server main smoke tests", () => {
   void it("executes the Oxc-minified main bundle with real booleans and idempotent SERVER_INIT reconciliation", async () => {
     const { documentRoot, byId } = buildMinimalDom();
     const documentElement = new FakeElement("html");
     const workers: FakeWorker[] = [];
+    const timers: ScheduledTimer[] = [];
     const fakeDocument = {
       body: documentRoot,
       documentElement,
@@ -49,6 +149,9 @@ void describe("Oxc production server main smoke tests", () => {
       querySelectorAll: (selector: string): FakeElement[] =>
         documentRoot.querySelectorAll(selector),
     };
+    Object.defineProperty(fakeDocument, "createElementNS", {
+      value: (_namespace: string, tag: string): FakeElement => new FakeElement(tag),
+    });
 
     class CapturingWorker extends FakeWorker {
       constructor() {
@@ -66,6 +169,21 @@ void describe("Oxc production server main smoke tests", () => {
         ["innerWidth", 800],
         ["innerHeight", 600],
         [
+          "setTimeout",
+          (callback: () => void, delayMs = 0): number => {
+            const id = timers.length + 1;
+            timers.push({ id, delayMs, callback, canceled: false });
+            return id;
+          },
+        ],
+        [
+          "clearTimeout",
+          (id: number): void => {
+            const entry = timers.find(item => item.id === id);
+            if (entry) entry.canceled = true;
+          },
+        ],
+        [
           "addEventListener",
           (): void => {
             // No-op in minimal window shim.
@@ -73,7 +191,8 @@ void describe("Oxc production server main smoke tests", () => {
         ],
         [
           "matchMedia",
-          (): { addEventListener: () => void } => ({
+          (): { readonly matches: boolean; addEventListener: () => void } => ({
+            matches: false,
             addEventListener: (): void => {
               // No-op in minimal matchMedia shim.
             },
@@ -94,17 +213,24 @@ void describe("Oxc production server main smoke tests", () => {
         const sampleInit = createSampleServerInit();
         worker.emitMessage(sampleInit);
 
-        const fractalSettings = byId.get("fractal-settings");
-        const overlaySettings = byId.get("overlay-settings");
-        const presetsButton = byId.get("presets-button");
-        const resetButton = byId.get("reset-view-button");
-        const helpButton = byId.get("help-button");
-        assert.ok(fractalSettings && overlaySettings && presetsButton && resetButton && helpButton);
+        const fractalSettings = requireById(byId, "fractal-settings");
+        const fractalParameters = requireById(byId, "fractal-parameters");
+        const overlayLiveSettings = requireById(byId, "overlay-live-settings");
+        const presetsButton = requireById(byId, "presets-button");
+        const diagnosticsButton = requireById(byId, "diagnostics-button");
+        const resetButton = requireById(byId, "reset-view-button");
+        const helpButton = requireById(byId, "help-button");
 
         const controlsAfterFirstInit = fractalSettings.children.length;
+        const parametersAfterFirstInit = fractalParameters.children.length;
         const messagesAfterFirstInit = worker.postedMessages.length;
         assert.ok(controlsAfterFirstInit > 0);
-        assert.equal(documentElement.style.getPropertyValue("--color-bg-opacity"), "80%");
+        assert.ok(parametersAfterFirstInit > 0);
+        assert.equal(fractalParameters.classList.has("hidden"), true);
+        assert.equal(documentElement.style.getPropertyValue("--color-bg-opacity"), "50%");
+        assert.equal(documentElement.style.getPropertyValue("--panel-blur"), "4px");
+        assert.equal(documentElement.style.getPropertyValue("--panel-text-shadow-opacity"), "80%");
+        assert.equal(documentElement.style.getPropertyValue("--panel-border-opacity"), "20%");
         assertInitialTabAccessibility(documentRoot);
 
         // A second SERVER_INIT must reconcile updated server state idempotently without duplicating DOM or echoing messages.
@@ -118,14 +244,16 @@ void describe("Oxc production server main smoke tests", () => {
         };
         worker.emitMessage(updatedInit);
         assert.equal(fractalSettings.children.length, controlsAfterFirstInit);
+        assert.equal(fractalParameters.children.length, parametersAfterFirstInit);
+        assert.equal(fractalParameters.classList.has("hidden"), false);
         assert.equal(worker.postedMessages.length, messagesAfterFirstInit);
         const fractalSelect = fractalSettings.querySelector("select");
         assert.ok(fractalSelect);
         assert.equal(fractalSelect.value, FRACTAL_JULIA);
 
-        // Toggle an overlay checkbox to verify Oxc did not rewrite booleans to integers (1/0).
-        const checkboxes = overlaySettings.querySelectorAll("input");
-        const renderIndicatorCheckbox = checkboxes[1];
+        // Toggle Worker Cursors checkbox to verify Oxc did not rewrite booleans to integers (1/0).
+        const checkboxes = overlayLiveSettings.querySelectorAll("input");
+        const renderIndicatorCheckbox = checkboxes[0];
         assert.ok(renderIndicatorCheckbox);
         renderIndicatorCheckbox.checked = true;
         renderIndicatorCheckbox.dispatch("change");
@@ -148,15 +276,15 @@ void describe("Oxc production server main smoke tests", () => {
         worker.emitMessage(sampleInit);
         assert.equal(renderIndicatorCheckbox.checked, true);
         assert.equal(fractalSelect.value, FRACTAL_MANDELBROT);
+        assert.equal(fractalParameters.classList.has("hidden"), true);
 
-        // Connection status pill reveals on tab takeover and hides cleanly on reconnect ServerInit.
-        const statusPill = documentRoot.querySelector(".status-pill");
-        assert.ok(statusPill);
-        assert.equal(statusPill.classList.has("hidden"), true);
-        worker.emitMessage({ type: SERVER_CONNECTION_STATUS, status: CONNECTION_SUPERSEDED });
-        assert.equal(statusPill.classList.has("hidden"), false);
-        worker.emitMessage(sampleInit);
-        assert.equal(statusPill.classList.has("hidden"), true);
+        assertStatusBarAndDiagnosticsSmoke(
+          documentRoot,
+          diagnosticsButton,
+          worker,
+          sampleInit,
+          timers,
+        );
 
         const shortcutsDialog = documentRoot.querySelector("#shortcuts-dialog");
         assert.ok(shortcutsDialog);
@@ -200,9 +328,8 @@ void describe("Oxc production server main smoke tests", () => {
           },
         });
 
-        const presetsCloseButton = presetsPanel.querySelector(".panel-close");
-        assert.ok(presetsCloseButton);
-        presetsCloseButton.dispatch("click");
+        assert.equal(presetsPanel.querySelector(".panel-close"), undefined);
+        presetsButton.dispatch("click");
         assert.equal(presetsPanel.classList.has("hidden"), true);
 
         resetButton.dispatch("click");

@@ -1,9 +1,5 @@
 import { type ServerMessage } from "../core_protocol/protocol_api.ts";
-import {
-  WORKER_RENDER_ACTIVITY,
-  type WorkerMessage,
-  type WorkerRenderActivity,
-} from "./worker_api.ts";
+import { WORKER_RENDER_STATUS, type WorkerMessage, type WorkerRenderStatus } from "./worker_api.ts";
 
 export function parseServerMessage(raw: string): ServerMessage {
   const parsed: unknown = JSON.parse(raw);
@@ -21,14 +17,9 @@ export function readWorkerMessage(event: MessageEvent<unknown>): WorkerMessage {
   return event.data as WorkerMessage;
 }
 
-export function parseWorkerRenderActivity(data: unknown): WorkerRenderActivity | undefined {
-  if (typeof data !== "object" || !data || !("type" in data)) {
-    return undefined;
+export function isWorkerRenderStatus(data: unknown): data is WorkerRenderStatus {
+  if (typeof data !== "object" || !data) {
+    return false;
   }
-  if (data.type !== WORKER_RENDER_ACTIVITY || !("active" in data)) {
-    return undefined;
-  }
-  return typeof data.active === "boolean"
-    ? { type: WORKER_RENDER_ACTIVITY, active: data.active }
-    : undefined;
+  return "type" in data && data.type === WORKER_RENDER_STATUS;
 }

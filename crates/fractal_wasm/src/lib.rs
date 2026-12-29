@@ -196,7 +196,7 @@ pub extern "C" fn frame_slot_control_ptr() -> usize {
   RUNTIME.get().map_or(0, |runtime| runtime.frame_slot().control_ptr() as usize)
 }
 
-/// Returns the 8-byte-aligned linear-memory offset of `SharedFrameSlot`'s `u32[23]` descriptor
+/// Returns the 8-byte-aligned linear-memory offset of `SharedFrameSlot`'s `u32[28]` descriptor
 /// header (`0` before `initRuntime`).
 #[unsafe(export_name = "frameSlotHeaderPtr")]
 #[must_use]

@@ -1,4 +1,4 @@
-import { type ActionStatusPill } from "../core_dom/status_pill_dom.ts";
+import { type PersistentActionNotice } from "../core_dom/hud/status_alerts_dom.ts";
 import {
   CONNECTION_DISCONNECTED,
   CONNECTION_RECONNECTING,
@@ -19,7 +19,7 @@ export interface ConnectionControllerDeps {
   readonly postVisibility: (visible: boolean) => void;
   readonly scheduleTimeout: (callback: () => void, delayMs: number) => number;
   readonly cancelTimeout: (id: number) => void;
-  readonly pill: ActionStatusPill;
+  readonly notice: PersistentActionNotice;
 }
 
 export class ServerConnectionController {
@@ -64,7 +64,7 @@ export class ServerConnectionController {
     this.#clearBadgeDelay();
     this.#status = undefined;
     this.#badgeVisible = false;
-    this.#deps.pill.hide();
+    this.#deps.notice.hide();
   }
 
   public handleVisibilityChange(visible: boolean): void {
@@ -90,7 +90,7 @@ export class ServerConnectionController {
   #showBadge(text: string, actionLabel: string): void {
     this.#clearBadgeDelay();
     this.#badgeVisible = true;
-    this.#deps.pill.show(text, actionLabel);
+    this.#deps.notice.show(text, actionLabel);
   }
 
   #clearBadgeDelay(): void {

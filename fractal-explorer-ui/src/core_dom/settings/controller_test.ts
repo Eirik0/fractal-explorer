@@ -184,6 +184,7 @@ interface ControllerTestHarness {
   readonly removeColorButton: FakeNode;
   readonly liveOverlayCheckboxes: readonly FakeNode[];
   readonly fadeOverlayCheckboxes: readonly FakeNode[];
+  readonly styleOverlayCheckboxes: readonly FakeNode[];
   readonly overlayColorModeSelect: FakeNode;
   readonly dispose: () => void;
 }
@@ -207,9 +208,14 @@ function buildSettingsPaneFixture(): FakeNode {
   tabsHeader.classList.add("tabs-header");
   const tabConfigs: readonly (readonly [string, string, readonly string[], boolean])[] = [
     ["general-tab-button", "general-tab", ["panel-theme-settings", "display-settings"], false],
-    ["fractal-tab-button", "fractal-tab", ["fractal-settings"], true],
+    ["fractal-tab-button", "fractal-tab", ["fractal-settings", "fractal-parameters"], true],
     ["render-tab-button", "render-tab", ["render-settings"], false],
-    ["overlay-tab-button", "overlay-tab", ["overlay-settings", "overlay-fade-settings"], false],
+    [
+      "overlay-tab-button",
+      "overlay-tab",
+      ["overlay-live-settings", "overlay-fade-settings", "overlay-style-settings"],
+      false,
+    ],
     [
       "colors-tab-button",
       "colors-tab",
@@ -304,16 +310,20 @@ function withControllerHarness(
   const fakeViewport = { setHighDpi: (): void => {} } as unknown as Viewport;
   const commands = new ExplorerCommands(store, transport);
   const dispose = initializeSettingsController(store, transport, fakeViewport, { commands });
-  const overlaySection = root.querySelector("#overlay-settings");
+  const liveOverlaySection = root.querySelector("#overlay-live-settings");
   const fadeSection = root.querySelector("#overlay-fade-settings");
-  assert.ok(overlaySection && fadeSection);
-  const liveOverlayCheckboxes = overlaySection
+  const styleSection = root.querySelector("#overlay-style-settings");
+  assert.ok(liveOverlaySection && fadeSection && styleSection);
+  const liveOverlayCheckboxes = liveOverlaySection
     .findAllByTag("input")
     .filter(input => input.type === "checkbox");
   const fadeOverlayCheckboxes = fadeSection
     .findAllByTag("input")
     .filter(input => input.type === "checkbox");
-  const overlayColorModeSelect = overlaySection.findAllByTag("select")[0];
+  const styleOverlayCheckboxes = styleSection
+    .findAllByTag("input")
+    .filter(input => input.type === "checkbox");
+  const overlayColorModeSelect = styleSection.findAllByTag("select")[0];
   const paletteOverview = root.querySelector("#palette-overview");
   assert.ok(overlayColorModeSelect && paletteOverview);
   const removeColorButton = paletteOverview
@@ -331,6 +341,7 @@ function withControllerHarness(
       removeColorButton,
       liveOverlayCheckboxes,
       fadeOverlayCheckboxes,
+      styleOverlayCheckboxes,
       overlayColorModeSelect,
       dispose,
     });
@@ -351,7 +362,7 @@ function withControllerHarness(
 }
 
 void describe("initializeSettingsController reduced-motion and overlay fade sync", () => {
-  void it("groups fade-dependent overlays in #overlay-fade-settings, keeps Color Mode always enabled, and clamps fade under reduced motion", () => {
+  void it("groups overlays into Live Workers, Motion & Events, and Style, keeps Color Mode enabled, and clamps fade under reduced motion", () => {
     withControllerHarness(
       true,
       ({
@@ -359,35 +370,45 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
         emittedIndicators,
         liveOverlayCheckboxes,
         fadeOverlayCheckboxes,
+        styleOverlayCheckboxes,
         overlayColorModeSelect,
       }) => {
         assert.equal(store.getSnapshot().indicators.fadeDurationMs, 0);
         assert.equal(emittedIndicators.length, 1);
         assert.equal(emittedIndicators[0]?.fadeDurationMs, 0);
 
-        // #overlay-settings hosts highContrast, renderIndicator, and activeRegions;
-        // #overlay-fade-settings hosts cursorTrails, splitIndicator, and completionIndicator.
+        // #overlay-live-settings hosts renderIndicator and activeRegions;
+        // #overlay-fade-settings hosts cursorTrails, splitIndicator, and completionIndicator;
+        // #overlay-style-settings hosts Color Mode (default By Thread) and High Contrast.
         assert.deepEqual(
           liveOverlayCheckboxes.map(box => box.disabled),
-          [false, false, false],
+          [false, false],
         );
         assert.deepEqual(
           fadeOverlayCheckboxes.map(box => box.disabled),
           [true, true, true],
         );
+        assert.deepEqual(
+          styleOverlayCheckboxes.map(box => box.disabled),
+          [false],
+        );
         // High Contrast and all 5 overlay toggles start off by default, while Color Mode stays enabled.
         assert.deepEqual(
           liveOverlayCheckboxes.map(box => box.checked),
-          [false, false, false],
+          [false, false],
         );
         assert.deepEqual(
           fadeOverlayCheckboxes.map(box => box.checked),
           [false, false, false],
         );
+        assert.deepEqual(
+          styleOverlayCheckboxes.map(box => box.checked),
+          [false],
+        );
         assert.equal(overlayColorModeSelect.disabled, false);
 
         // Toggling High Contrast updates store state while fade toggles remain disabled at 0 ms.
-        const highContrastBox = liveOverlayCheckboxes[0];
+        const highContrastBox = styleOverlayCheckboxes[0];
         assert.ok(highContrastBox);
         highContrastBox.checked = true;
         highContrastBox.dispatch("change");
@@ -429,7 +450,7 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
         assert.equal(emittedIndicators.length, 0);
         assert.deepEqual(
           liveOverlayCheckboxes.map(box => box.disabled),
-          [false, false, false],
+          [false, false],
         );
         assert.deepEqual(
           fadeOverlayCheckboxes.map(box => box.disabled),
@@ -442,7 +463,7 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
         assert.equal(emittedIndicators.at(-1)?.fadeDurationMs, 0);
         assert.deepEqual(
           liveOverlayCheckboxes.map(box => box.disabled),
-          [false, false, false],
+          [false, false],
         );
         assert.deepEqual(
           fadeOverlayCheckboxes.map(box => box.disabled),
@@ -488,27 +509,38 @@ void describe("initializeSettingsController reduced-motion and overlay fade sync
       assert.equal(removeColorButton.disabled, true);
 
       const fractalSection = settingsPane.querySelector("#fractal-settings");
-      assert.ok(fractalSection);
+      const fractalParameters = settingsPane.querySelector("#fractal-parameters");
+      assert.ok(fractalSection && fractalParameters);
+      assert.equal(fractalSection.findAllByTag("select").length, 1);
+      assert.equal(fractalSection.findAllByTag("input").length, 0);
+      assert.equal(fractalParameters.classList.has("hidden"), true);
       const panelThemeSection = settingsPane.querySelector("#panel-theme-settings");
       assert.ok(panelThemeSection);
-      const [opacityNumber, opacityRange] = panelThemeSection
+      const panelSliderInputs = panelThemeSection
         .findAllByTag("input")
         .filter(input => input.type === "number" || input.type === "range");
-      assert.ok(opacityNumber && opacityRange);
-      assert.equal(opacityNumber.min, "50");
-      assert.equal(opacityNumber.max, "100");
-      assert.equal(opacityNumber.value, "80");
-      assert.equal(opacityRange.min, "50");
-      assert.equal(opacityRange.max, "100");
-      assert.equal(opacityRange.value, "80");
-      const fractalInputs = fractalSection.findAllByTag("input");
+      assert.equal(panelSliderInputs.length, 8);
+      assert.deepEqual(
+        panelSliderInputs.map(input => [input.min, input.max, input.value]),
+        [
+          ["0", "100", "50"],
+          ["0", "100", "50"],
+          ["0", "16", "4"],
+          ["0", "16", "4"],
+          ["0", "100", "80"],
+          ["0", "100", "80"],
+          ["0", "100", "20"],
+          ["0", "100", "20"],
+        ],
+      );
+      const fractalInputs = fractalParameters.findAllByTag("input");
       assert.equal(fractalInputs.filter(input => input.type === "range").length, 0);
       assert.equal(
         fractalInputs.filter(input => input.type === "text" && input.inputMode === "decimal")
           .length,
         2,
       );
-      const mapImages = fractalSection.findAllByTag("img");
+      const mapImages = fractalParameters.findAllByTag("img");
       assert.equal(mapImages.length, 1);
       assert.match(mapImages[0]?.attributes.get("src") ?? "", /mandelbrot_map\.png$/u);
     });

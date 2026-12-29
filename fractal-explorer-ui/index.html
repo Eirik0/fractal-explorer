@@ -71,6 +71,28 @@
         </button>
         <button
           class="ui-interactive"
+          id="diagnostics-button"
+          type="button"
+          title="Diagnostics (D)"
+          aria-controls="diagnostics-panel"
+          aria-expanded="false"
+          aria-label="Diagnostics"
+        >
+          <svg
+            class="hud-icon"
+            aria-hidden="true"
+            fill="none"
+            stroke="currentColor"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+          >
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
+          </svg>
+        </button>
+        <button
+          class="ui-interactive"
           id="reset-view-button"
           type="button"
           title="Reset View (R / Home)"
@@ -187,6 +209,9 @@
           <fieldset class="settings-group" id="fractal-settings">
             <legend>Fractal</legend>
           </fieldset>
+          <fieldset class="settings-group hidden" id="fractal-parameters">
+            <legend>Parameters</legend>
+          </fieldset>
         </div>
         <div
           class="tab-content hidden"
@@ -204,11 +229,14 @@
           role="tabpanel"
           aria-labelledby="overlay-tab-button"
         >
-          <fieldset class="settings-group" id="overlay-settings">
-            <legend>Overlays</legend>
+          <fieldset class="settings-group" id="overlay-live-settings">
+            <legend>Live Workers</legend>
           </fieldset>
           <fieldset class="settings-group" id="overlay-fade-settings">
-            <legend>Fading Overlays</legend>
+            <legend>Motion &amp; Events</legend>
+          </fieldset>
+          <fieldset class="settings-group" id="overlay-style-settings">
+            <legend>Style</legend>
           </fieldset>
         </div>
         <div

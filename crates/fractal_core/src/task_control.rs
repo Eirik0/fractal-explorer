@@ -68,12 +68,12 @@ impl TaskControl {
   #[must_use]
   #[inline]
   pub fn samples_remaining(&self) -> u64 {
-    self.samples_remaining.load(Ordering::Relaxed)
+    self.samples_remaining.load(Ordering::Acquire)
   }
 
   #[inline]
   pub fn set_samples_remaining(&self, remaining: u64) {
-    self.samples_remaining.store(remaining, Ordering::Relaxed);
+    self.samples_remaining.store(remaining, Ordering::Release);
   }
 
   #[must_use]

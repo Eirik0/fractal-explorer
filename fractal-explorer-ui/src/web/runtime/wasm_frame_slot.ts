@@ -4,7 +4,11 @@ import {
   OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
 } from "../../core_worker/frame_api.ts";
-import { EMPTY_WORDS, type FrameSettlementState } from "../../core_worker/frame_decoder.ts";
+import {
+  type DecodedFrameHeader,
+  EMPTY_WORDS,
+  decodeFrameHeader,
+} from "../../core_worker/frame_decoder.ts";
 import { type FramePresenter } from "../../core_worker/frame_presenter.ts";
 import {
   FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
@@ -41,7 +45,7 @@ export class WasmFrameSlot {
     this.#notifyDoorbell = notifyDoorbell;
   }
 
-  public consumeInto(presenter: FramePresenter): FrameSettlementState | undefined {
+  public consumeInto(presenter: FramePresenter): DecodedFrameHeader | undefined {
     const control = this.#views.u32();
     const stateIndex = this.#controlWord + FRAME_SLOT_CONTROL_STATE_INDEX;
     if (
@@ -67,20 +71,10 @@ export class WasmFrameSlot {
     this.#notifyDoorbell();
   }
 
-  #blitActiveSlot(presenter: FramePresenter): FrameSettlementState {
+  #blitActiveSlot(presenter: FramePresenter): DecodedFrameHeader | undefined {
     const u32 = this.#views.u32();
     const headerWord = this.#headerWord;
-    const frameSeq = readWord(u32, headerWord);
-    const renderId = readWord(u32, headerWord + 1);
-    const acknowledgedSeq = readWord(u32, headerWord + 2);
-    const completedPasses = readWord(u32, headerWord + 4);
-    const enabledPasses = readWord(u32, headerWord + 5);
-    const width = readWord(u32, headerWord + 6);
-    const height = readWord(u32, headerWord + 7);
-    const workerCount = readWord(u32, headerWord + 8);
-    const splitCount = readWord(u32, headerWord + 9);
-    const completedCount = readWord(u32, headerWord + 10);
-    const tileCount = readWord(u32, headerWord + 11);
+    const header = decodeFrameHeader(u32, headerWord);
     const pixelsByteOffset = readWord(u32, headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD);
     const stridePixels = readWord(u32, headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD);
     const workersByteOffset = readWord(u32, headerWord + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD);
@@ -90,32 +84,39 @@ export class WasmFrameSlot {
     const workers = copyOptionalSlice(
       u32,
       workersByteOffset >>> 2,
-      workerCount * ACTIVE_WORKER_WORDS,
+      header.workerCount * ACTIVE_WORKER_WORDS,
     );
-    const splits = copyOptionalSlice(u32, splitsByteOffset >>> 2, splitCount * OVERLAY_RECT_WORDS);
+    const splits = copyOptionalSlice(
+      u32,
+      splitsByteOffset >>> 2,
+      header.splitCount * OVERLAY_RECT_WORDS,
+    );
     const completed = copyOptionalSlice(
       u32,
       completedByteOffset >>> 2,
-      completedCount * OVERLAY_RECT_WORDS,
+      header.completedCount * OVERLAY_RECT_WORDS,
     );
-    const tiles = u32.subarray(this.#tilesWord, this.#tilesWord + tileCount * TILE_HEADER_WORDS);
+    const tiles = u32.subarray(
+      this.#tilesWord,
+      this.#tilesWord + header.tileCount * TILE_HEADER_WORDS,
+    );
 
-    presenter.applyStridedFrame({
-      frameSeq,
-      renderId,
-      width,
-      height,
+    const applied = presenter.applyStridedFrame({
+      frameSeq: header.frameSeq,
+      renderId: header.renderId,
+      width: header.width,
+      height: header.height,
       pixels: u32,
       pixelsWordOffset: pixelsByteOffset >>> 2,
       stridePixels,
       tiles,
-      tileCount,
+      tileCount: header.tileCount,
       workers,
       splits,
       completed,
     });
 
-    return { acknowledgedSeq, completedPasses, enabledPasses };
+    return applied ? header : undefined;
   }
 }
 

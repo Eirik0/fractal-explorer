@@ -2,7 +2,7 @@ import { type ServerInit } from "../../core_protocol/protocol_api.ts";
 import {
   type WorkerInit,
   type WorkerMessage,
-  type WorkerRenderActivity,
+  type WorkerRenderStatus,
 } from "../../core_worker/worker_api.ts";
 
 export const WEB_WORKER_BOOT = 10;
@@ -79,7 +79,7 @@ export interface WebSpawnComputeWorkersMessage {
 export type PresenterOutgoingMessage =
   | WebHostReadyMessage
   | WebSpawnComputeWorkersMessage
-  | WorkerRenderActivity;
+  | WorkerRenderStatus;
 
 export type PresenterIncomingMessage =
   | Exclude<WorkerMessage, WorkerInit>

@@ -17,6 +17,43 @@ export interface OverlayResize {
   readonly pixelRatio: number;
 }
 
+export interface ViewportPose {
+  readonly centerX: number;
+  readonly centerY: number;
+  readonly scaleInv: number;
+  readonly rotation: number;
+}
+
+export interface ViewportTelemetry {
+  readonly pose: ViewportPose;
+  readonly width: number;
+  readonly height: number;
+}
+
+export type RenderProgressState =
+  | {
+      readonly phase: "empty";
+      readonly active: boolean;
+    }
+  | {
+      readonly phase: "restarting";
+      readonly active: boolean;
+      readonly enabledPasses: number;
+    }
+  | {
+      readonly phase: "progress";
+      readonly active: boolean;
+      readonly passIndex: number;
+      readonly completedPasses: number;
+      readonly enabledPasses: number;
+      readonly passProgress: readonly number[];
+    };
+
+export interface RenderStatusSnapshot {
+  readonly progress: RenderProgressState;
+  readonly viewport?: ViewportTelemetry | undefined;
+}
+
 export interface IndicatorSettings {
   readonly highContrast: boolean;
   readonly renderIndicator: boolean;

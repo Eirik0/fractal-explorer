@@ -21,12 +21,13 @@ frame words stay aligned.
    - **Generated Rust <-> TS contracts (`src/core_protocol/protocol_api.ts`,
      `src/core_worker/frame_api.ts`, `src/web/runtime/wasm_abi_api.ts`):** Never hand-edit generated
      `*_api.ts` files (`linguist-generated=true`). Define `#[serde]` DTOs and `pub const` bounds in
-     `crates/fractal_engine/src/render/{config,pass}.rs`, `crates/fractal_state/src/wire.rs`,
-     `crates/fractal_state/src/frame_codec.rs`, or `crates/fractal_wasm/src/abi.rs` (or project
-     scalar `project.toml` keys via `manifest_constants`, such as `[wasm]` memory/stack sizes) in
-     `project.toml` `[[contracts]]` and run `just fix-contracts` (or `just fix`); `tarski check`
-     enforces zero-drift parity, and `ts-pure-api-contract` (`"contract"` mode) enforces `100%`
-     runtime-free deep-`readonly` types and primitive-literal `UPPER_CASE` constants.
+     `crates/fractal_core/src/safe_image.rs`, `crates/fractal_engine/src/render/{config,pass}.rs`,
+     `crates/fractal_state/src/{wire,frame_codec}.rs`, or `crates/fractal_wasm/src/abi.rs` (or
+     project scalar `project.toml` keys via `manifest_constants`, such as `[wasm]` memory/stack
+     sizes) in `project.toml` `[[contracts]]` and run `just fix-contracts` (or `just fix`);
+     `tarski check` enforces zero-drift parity, and `ts-pure-api-contract` (`"contract"` mode)
+     enforces `100%` runtime-free deep-`readonly` types and primitive-literal `UPPER_CASE`
+     constants.
    - **Wasm FFI entrypoint alignment:** Export Rust Wasm FFI entrypoints with
      `#[unsafe(export_name = "strictCamelCase")]` and type callable `WebAssembly.Instance.exports`
      or transport interfaces (`RenderTransport`, Wasm bridges) in non-`*_api.ts` transport modules
@@ -34,12 +35,16 @@ frame words stay aligned.
    - **Worker-only messages (`src/core_worker/worker_api.ts`):** Tag main-to-worker envelopes with
      compact integer discriminants (`0..3`: `WORKER_INIT = 0`, `WORKER_OVERLAY_RESIZE = 1`,
      `WORKER_INDICATOR_SETTINGS = 2`, `WORKER_CLIENT_MESSAGE = 3` wrapping
-     `{ readonly payload: ClientEnvelope }`; and shared worker-to-main `WORKER_RENDER_ACTIVITY = 4`
-     decoded via `parseWorkerRenderActivity` in `core_worker/worker_transport.ts`; never use a
-     TypeScript `enum`), keeping `OffscreenCanvas` transfer types strictly out of pure `ESNext`
-     `core_protocol/`. For worker-only messages, add to `src/core_worker/worker_api.ts` (and
-     `core_protocol/transport_api.ts` + `render_transport.ts` if dispatched by `core_dom/`) **only**
-     (omit Steps 3–4).
+     `{ readonly payload: ClientEnvelope }`; and shared worker-to-main `WORKER_RENDER_STATUS = 4`
+     carrying state-change-throttled `RenderStatusSnapshot` payloads (orthogonal
+     `RenderProgressState` union `"empty"` / `"restarting"` / `"progress"` + optional
+     `ViewportTelemetry`) tracked by `WorkerRenderStatusTracker` in
+     `core_worker/render_status_tracker.ts` (consuming shared `FrameStatusHeader` from
+     `core_worker/frame_decoder.ts`) and narrowed via `isWorkerRenderStatus` in
+     `core_worker/worker_transport.ts`; never use a TypeScript `enum`), keeping `OffscreenCanvas`
+     transfer types strictly out of pure `ESNext` `core_protocol/`. For worker-only messages, add to
+     `src/core_worker/worker_api.ts` (and `core_protocol/transport_api.ts` + `render_transport.ts`
+     if dispatched by `core_dom/`) **only** (omit Steps 3–4).
    - **Client-to-server & server-to-client messages (`ClientEnvelope` / `ClientMessage` /
      `ServerMessage`):** Add the struct variant (`#[serde(rename = "...")]`, plus
      `rename_all = "camelCase"` for multi-word fields; `ClientEnvelope { seq, command }` carries the
@@ -135,40 +140,45 @@ frame words stay aligned.
      `2 GiB -> 1 GiB -> 512 MiB -> 256 MiB` ladder), `LinearMemoryViews` refreshing typed arrays
      after `memory.grow`, `WasmFrameSlot` (`src/web/runtime/wasm_frame_slot.ts`) driving direct
      zero-staging `FramePresenter.applyStridedFrame` dirty-tile blits
-     (`FRAME_SLOT_READY -> FRAME_SLOT_READING -> FRAME_SLOT_EMPTY`) paired with uncapped reusable
-     `Vec<AtomicU32>` telemetry slices exposed via `FRAME_SLOT_HEADER_WORDS` (`25`) dynamic byte
-     offsets (`FRAME_SLOT_{WORKERS,SPLITS,COMPLETED}_BYTE_OFFSET_WORD`), and Vite-emitted root
-     `./sw.js` (`src/web/workers/sw.ts`).
+     (`FRAME_SLOT_READY -> FRAME_SLOT_READING -> FRAME_SLOT_EMPTY`, reusing `decodeFrameHeader` from
+     `core_worker/frame_decoder.ts`) paired with uncapped reusable `Vec<AtomicU32>` telemetry slices
+     exposed via `FRAME_SLOT_HEADER_WORDS` (`28`) dynamic byte offsets
+     (`FRAME_SLOT_{WORKERS,SPLITS,COMPLETED}_BYTE_OFFSET_WORD`), and Vite-emitted root `./sw.js`
+     (`src/web/workers/sw.ts`).
 
 ## Modifying the Binary Frame Stream (`frame_codec.rs` <-> `frame_decoder.ts`)
 
 1. **Server packing, dirty tiles, & word-stride constants (`crates/fractal_core/src/safe_image.rs`,
    `crates/fractal_state/src/frame_codec.rs`, & `crates/fractal_engine/src/render/frame.rs`):**
-   - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`20`),
-     `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`), `ACTIVE_WORKER_WORDS` (`8`),
-     `OVERLAY_RECT_WORDS` (`5`), `NO_CURSOR_COORD` (`4_294_967_295`), `TILE_HEADER_WORDS` (`4`), and
-     `FRAME_ACK_WORDS` (`1`) as `pub const` in `fractal_state::frame_codec` (emitted to
-     `src/core_worker/frame_api.ts`), packing `(pass_index << 16) | worker_id` via
-     `pack_worker_pass`.
-   - Pack the 80-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
+   - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`23`),
+     `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`),
+     `FRAME_PASS_PROGRESS_OFFSET_WORDS` (`20`, byte offset `80`), `PASS_PROGRESS_WORDS` (`3`),
+     `ACTIVE_WORKER_WORDS` (`8`), `OVERLAY_RECT_WORDS` (`5`), `NO_CURSOR_COORD` (`4_294_967_295`),
+     `TILE_HEADER_WORDS` (`4`), and `FRAME_ACK_WORDS` (`1`) as `pub const` in
+     `fractal_state::frame_codec` (emitted to `src/core_worker/frame_api.ts`), packing
+     `(pass_index << 16) | worker_id` via `pack_worker_pass` and the shared 23-word header via
+     `encode_frame_header_words` across both `encode_frame_into` and `SharedFrameSlot::publish`.
+   - Pack the 92-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
      `pass_index`, `completed_passes`, `enabled_passes`, `width`, `height`, `worker_count`,
      `split_count`, `completed_count`, `tile_count` followed by `f64[4]`
-     `[center_x, center_y, scale_inv, rotation]`), variable uncapped overlay telemetry
-     (`...workers`, `...splits`, `...completed`), and modified `64x64` dirty tiles
-     (`[x, y, width, height]` + row-major RGBA `u32` words whose `<= 1 KiB` bitmask is drained under
-     `Mutex<SharedFrameState>` via `FrameCursor::poll` and whose pixels are streamed lock-free
-     outside the mutex in a single pass via `SafeImage::copy_rect_le_bytes`) using `encode_frame` /
-     `encode_frame_into`, paired with 4-byte binary `FrameAck` (`encode_frame_ack` /
-     `decode_frame_ack`).
+     `[center_x, center_y, scale_inv, rotation]` and `u32[3]` packed 12-pass sample-coverage bytes
+     computed off the pixel hot path in single-pass `FrameCursor::poll` hoisted behind the
+     coarse-pass gate), variable uncapped overlay telemetry (`...workers`, `...splits`,
+     `...completed`), and modified `64x64` dirty tiles (`[x, y, width, height]` + row-major RGBA
+     `u32` words whose `<= 1 KiB` bitmask is drained under `Mutex<SharedFrameState>` via
+     `FrameCursor::poll` and whose pixels are streamed lock-free outside the mutex in a single pass
+     via `SafeImage::copy_rect_le_bytes`) using `encode_frame` / `encode_frame_into`, paired with
+     4-byte binary `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
    - Update `crates/fractal_state/src/binary-frames.golden.json` and unit tests in
      `crates/fractal_state/src/frame_codec_test.rs` (plus `.github/ci.toml` `check-tests-ui` `paths`
      if golden fixture paths change).
 2. **Client unpacking & `rAF` dirty-rect presentation
    (`fractal-explorer-ui/src/core_worker/{frame_decoder,frame_presenter}.ts`):**
    - Import word-stride constants from `./frame_api.ts` and preserve fail-fast `assert(...)` layout
-     and tile-bounds invariants in `decodeFrame` (`workers`, `splits`, and `completed` reuse
-     `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty; each dirty tile's
-     `pixels` uses zero-copy `.subarray(...)`), paired with `encodeFrameAck(frameSeq)`.
+     and tile-bounds invariants in shared `decodeFrameHeader` and `decodeFrame` (`workers`,
+     `splits`, and `completed` reuse `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when
+     non-empty; each dirty tile's `pixels` uses zero-copy `.subarray(...)`), paired with
+     `encodeFrameAck(frameSeq)`.
    - Keep `FramePresenter` (`src/core_worker/frame_presenter.ts`) as a direct single-surface
      presenter (`BYTES_PER_GOVERNED_PIXEL = 32`, zero extra backing canvases) merging sparse dirty
      tiles into horizontal `putImageData` strips (falling back to a single bounding-box upload at
@@ -211,9 +221,13 @@ frame words stay aligned.
 3. **Frontend state, presets, & controls (`crates/fractal_state/src/presets.rs`,
    `src/core_protocol/app_state.ts`, & `src/core_dom/`):**
    - Import the generated `FRACTAL_*` discriminant from `core_protocol/protocol_api.ts` and update
-     `AppStateStore` (`app_state.ts`, including exhaustive `setFractal`), `mountFractalSettings`
-     (`core_dom/settings/fractal.ts`), and `core_dom/hud/preset_gallery_dom.ts` (`FAMILY_LABELS`,
-     `FILTER_OPTIONS`, and exhaustive `resolvePresetThumbnailUrl`).
+     `AppStateStore` (`app_state.ts`, including exhaustive `setFractal`),
+     `core_protocol/explorer_commands.ts` (`FRACTAL_FAMILY_LABELS`), `mountFractalSettings`
+     (`core_dom/settings/fractal.ts`), and `core_dom/hud/preset_gallery_dom.ts` (`FILTER_OPTIONS`
+     and exhaustive `resolvePresetThumbnailUrl`). The Diagnostics panel's `Scale` readout in
+     `core_dom/hud/render_status_format.ts` and `DiagnosticsPanelDom` requires zero per-fractal
+     frontend wiring because it formats the geometric complex-plane span directly from
+     `ViewportTelemetry` / `ViewportPose.scaleInv`.
    - Keep `crates/fractal_state/src/presets.rs` strictly geometric (`const PRESETS: &[Preset]` with
      compile-time `snake_case` ID, uniqueness, finiteness, and `span >= f64::MIN_POSITIVE` checks,
      paired with 4K `CartesianSpace::from_view` parity tests in `presets_test.rs`) and regenerate

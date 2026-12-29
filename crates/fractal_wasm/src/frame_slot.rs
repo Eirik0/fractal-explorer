@@ -8,15 +8,15 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 use std::time::Duration;
 
-use fractal_core::{SafeImage, ViewportPose};
+use fractal_core::SafeImage;
 use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect};
 use fractal_state::frame_codec::{
   ACTIVE_WORKER_WORDS,
   FRAME_HEADER_WORDS,
-  FRAME_POSE_OFFSET_WORDS,
   OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
   encode_active_worker_words,
+  encode_frame_header_words,
   encode_overlay_rect_words,
 };
 
@@ -174,6 +174,7 @@ impl SharedFrameSlot {
 
     let image_size = frame.image.size();
     let pixels_byte_offset = linear_slice_byte_offset(frame.image.as_atomic_slice());
+    let header_words = encode_frame_header_words(frame_seq, &frame);
 
     for (chunk, tile) in self.tiles.as_chunks::<TILE_HEADER_WORDS>().0.iter().zip(&frame.tiles) {
       chunk[0].store(tile.origin.x, Ordering::Relaxed);
@@ -181,12 +182,6 @@ impl SharedFrameSlot {
       chunk[2].store(tile.size.width, Ordering::Relaxed);
       chunk[3].store(tile.size.height, Ordering::Relaxed);
     }
-
-    let worker_count = u32::try_from(frame.workers.len()).expect("worker count fits in u32");
-    let split_count = u32::try_from(frame.splits.len()).expect("split count fits in u32");
-    let completed_count =
-      u32::try_from(frame.completed.len()).expect("completed count fits in u32");
-    let tile_count = u32::try_from(frame.tiles.len()).expect("tile count fits in u32");
 
     let (workers_byte_offset, splits_byte_offset, completed_byte_offset) = {
       let mut buffers = self.buffers.lock().expect("slot buffers mutex not poisoned");
@@ -199,19 +194,9 @@ impl SharedFrameSlot {
     };
 
     let header = &self.header.0;
-    header[0].store(frame_seq, Ordering::Relaxed);
-    header[1].store(frame.render_id, Ordering::Relaxed);
-    header[2].store(frame.acknowledged_seq, Ordering::Relaxed);
-    header[3].store(frame.pass_index, Ordering::Relaxed);
-    header[4].store(frame.completed_passes, Ordering::Relaxed);
-    header[5].store(frame.enabled_passes, Ordering::Relaxed);
-    header[6].store(image_size.width, Ordering::Relaxed);
-    header[7].store(image_size.height, Ordering::Relaxed);
-    header[8].store(worker_count, Ordering::Relaxed);
-    header[9].store(split_count, Ordering::Relaxed);
-    header[10].store(completed_count, Ordering::Relaxed);
-    header[11].store(tile_count, Ordering::Relaxed);
-    write_pose_words(&header[FRAME_POSE_OFFSET_WORDS..FRAME_HEADER_WORDS], frame.viewport_pose);
+    for (slot, word) in header[..FRAME_HEADER_WORDS].iter().zip(header_words) {
+      slot.store(word, Ordering::Relaxed);
+    }
     header[FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD].store(pixels_byte_offset, Ordering::Relaxed);
     header[FRAME_SLOT_STRIDE_PIXELS_WORD].store(image_size.width, Ordering::Relaxed);
     header[FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD].store(workers_byte_offset, Ordering::Relaxed);
@@ -289,22 +274,6 @@ fn linear_slice_byte_offset(slice: &[AtomicU32]) -> u32 {
 
 fn alloc_atomic_words(len: usize) -> Box<[AtomicU32]> {
   (0..len).map(|_| AtomicU32::new(0)).collect::<Vec<_>>().into_boxed_slice()
-}
-
-fn write_pose_words(words: &[AtomicU32], pose: ViewportPose) {
-  write_f64_pair(&words[0..2], pose.center.x);
-  write_f64_pair(&words[2..4], pose.center.y);
-  write_f64_pair(&words[4..6], pose.scale_inv);
-  write_f64_pair(&words[6..8], pose.rotation);
-}
-
-fn write_f64_pair(words: &[AtomicU32], value: f64) {
-  let bits = value.to_bits();
-  #[expect(clippy::cast_possible_truncation, reason = "extracting low 32 bits of IEEE-754 u64")]
-  let low = bits as u32;
-  let high = (bits >> 32) as u32;
-  words[0].store(low, Ordering::Relaxed);
-  words[1].store(high, Ordering::Relaxed);
 }
 
 #[cfg(test)]

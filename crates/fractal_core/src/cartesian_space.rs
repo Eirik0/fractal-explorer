@@ -418,6 +418,9 @@ impl CartesianSpace {
     }
     let width = f64::from(self.image_size.width);
     let height = f64::from(self.image_size.height);
+    if !(self.scale_inv * (width * height).sqrt()).is_finite() {
+      return false;
+    }
     if !self.is_rotated() {
       let mut max_coord = 0.0_f64;
       for coord in [self.origin.x, self.origin.y, self.transform_x(width), self.transform_y(height)]

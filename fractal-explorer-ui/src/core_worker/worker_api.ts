@@ -1,11 +1,15 @@
 import { type ClientEnvelope } from "../core_protocol/protocol_api.ts";
-import { type IndicatorSettings, type OverlayResize } from "../core_protocol/transport_api.ts";
+import {
+  type IndicatorSettings,
+  type OverlayResize,
+  type RenderStatusSnapshot,
+} from "../core_protocol/transport_api.ts";
 
 export const WORKER_INIT = 0;
 export const WORKER_OVERLAY_RESIZE = 1;
 export const WORKER_INDICATOR_SETTINGS = 2;
 export const WORKER_CLIENT_MESSAGE = 3;
-export const WORKER_RENDER_ACTIVITY = 4;
+export const WORKER_RENDER_STATUS = 4;
 
 export interface WorkerInit {
   readonly type: typeof WORKER_INIT;
@@ -27,9 +31,8 @@ export interface WorkerClientEnvelope {
   readonly payload: ClientEnvelope;
 }
 
-export interface WorkerRenderActivity {
-  readonly type: typeof WORKER_RENDER_ACTIVITY;
-  readonly active: boolean;
+export interface WorkerRenderStatus extends RenderStatusSnapshot {
+  readonly type: typeof WORKER_RENDER_STATUS;
 }
 
 export type WorkerMessage =

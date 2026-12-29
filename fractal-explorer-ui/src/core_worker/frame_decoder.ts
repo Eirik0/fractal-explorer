@@ -1,10 +1,14 @@
 import { assert } from "../core_protocol/assert.ts";
+import { PASS_COUNT } from "../core_protocol/protocol_api.ts";
+import { type ViewportPose } from "../core_protocol/transport_api.ts";
 import {
   ACTIVE_WORKER_WORDS,
   FRAME_ACK_WORDS,
   FRAME_HEADER_WORDS,
+  FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
   OVERLAY_RECT_WORDS,
+  PASS_PROGRESS_WORDS,
   TILE_HEADER_WORDS,
 } from "./frame_api.ts";
 
@@ -12,6 +16,7 @@ const POSE_WORD_COUNT = 8;
 const POSE_BYTE_LENGTH = 4 * Float64Array.BYTES_PER_ELEMENT;
 const FRAME_ACK_BYTE_LENGTH = FRAME_ACK_WORDS * Uint32Array.BYTES_PER_ELEMENT;
 const MAX_U32 = 0xffff_ffff;
+const FULL_PASS_PROGRESS = 255;
 
 export const ACTIVE_WORKER_OFFSET: {
   readonly packed: 0;
@@ -50,13 +55,6 @@ export const OVERLAY_RECT_OFFSET: {
 export const EMPTY_WORDS: Uint32Array = new Uint32Array(0);
 const EMPTY_TILES: readonly DecodedTile[] = [];
 
-export interface ViewportPose {
-  readonly centerX: number;
-  readonly centerY: number;
-  readonly scaleInv: number;
-  readonly rotation: number;
-}
-
 export interface DecodedTile {
   readonly x: number;
   readonly y: number;
@@ -78,12 +76,25 @@ export interface FrameSettlementState {
   readonly enabledPasses: number;
 }
 
-export interface DecodedFrame extends FrameTelemetry, FrameSettlementState {
-  readonly frameSeq: number;
+export interface FrameStatusHeader extends FrameSettlementState {
   readonly passIndex: number;
+  readonly passProgress: readonly number[];
   readonly width: number;
   readonly height: number;
   readonly viewportPose: ViewportPose;
+}
+
+export interface DecodedFrameHeader extends FrameStatusHeader {
+  readonly frameSeq: number;
+  readonly renderId: number;
+  readonly workerCount: number;
+  readonly splitCount: number;
+  readonly completedCount: number;
+  readonly tileCount: number;
+}
+
+export interface DecodedFrame extends FrameTelemetry, FrameStatusHeader {
+  readonly frameSeq: number;
   readonly tiles: readonly DecodedTile[];
 }
 
@@ -93,33 +104,66 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     "Frame buffer must be 4-byte aligned",
   );
   const words = new Uint32Array(data);
-  assert(words.length >= FRAME_HEADER_WORDS, "Frame buffer shorter than header");
+  const header = decodeFrameHeader(words, 0);
 
-  const frameSeq = readTelemetryWord(words, 0);
-  const renderId = readTelemetryWord(words, 1);
-  const acknowledgedSeq = readTelemetryWord(words, 2);
-  const passIndex = readTelemetryWord(words, 3);
-  const completedPasses = readTelemetryWord(words, 4);
-  const enabledPasses = readTelemetryWord(words, 5);
-  const width = readTelemetryWord(words, 6);
-  const height = readTelemetryWord(words, 7);
-  const workerCount = readTelemetryWord(words, 8);
-  const splitCount = readTelemetryWord(words, 9);
-  const completedCount = readTelemetryWord(words, 10);
-  const tileCount = readTelemetryWord(words, 11);
+  const splitOffset = FRAME_HEADER_WORDS + header.workerCount * ACTIVE_WORKER_WORDS;
+  const completedOffset = splitOffset + header.splitCount * OVERLAY_RECT_WORDS;
+  const tileOffset = completedOffset + header.completedCount * OVERLAY_RECT_WORDS;
+  assert(tileOffset <= words.length, "Frame telemetry exceeds payload length");
+
+  const tiles = decodeTiles(words, tileOffset, header.tileCount, header.width, header.height);
+
+  return {
+    frameSeq: header.frameSeq,
+    renderId: header.renderId,
+    acknowledgedSeq: header.acknowledgedSeq,
+    passIndex: header.passIndex,
+    completedPasses: header.completedPasses,
+    enabledPasses: header.enabledPasses,
+    passProgress: header.passProgress,
+    width: header.width,
+    height: header.height,
+    viewportPose: header.viewportPose,
+    workers: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
+    splits: sliceWords(words, splitOffset, completedOffset),
+    completed: sliceWords(words, completedOffset, tileOffset),
+    tiles,
+  };
+}
+
+export function decodeFrameHeader(words: Uint32Array, wordOffset = 0): DecodedFrameHeader {
+  assert(
+    Number.isInteger(wordOffset)
+      && wordOffset >= 0
+      && wordOffset + FRAME_HEADER_WORDS <= words.length,
+    "Frame buffer shorter than header",
+  );
+
+  const frameSeq = readTelemetryWord(words, wordOffset);
+  const renderId = readTelemetryWord(words, wordOffset + 1);
+  const acknowledgedSeq = readTelemetryWord(words, wordOffset + 2);
+  const passIndex = readTelemetryWord(words, wordOffset + 3);
+  const completedPasses = readTelemetryWord(words, wordOffset + 4);
+  const enabledPasses = readTelemetryWord(words, wordOffset + 5);
+  const width = readTelemetryWord(words, wordOffset + 6);
+  const height = readTelemetryWord(words, wordOffset + 7);
+  const workerCount = readTelemetryWord(words, wordOffset + 8);
+  const splitCount = readTelemetryWord(words, wordOffset + 9);
+  const completedCount = readTelemetryWord(words, wordOffset + 10);
+  const tileCount = readTelemetryWord(words, wordOffset + 11);
   assert(width > 0 && height > 0, "Frame dimensions must be positive");
   assert(
     (completedPasses & ~enabledPasses) === 0,
     "Frame completedPasses must be a subset of enabledPasses",
   );
 
-  const viewportPose = decodeViewportPoseFromWords(words, FRAME_POSE_OFFSET_WORDS);
-  const splitOffset = FRAME_HEADER_WORDS + workerCount * ACTIVE_WORKER_WORDS;
-  const completedOffset = splitOffset + splitCount * OVERLAY_RECT_WORDS;
-  const tileOffset = completedOffset + completedCount * OVERLAY_RECT_WORDS;
-  assert(tileOffset <= words.length, "Frame telemetry exceeds payload length");
-
-  const tiles = decodeTiles(words, tileOffset, tileCount, width, height);
+  const viewportPose = decodeViewportPoseFromWords(words, wordOffset + FRAME_POSE_OFFSET_WORDS);
+  const passProgress = decodePassProgressFromWords(
+    words,
+    wordOffset + FRAME_PASS_PROGRESS_OFFSET_WORDS,
+    completedPasses,
+    enabledPasses,
+  );
 
   return {
     frameSeq,
@@ -128,13 +172,14 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     passIndex,
     completedPasses,
     enabledPasses,
+    passProgress,
     width,
     height,
+    workerCount,
+    splitCount,
+    completedCount,
+    tileCount,
     viewportPose,
-    workers: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
-    splits: sliceWords(words, splitOffset, completedOffset),
-    completed: sliceWords(words, completedOffset, tileOffset),
-    tiles,
   };
 }
 
@@ -183,6 +228,42 @@ function decodeViewportPoseFromWords(words: Uint32Array, wordOffset: number): Vi
     "Frame viewportPose must contain finite coordinates, positive scaleInv, and finite rotation",
   );
   return { centerX, centerY, scaleInv, rotation };
+}
+
+function decodePassProgressFromWords(
+  words: Uint32Array,
+  wordOffset: number,
+  completedPasses: number,
+  enabledPasses: number,
+): readonly number[] {
+  assert(
+    wordOffset + PASS_PROGRESS_WORDS <= words.length,
+    "Frame passProgress word slice out of bounds",
+  );
+  const progress: number[] = [];
+  for (let wordIndex = 0; wordIndex < PASS_PROGRESS_WORDS; wordIndex += 1) {
+    const packed = readTelemetryWord(words, wordOffset + wordIndex);
+    progress.push(
+      packed & 0xff,
+      (packed >>> 8) & 0xff,
+      (packed >>> 16) & 0xff,
+      (packed >>> 24) & 0xff,
+    );
+  }
+  assert(progress.length === PASS_COUNT, "Decoded passProgress length must match PASS_COUNT");
+  for (let passIndex = 0; passIndex < PASS_COUNT; passIndex += 1) {
+    const value = progress[passIndex];
+    const bit = 1 << passIndex;
+    assert(
+      (enabledPasses & bit) !== 0 || value === 0,
+      "Disabled pass must report zero passProgress",
+    );
+    assert(
+      (completedPasses & bit) === 0 || value === FULL_PASS_PROGRESS,
+      "Completed pass must report full passProgress",
+    );
+  }
+  return progress;
 }
 
 function decodeTiles(
