@@ -7,6 +7,7 @@ const GRID_ROWS = 12;
 const CLIP_INSET_RATIO = 0.16;
 const COLOR_BUCKET_SHIFT = 4;
 const MIN_DISTINCT_BUCKETS = 6;
+const PIXEL_DIFF_CHANNEL_THRESHOLD = 10;
 const NON_BLACK_CHANNEL_THRESHOLD = 4;
 
 export interface CompositorSample {
@@ -60,6 +61,38 @@ export function assertNonBlankFractalSample(sample: CompositorSample, label: str
     sample.distinctColorBuckets >= MIN_DISTINCT_BUCKETS,
     `${label}: expected multi-color fractal output, found only ${sample.distinctColorBuckets.toString()} distinct color buckets`,
   );
+}
+
+export function computeChangedSampleRatio(
+  before: CompositorSample,
+  after: CompositorSample,
+): number {
+  assert.equal(
+    before.rgbSamples.length,
+    after.rgbSamples.length,
+    "Compositor samples must have matching lengths",
+  );
+  let changed = 0;
+  for (let offset = 0; offset < before.rgbSamples.length; offset += 3) {
+    if (isSampleRgbDifferent(before.rgbSamples, after.rgbSamples, offset)) {
+      changed += 1;
+    }
+  }
+  return changed / before.sampleCount;
+}
+
+function isSampleRgbDifferent(
+  left: readonly number[],
+  right: readonly number[],
+  offset: number,
+): boolean {
+  for (let channel = 0; channel < 3; channel += 1) {
+    const delta = Math.abs((left[offset + channel] ?? 0) - (right[offset + channel] ?? 0));
+    if (delta >= PIXEL_DIFF_CHANNEL_THRESHOLD) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function summarizeDecodedGrid(raw: RawDecodedGrid): CompositorSample {

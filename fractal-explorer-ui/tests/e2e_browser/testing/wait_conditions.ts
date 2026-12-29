@@ -22,6 +22,63 @@ export async function waitForExplorerBootAndSettle(
   );
 }
 
+export async function waitForExplorerMounted(
+  page: Page,
+  timeoutMs: number = DEFAULT_WAIT_TIMEOUT_MS,
+): Promise<void> {
+  await page.waitForFunction(
+    () =>
+      Boolean(document.querySelector("#presets-panel"))
+      && Boolean(document.querySelector("#diagnostics-panel")),
+    undefined,
+    { timeout: timeoutMs },
+  );
+}
+
+export async function waitForDiagnosticsFieldAndSettle(
+  page: Page,
+  options: {
+    readonly fieldSelector: string;
+    readonly predicate: "changed" | "equals";
+    readonly expectedValue: string;
+    readonly timeoutMs?: number | undefined;
+  },
+): Promise<string> {
+  const timeoutMs = options.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
+  await page.waitForFunction(
+    ({
+      fieldSelector,
+      predicate,
+      expectedValue,
+    }: {
+      readonly fieldSelector: string;
+      readonly predicate: "changed" | "equals";
+      readonly expectedValue: string;
+    }) => {
+      const field = document.querySelector(fieldSelector);
+      const meter = document.querySelector(".status-bar-meter");
+      if (!field || !meter) {
+        return false;
+      }
+      const fieldText = field.textContent.trim();
+      const matched =
+        predicate === "equals"
+          ? fieldText === expectedValue
+          : fieldText.length > 0 && fieldText !== "\u2014" && fieldText !== expectedValue;
+      const valueText = meter.getAttribute("aria-valuetext") ?? "";
+      return matched && valueText.startsWith("Ready") && meter.classList.contains("auto-hidden");
+    },
+    {
+      fieldSelector: options.fieldSelector,
+      predicate: options.predicate,
+      expectedValue: options.expectedValue,
+    },
+    { timeout: timeoutMs },
+  );
+  const text = (await page.locator(options.fieldSelector).textContent()) ?? "";
+  return text.trim();
+}
+
 export async function waitForCrossOriginIsolationReady(
   page: Page,
   timeoutMs: number = DEFAULT_WAIT_TIMEOUT_MS,
