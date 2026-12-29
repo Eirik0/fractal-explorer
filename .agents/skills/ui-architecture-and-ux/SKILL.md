@@ -245,5 +245,9 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
 
 1. Fast iteration: `just check-tarski`, `just check-lint-ts`, `just check-lint-ts-ast`,
    `just check-types-ts`, and `just check-tests-ui`.
-2. Final gate: `just fix` followed by `just check` (verifies Vite 8 Oxc `#private` mangling and
+2. Tier-1 gate: `just fix` followed by `just check` (verifies Vite 8 Oxc `#private` mangling and
    `assert` stripping, `fractal-explorer-ui/tests/bundle_smoke/`, and `embed-assets`).
+3. Tier-2 browser E2E gate: `just check-deep-browser` (or full `just check-deep`) exercises live
+   headless Chromium (`fractal-explorer-ui/tests/e2e_browser/`) across strict-CSP `fractal_server`,
+   COI service-worker threaded Wasm and blocked-SW single-threaded fallback, compositor pixel diffs,
+   desktop/mobile layout & a11y geometry, interactive gestures/shortcuts, and two-tab preemption.

@@ -97,8 +97,9 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   parity across `mise.toml`, `rust-toolchain.toml`, `.github/ci.toml`, and
   `.github/workflows/release.yaml` (including `rust-toolchain.toml` <-> `release.yaml`
   `RUST_STABLE_TOOLCHAIN` lockstep), while `tools/ci/config_test/parity_test.py` additionally
-  enforces 4-OS `mise.lock`, installed tool pins, `actions/cache` SHA parity with
-  `.github/actions/setup-tarski/action.yaml`, and compiled `.github/workflows/cache-warm.yaml`
+  enforces 4-OS `mise.lock`, installed tool pins, `PLAYWRIGHT_VERSION` lockfile parity,
+  `actions/cache` SHA parity across `.github/actions/setup-tarski/action.yaml` and
+  `.github/actions/setup-playwright/action.yaml`, and compiled `.github/workflows/cache-warm.yaml`
   parity.
 - **Binary-only `justfile` & `just --dump` CI parity:** Keep
   `[windows] set shell := ["cmd.exe", "/d", "/c"]` (`just >= 1.57.0`) and restrict every recipe
@@ -124,17 +125,23 @@ cross-OS CI stay strictly synchronized and drop-in portable.
   `x86_64`-only in CI with cached `.cache/miri-sysroot`, leading `cargo +<nightly> miri setup` so
   cache misses self-heal cleanly, and `-D warnings` because `aarch64` NEON is compiled out under
   `cfg(miri)`—re-add `"macos"` to `miri.runners` if `aarch64`/macOS Miri-enabled `unsafe` code is
-  later added) / `check-deep-native` / `check-deep-wasm` (`tier = "deep"` on `[[jobs]]` in
-  `.github/ci.toml`, defaulting to `"check"`, and driven locally via incremental `just check-deep`),
-  isolated Tier-3 diff-scoped `check-mutants` (`crates/**/*.rs`, `--manifest-path Cargo.toml`,
-  parallel `mutants` lane) and `check-mutants-tarski` (`tools/tarski/crates/**/*.rs`,
-  `--manifest-path tools/tarski/Cargo.toml`, `s0-mutants` lane with `needs = ["s0-tarski"]`)
-  (`tier = "mutants"`, `pr_only = true` on `[[lanes]]`, Linux-only PR CI lanes plus unified local
-  `just check-mutants` and scoped `just check-mutants-tarski` invoking `tools/tasks/mutants.py`),
-  `check-embed` scoped to the host server crate, dual-lockfile `check-deny`, and local telemetry
-  `just metrics`), verified via `just --dump --dump-format json` in `tools/ci/generator_test/` and
-  `tools/ci/detect_test/` plus `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`,
-  `docs/proofs/**`, and `docs/style/**`.
+  later added) / `check-deep-native` / `check-deep-wasm` / `check-deep-browser` (ordered after
+  `check-deep-wasm` in local `just check-deep` via same-tier declarative `job_deps`, reusing
+  `release-symbols` Wasm and `cache-wasm-build-std`, building into isolated `target/e2e-web-dist`,
+  and running on an `ubuntu`-only `deep-browser` CI lane via `.github/actions/setup-playwright` with
+  `.cache/ms-playwright` pre-warmed in `cache-warm.yaml` and `PLAYWRIGHT_VERSION` lockfile parity)
+  (`tier = "deep"` on `[[jobs]]` in `.github/ci.toml`, defaulting to `"check"`, and driven locally
+  via incremental `just check-deep` or standalone `just check-deep-browser`), and `check-tests-vsix`
+  (ordered after `check-types-ts` via `job_deps = ["check-types-ts"]`), isolated Tier-3 diff-scoped
+  `check-mutants` (`crates/**/*.rs`, `--manifest-path Cargo.toml`, parallel `mutants` lane) and
+  `check-mutants-tarski` (`tools/tarski/crates/**/*.rs`, `--manifest-path tools/tarski/Cargo.toml`,
+  `s0-mutants` lane with `needs = ["s0-tarski"]`) (`tier = "mutants"`, `pr_only = true` on
+  `[[lanes]]`, Linux-only PR CI lanes plus unified local `just check-mutants` and scoped
+  `just check-mutants-tarski` invoking `tools/tasks/mutants.py`), `check-embed` scoped to the host
+  server crate, dual-lockfile `check-deny`, and local telemetry `just metrics`), verified via
+  `just --dump --dump-format json` in `tools/ci/generator_test/` and `tools/ci/detect_test/` plus
+  `doc-command-parity` across `AGENTS.md`, `README.md`, `.agents/**`, `docs/proofs/**`, and
+  `docs/style/**`.
 - **Isolated Stratum `S0` `tools/tarski` & dual-lockfile `cargo-deny`:** Keep `tools/tarski` in root
   `Cargo.toml` `[workspace].exclude` with its own `Cargo.lock` and `tools/tarski/deny.toml`
   (`multiple-versions = "allow"`), cached in isolation via `Swatinem/rust-cache` `cache-workspaces`
@@ -210,5 +217,5 @@ env vars and isolating unmarked tests from live `REPO_ROOT`/`cwd` unless marked
    targeted leaf recipes `just check-ci`, `just check-tarski`, `just check-lint-toml`,
    `just check-lint-python`, `just check-lint-python-ast`, `just check-types-python`, and
    `just check-tests-python`).
-2. Cold / full gate: `just fix --all` followed by `just check --all` (plus `just check-deep` when
-   modifying Miri or release-oracle CI commands).
+2. Cold / full gate: `just fix --all` followed by `just check --all` (plus `just check-deep` or
+   `just check-deep-browser` when modifying Miri, release-oracle, or E2E browser CI commands).

@@ -123,17 +123,22 @@ isolated, and executed across Rust, TypeScript, and Python.
      `PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"`, `2 s` slow-timeout), and Python `conftest.py`
      strips `GIT_*` environment variables and uses `--no-gpg-sign` on temporary Git commits—never
      mutating global `USERPROFILE` or `LOCALAPPDATA`.
-2. **Tier 2 (`just check-deep`, `< 45 s`):** Compiles the Tier-2 Target-DAG nodes (`check-miri`,
-   `check-deep-native`, and `check-deep-wasm`, supporting `--all`, `--explain`, and `-j N` with
-   content-addressed `.cache/check/` stamps) to run nightly `cargo miri test --lib` over atomic,
-   `+avx2,+fma` SIMD, and `fractal_wasm` shared-memory/cooperative modules, `tarski check-symbols`
-   across baseline non-FMA thin-LTO `[profile.release-symbols]` native host binaries
-   (`fractal_explorer`, `bench_render`; PE `.idata`, ELF, Mach-O) and unstripped
-   `wasm32-unknown-unknown` artifacts (`bench_render.wasm`, `libfractal_engine.rlib`, and parallel
-   dual-target `wasm-threaded` / `wasm-single` `fractal_wasm.wasm`, audited on Ubuntu in CI) to
-   prove `0` software `libm::fma`/`fmaf` linkage, and `release-symbols --features deep-tests`
-   numerical, metamorphic, stateful-trace, and parser-totality oracles. Run locally before
-   committing changes to `crates/`.
+2. **Tier 2 (`just check-deep`):** Compiles the Tier-2 Target-DAG nodes (`check-miri`,
+   `check-deep-native`, `check-deep-wasm`, and `check-deep-browser`, supporting `--all`,
+   `--explain`, and `-j N` with content-addressed `.cache/check/` stamps) to run nightly
+   `cargo miri test --lib` over atomic, `+avx2,+fma` SIMD, and `fractal_wasm`
+   shared-memory/cooperative modules, `tarski check-symbols` across baseline non-FMA thin-LTO
+   `[profile.release-symbols]` native host binaries (`fractal_explorer`, `bench_render`; PE
+   `.idata`, ELF, Mach-O) and unstripped `wasm32-unknown-unknown` artifacts (`bench_render.wasm`,
+   `libfractal_engine.rlib`, and parallel dual-target `wasm-threaded` / `wasm-single`
+   `fractal_wasm.wasm`, audited on Ubuntu in CI) to prove `0` software `libm::fma`/`fmaf` linkage,
+   `release-symbols --features deep-tests` numerical, metamorphic, stateful-trace, and
+   parser-totality oracles, and the deterministic headless browser E2E smoke suite
+   (`just check-deep-browser`, ordered after `check-deep-wasm` locally via generic `job_deps` to
+   reuse `release-symbols` Wasm without races and running on an `ubuntu`-only `deep-browser` CI lane
+   with cached pinned Playwright Chromium, `playwright-core` in root `devDependencies` only,
+   `node --test`, isolated `target/e2e-web-dist`, compositor pixel oracles, and zero fixed-sleep
+   calls). Run locally before committing changes to `crates/` or UI hosts.
 3. **Tier 3 — Diff-Scoped Mutation Audits (`just check-mutants` / `just check-mutants-tarski`):**
    Runs `cargo mutants --in-diff` via `tools/tasks/mutants.py` over changed workspace Rust files
    against `origin/main` (enforcing `cargo-mutants` version parity with `.github/ci.toml` and

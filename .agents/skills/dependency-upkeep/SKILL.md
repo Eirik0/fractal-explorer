@@ -58,16 +58,19 @@ update all four surfaces in lockstep in a single commit (`tarski` `toolchain-par
    when you run `just fix`; `.github/actions/setup-rust/action.yaml` requires an explicit
    `toolchain` input.
 3. **`.github/ci.toml` (+ `just fix`):** Update matching `[toolchains.*.with]` versions (`node`,
-   `python`, `uv`, `just`, `cargo-deny`, `cargo-nextest`) and full 40-char Action commit SHAs with
+   `python`, `uv`, `just`, `cargo-deny`, `cargo-nextest`), `PLAYWRIGHT_VERSION` whenever bumping
+   `playwright-core` in root `package.json` / `package-lock.json` (enforced by
+   `tools/ci/config_test/parity_test.py`), and full 40-char Action commit SHAs with
    `comment = "vX.Y.Z"` (keeping `taiki-e/install-action >= v2.90.19` for Windows `7z` `.zip`
    fallback), then run `just fix` to recompile `.github/workflows/ci.yaml` and
    `.github/workflows/cache-warm.yaml`.
-4. **`.github/workflows/release.yaml` (and `.github/actions/setup-tarski/action.yaml`):** Update
-   `NODE_VERSION`, `PYTHON_VERSION`, `RUST_NIGHTLY_TOOLCHAIN`, `RUST_STABLE_TOOLCHAIN` (matching
+4. **`.github/workflows/release.yaml` (and
+   `.github/actions/setup-{tarski,playwright}/action.yaml`):** Update `NODE_VERSION`,
+   `PYTHON_VERSION`, `RUST_NIGHTLY_TOOLCHAIN`, `RUST_STABLE_TOOLCHAIN` (matching
    `rust-toolchain.toml`, enforced by `tarski` `toolchain-parity`), and any Action 40-char commit
    SHAs + `# vX.Y.Z` comments to match `.github/ci.toml` identically (`actions/cache/{restore,save}`
-   SHAs in `setup-tarski/action.yaml` must stay aligned with `[toolchains.cache-*]` in
-   `.github/ci.toml`, enforced by `tools/ci/config_test/parity_test.py`).
+   SHAs in `setup-tarski/action.yaml` and `setup-playwright/action.yaml` must stay aligned with
+   `[toolchains.cache-*]` in `.github/ci.toml`, enforced by `tools/ci/config_test/parity_test.py`).
 
 ## 3. Pinned `RUST_NIGHTLY_TOOLCHAIN` (`rustfmt` + `miri` + Wasm `-Z build-std`) Verification
 
@@ -108,5 +111,7 @@ Before bumping `nightly-YYYY-MM-DD` (used strictly for nightly `rustfmt` formatt
 1. Refresh lockfiles cleanly: `just install` (`npm ci`, `uv sync --locked`, `cargo-deny fetch db`,
    `cargo fetch --locked` on both root `Cargo.toml` and `tools/tarski/Cargo.toml`).
 2. Regenerate workflows and formatters: `just fix`.
-3. Run full Tier-1 and Tier-2 verification: `just check` (and `just check-deep` whenever Rust
-   toolchains, `Cargo.lock`, or `RUST_NIGHTLY_TOOLCHAIN` changed).
+3. Run full Tier-1 and Tier-2 verification: `just check` (plus `just check-deep` whenever Rust
+   toolchains, `Cargo.lock`, or `RUST_NIGHTLY_TOOLCHAIN` changed, and `just check-deep-browser` or
+   `just check-deep` whenever `playwright-core` / `PLAYWRIGHT_VERSION` or E2E browser/bundler
+   devDependencies in `package-lock.json` changed).
