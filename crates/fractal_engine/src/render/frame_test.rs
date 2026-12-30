@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use fractal_core::Rgb;
 
 use super::*;
@@ -91,7 +93,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   let mut cursor = FrameCursor::default();
 
   assert!(cursor.poll(&mut state, size).is_none());
-  assert!(!state.has_active_render());
+  assert!(!state.can_publish_live_updates(size));
 
   let left = Rect::new(Point::new(0, 0), Size::new(8, 16));
   let right = Rect::new(Point::new(8, 0), Size::new(8, 16));
@@ -109,7 +111,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
     [entry(0, 1, left, &fast_worker), entry(1, 2, right, &slow_worker)],
     vec![split_left, split_right],
   );
-  assert!(state.has_active_render());
+  assert!(state.can_publish_live_updates(size));
   assert!(cursor.poll(&mut state, Size::new(8, 8)).is_none());
 
   let view = image.as_view();
@@ -157,7 +159,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
 
   let completed_right = OverlayRect::new(1, 8, right);
   state.complete_task([], completed_right);
-  assert!(!state.has_active_render());
+  assert!(!state.can_publish_live_updates(size));
   let update = cursor.poll(&mut state, size).expect("final idle frame");
   assert_eq!(update.render_id, 1);
   assert_eq!(update.pass_index, 8);
@@ -172,7 +174,7 @@ fn frame_state_begin_session_clears_unpolled_overlays_mid_render() {
   let left = Rect::new(Point::new(0, 0), Size::new(8, 16));
   let image = Arc::new(SafeImage::new(size));
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
-  let worker = Arc::new(TaskControl::new(500, 5, true));
+  let worker = Arc::new(TaskControl::new(128, 5, true));
   let mut state = FrameState::new();
   state.start_render(
     RenderStart {
@@ -207,7 +209,7 @@ fn frame_watermark_invalidates_when_active_worker_bounds_change_without_dirty_ti
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
-  let worker = Arc::new(TaskControl::new(500, 5, true));
+  let worker = Arc::new(TaskControl::new(128, 5, true));
   let initial_bounds = Rect::new(Point::new(0, 0), size);
   let shrunk_bounds = Rect::new(Point::new(0, 4), Size::new(16, 12));
 
@@ -232,13 +234,43 @@ fn frame_watermark_invalidates_when_active_worker_bounds_change_without_dirty_ti
 }
 
 #[test]
+fn frame_cursor_suppresses_empty_initial_active_frame_without_progress() {
+  let size = Size::new(16, 16);
+  let bounds = Rect::new(Point::new(0, 0), size);
+  let image = Arc::new(SafeImage::new(size));
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
+  let single_pass = PassMask::try_new(1 << 5).unwrap();
+  let mut state = FrameState::new();
+  let mut cursor = FrameCursor::new();
+  let worker = Arc::new(TaskControl::new(256, 5, true));
+
+  state.start_render(
+    render_start(&image, 1, single_pass, pose),
+    [entry(0, 1, bounds, &worker)],
+    Vec::new(),
+  );
+  // Setting only the live cursor without any flushed tiles or completed sample progress must not
+  // burn the 1-in-flight FrameAck credit on an empty initial frame.
+  worker.set_current_pixel(Point::new(0, 0));
+  assert!(cursor.poll(&mut state, size).is_none());
+
+  // Flushing even one dirty pixel unlocks active streaming immediately.
+  let view = image.as_view();
+  let batch = view.dirty_batch();
+  view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &batch);
+  drop(batch);
+  let active_update = cursor.poll(&mut state, size).expect("first dirty tile unlocks streaming");
+  assert_eq!(active_update.tiles, [bounds]);
+}
+
+#[test]
 fn frame_state_idle_ack_reconnect_refresh_and_abort() {
   let size = Size::new(16, 16);
   let image = Arc::new(SafeImage::new(size));
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
-  let worker = Arc::new(TaskControl::new(500, 5, true));
+  let worker = Arc::new(TaskControl::new(128, 5, true));
   let bounds = Rect::new(Point::new(0, 0), size);
   let completed_rect = OverlayRect::new(0, 5, bounds);
   let single_pass = PassMask::try_new(1 << 5).unwrap();
@@ -420,4 +452,59 @@ fn frame_cursor_computes_per_pass_sample_progress_across_concurrent_workers_and_
   expected_idle[5] = u8::MAX;
   expected_idle[6] = u8::MAX;
   assert_eq!(idle.pass_progress, expected_idle);
+}
+
+#[test]
+fn poll_with_wake_arms_only_for_live_matching_size_and_disarms_stale_or_published_polls() {
+  let wakes = Arc::new(AtomicUsize::new(0));
+  let latch = FrameWakeLatch::new({
+    let wakes = Arc::clone(&wakes);
+    move || {
+      wakes.fetch_add(1, Ordering::Relaxed);
+    }
+  });
+  let size = Size::new(16, 16);
+  let passes = PassMask::try_new(1 << 5).expect("1x pass mask");
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0);
+  let mut state = FrameState::new();
+  let mut cursor = FrameCursor::new();
+
+  // Idle state without an image never arms the latch.
+  assert!(cursor.poll_with_wake(&mut state, size, &latch).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 0);
+
+  let image = Arc::new(SafeImage::new(size));
+  let control = Arc::new(TaskControl::new(256, 5, false));
+  state.start_render(
+    RenderStart { image: Arc::clone(&image), acknowledged_seq: 1, passes, viewport_pose: pose },
+    [ActiveWorkerEntry {
+      worker_id: 0,
+      task_id: 1,
+      bounds: Rect::new(Point::new(0, 0), size),
+      control: Arc::clone(&control),
+    }],
+    Vec::new(),
+  );
+
+  // Stale expected_size must disarm instead of arming on a non-matching viewport.
+  assert!(cursor.poll_with_wake(&mut state, Size::new(32, 32), &latch).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 0);
+
+  // Active render with matching size and 0 dirty tiles suppresses publication and leaves latch
+  // armed.
+  assert!(cursor.poll_with_wake(&mut state, size, &latch).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+  // Publishing a dirty frame disarms the latch so triggers do not wake while a frame is in flight.
+  {
+    let view = image.as_view();
+    let batch = view.dirty_batch();
+    view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &batch);
+  }
+  assert!(cursor.poll_with_wake(&mut state, size, &latch).is_some());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 1);
 }

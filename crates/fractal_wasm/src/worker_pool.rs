@@ -6,7 +6,7 @@
 use std::num::NonZeroU32;
 use std::sync::Mutex;
 
-use fractal_engine::render::{RenderResult, RenderTask, WorkerAssignment};
+use fractal_engine::render::{FrameWakeLatch, RenderResult, RenderTask, WorkerAssignment};
 
 use crate::futex::FutexWord;
 
@@ -63,7 +63,12 @@ impl WorkerPool {
     self.slots[worker_id].result.lock().expect("worker result mutex not poisoned").take()
   }
 
-  pub(crate) fn run_worker_loop(&self, worker_id: usize, coordinator_doorbell: &FutexWord) {
+  pub(crate) fn run_worker_loop(
+    &self,
+    worker_id: usize,
+    coordinator_doorbell: &FutexWord,
+    wake_latch: &FrameWakeLatch,
+  ) {
     let Some(slot) = self.slots.get(worker_id) else {
       return;
     };
@@ -89,7 +94,7 @@ impl WorkerPool {
       };
 
       if let Some(task) = maybe_task {
-        let outcome = task.run();
+        let outcome = task.run_with_wake_latch(wake_latch);
         *slot.result.lock().expect("worker result mutex not poisoned") = Some(outcome);
         coordinator_doorbell.bump_and_wake_one();
       }

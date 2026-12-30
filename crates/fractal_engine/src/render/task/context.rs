@@ -5,6 +5,7 @@ use fractal_core::{CartesianSpace, TaskControl};
 
 use super::super::config::RenderConfig;
 use super::super::pass::PassMask;
+use super::super::wake::FrameWakeLatch;
 use crate::fractals::KernelDispatch;
 
 const SAMPLES_FLUSH_STRIDE: u32 = 64;
@@ -90,6 +91,14 @@ impl SampleCounter {
   }
 }
 
+/// Mutually exclusive execution mode controlling cooperative time-slicing vs. threaded wake edges.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum TaskMode<'a> {
+  Unbounded,
+  WakeLatch { latch: &'a FrameWakeLatch },
+  Cooperative { budget: YieldBudget<'a> },
+}
+
 #[derive(Debug)]
 #[must_use]
 pub(super) struct TaskContext<'a> {
@@ -97,7 +106,7 @@ pub(super) struct TaskContext<'a> {
   cartesian_space: CartesianSpace,
   control: &'a TaskControl,
   dispatch: KernelDispatch,
-  yield_budget: Option<YieldBudget<'a>>,
+  mode: TaskMode<'a>,
   samples: SampleCounter,
 }
 
@@ -106,14 +115,14 @@ impl<'a> TaskContext<'a> {
     config: &'a RenderConfig,
     cartesian_space: CartesianSpace,
     control: &'a TaskControl,
-    yield_budget: Option<YieldBudget<'a>>,
+    mode: TaskMode<'a>,
   ) -> Self {
     Self {
       config,
       cartesian_space,
       control,
       dispatch: KernelDispatch::detect(),
-      yield_budget,
+      mode,
       samples: SampleCounter::new(control.samples_remaining()),
     }
   }
@@ -139,7 +148,14 @@ impl<'a> TaskContext<'a> {
   }
 
   pub(super) fn record_samples(&self, pixels: u32, samples: u64) -> bool {
-    self.samples.record(self.control, self.yield_budget, pixels, samples)
+    self.samples.record(self.control, self.yield_budget(), pixels, samples)
+  }
+
+  #[inline]
+  pub(super) fn trigger_frame_wake(&self) {
+    if let TaskMode::WakeLatch { latch } = self.mode {
+      latch.trigger();
+    }
   }
 
   #[inline]
@@ -151,12 +167,20 @@ impl<'a> TaskContext<'a> {
     // budget.
     // proof-ref: concurrency_01#cooperative-time-slice-monotonic-progress
     if self.samples.made_progress.get()
-      && self.yield_budget.is_some_and(|budget| budget.is_expired())
+      && self.yield_budget().is_some_and(|budget| budget.is_expired())
     {
       self.control.request_yield();
       return true;
     }
     false
+  }
+
+  #[inline]
+  const fn yield_budget(&self) -> Option<YieldBudget<'a>> {
+    match self.mode {
+      TaskMode::Cooperative { budget } => Some(budget),
+      TaskMode::Unbounded | TaskMode::WakeLatch { .. } => None,
+    }
   }
 }
 

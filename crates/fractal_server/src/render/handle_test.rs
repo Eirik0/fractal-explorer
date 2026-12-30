@@ -46,8 +46,7 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
     let mut completed = false;
 
     while Instant::now() < deadline {
-      let (frame, render_active) = reader.poll_frame(1, target_size, &mut cursor);
-      if let Some(frame) = frame {
+      if let Some(frame) = reader.poll_frame(1, target_size, &mut cursor) {
         final_ack_seq = frame.acknowledged_seq;
         let stride = target_size.width as usize;
         for &rect in &frame.tiles {
@@ -62,8 +61,7 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
             }
           }
         }
-        if !render_active {
-          assert_eq!(frame.completed_passes, frame.enabled_passes);
+        if frame.completed_passes == frame.enabled_passes {
           completed = true;
           break;
         }
@@ -74,11 +72,36 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
     assert!(completed, "render completed within timeout");
     assert_eq!(final_ack_seq, 4);
     assert!(canvas.iter().all(|&pixel| pixel != 0));
-    let (idle_frame, idle_active) = reader.poll_frame(1, target_size, &mut cursor);
-    assert!(idle_frame.is_none());
-    assert!(!idle_active);
-    let (stale_frame, stale_active) = reader.poll_frame(2, target_size, &mut cursor);
-    assert!(stale_frame.is_none());
-    assert!(!stale_active);
+    assert!(reader.poll_frame(1, target_size, &mut cursor).is_none());
+    assert!(reader.poll_frame(2, target_size, &mut cursor).is_none());
   }
+}
+
+#[test]
+fn stale_client_poll_never_disarms_active_session_wake_latch() {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  let shared = Arc::new(Mutex::new(SharedFrameState::new()));
+  let wakes = Arc::new(AtomicUsize::new(0));
+  let wakes_clone = Arc::clone(&wakes);
+  let latch = Arc::new(FrameWakeLatch::new(move || {
+    wakes_clone.fetch_add(1, Ordering::Relaxed);
+  }));
+  let reader = FrameReader { frame_state: Arc::clone(&shared), wake_latch: Arc::clone(&latch) };
+
+  // Session 2 is applied and has an armed wake latch; superseded session 1 polling must return
+  // `None` without disarming session 2's wake latch.
+  shared.lock().unwrap().applied_client_id = 2;
+  latch.arm();
+  let mut stale_cursor = FrameCursor::new();
+  assert!(reader.poll_frame(1, Size::new(8, 8), &mut stale_cursor).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+  // Active session 2 polling an idle frame_state disarms the latch cleanly.
+  latch.arm();
+  let mut active_cursor = FrameCursor::new();
+  assert!(reader.poll_frame(2, Size::new(8, 8), &mut active_cursor).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 1);
 }

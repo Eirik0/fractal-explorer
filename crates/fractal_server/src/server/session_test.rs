@@ -22,7 +22,7 @@ fn client_command_updates_client_size_and_session_handoff_preserves_new_client()
   assert!(matches!(app_state.poll_frame_if_active(stale_client_id, &mut cursor), FramePoll::Stale));
   assert!(matches!(
     app_state.poll_frame_if_active(active_client_id, &mut cursor),
-    FramePoll::Pending { render_active: false }
+    FramePoll::Pending
   ));
 
   assert!(app_state.handle_command_if_active(
@@ -66,20 +66,16 @@ fn client_command_updates_client_size_and_session_handoff_preserves_new_client()
   drop(stale_guard);
 
   let deadline = Instant::now() + Duration::from_secs(5);
-  let mut saw_final_seq = false;
   let mut completed = false;
   while Instant::now() < deadline {
     match app_state.poll_frame_if_active(active_client_id, &mut cursor) {
       FramePoll::Ready { frame } => {
-        if frame.acknowledged_seq == 3 {
-          saw_final_seq = true;
+        if frame.acknowledged_seq == 3 && frame.completed_passes == frame.enabled_passes {
+          completed = true;
+          break;
         }
       }
-      FramePoll::Pending { render_active: false } if saw_final_seq => {
-        completed = true;
-        break;
-      }
-      FramePoll::Pending { .. } => thread::sleep(Duration::from_millis(2)),
+      FramePoll::Pending => thread::sleep(Duration::from_millis(2)),
       FramePoll::Stale => panic!("active client unexpectedly marked stale"),
     }
   }

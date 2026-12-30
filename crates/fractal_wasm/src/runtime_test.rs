@@ -11,15 +11,10 @@ fn push_command(runtime: &WasmRuntime, json: &str) {
 }
 
 #[test]
-fn runtime_helpers_enforce_thread_ceiling_and_idle_timeout() {
+fn runtime_enforces_thread_ceiling() {
   let capped_runtime = WasmRuntime::new(NonZeroU32::new(128).unwrap(), 1);
   let init_str = std::str::from_utf8(capped_runtime.server_init_json()).unwrap();
   assert!(init_str.contains(r#""maxThreads":64"#));
-
-  assert_eq!(coordinator_wait_timeout(true, true), Some(ACTIVE_POLL_CADENCE));
-  assert_eq!(coordinator_wait_timeout(true, false), None);
-  assert_eq!(coordinator_wait_timeout(false, true), None);
-  assert_eq!(coordinator_wait_timeout(false, false), None);
 }
 
 #[test]
@@ -225,6 +220,63 @@ fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_fr
   runtime.request_shutdown();
   assert!(!runtime.ack_cooperative_frame(held_shutdown_seq));
   assert_eq!(runtime.step_cooperative_slice(1_000, &tick_clock), CooperativeStep::Idle);
+}
+
+#[test]
+fn publish_frame_and_arm_wake_tracks_active_and_published_states() {
+  let runtime = WasmRuntime::new(NonZeroU32::new(2).unwrap(), 1);
+
+  // Idle (`published = false, active = false`) must disarm `wake_latch`.
+  runtime.publish_frame_and_arm_wake();
+  let idle_doorbell = runtime.doorbell().load();
+  runtime.wake_latch.trigger();
+  assert_eq!(runtime.doorbell().load(), idle_doorbell);
+
+  // Active with no ready frame (`published = false, active = true`) must keep `wake_latch` armed.
+  let assignments = {
+    let mut engine = runtime.engine.lock().expect("engine mutex not poisoned");
+    let mut config = engine.config.clone();
+    config.set_thread_count(NonZeroU32::new(2).unwrap());
+    config.passes = fractal_engine::render::PassMask::try_new(1 << 5).unwrap();
+    let BeginCommand::Drain { batch: config_batch } =
+      engine.coordinator.begin_command(1, RenderCommand::SetConfig { config })
+    else {
+      panic!("config change must drain");
+    };
+    let EngineState { coordinator, frame_state, .. } = &mut *engine;
+    assert!(coordinator.finish_batch(config_batch, frame_state).is_empty());
+
+    let size = Size::new(16, 16);
+    engine.expected_size = Some(size);
+    let BeginCommand::Drain { batch } =
+      engine.coordinator.begin_command(2, RenderCommand::SetSize { size })
+    else {
+      panic!("initial resize must drain");
+    };
+    let EngineState { coordinator, frame_state, .. } = &mut *engine;
+    let tasks = coordinator.finish_batch(batch, frame_state);
+    drop(engine);
+    tasks
+  };
+  assert_eq!(assignments.len(), 2);
+
+  runtime.publish_frame_and_arm_wake();
+  let active_pending_doorbell = runtime.doorbell().load();
+  runtime.wake_latch.trigger();
+  assert_eq!(runtime.doorbell().load(), active_pending_doorbell + 1);
+
+  // Active with a newly published frame (`published = true, active = true`) must disarm
+  // `wake_latch`.
+  let mut iter = assignments.into_iter();
+  let first = iter.next().expect("worker 0 assignment");
+  let _second = iter.next().expect("worker 1 assignment");
+  let _result = first.task.run();
+
+  runtime.publish_frame_and_arm_wake();
+  assert!(!runtime.frame_slot().can_publish_next_frame());
+  let published_doorbell = runtime.doorbell().load();
+  runtime.wake_latch.trigger();
+  assert_eq!(runtime.doorbell().load(), published_doorbell);
 }
 
 fn wait_for_completed_frame(runtime: &WasmRuntime, target_seq: u32) -> (u32, u32, u32) {

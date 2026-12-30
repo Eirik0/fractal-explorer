@@ -6,14 +6,10 @@
 use std::num::NonZeroU32;
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 use std::ops::ControlFlow;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
 
 use fractal_core::Size;
-#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-use fractal_engine::render::WorkerAssignment;
 use fractal_engine::render::{
   BeginCommand,
   FrameCursor,
@@ -23,6 +19,8 @@ use fractal_engine::render::{
   RenderConfig,
   RenderCoordinator,
 };
+#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+use fractal_engine::render::{FrameWakeLatch, WorkerAssignment};
 #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
 use fractal_engine::render::{RenderTask, YieldBudget};
 use fractal_state::frame_codec::next_frame_seq;
@@ -41,9 +39,6 @@ use crate::futex::FutexWord;
 use crate::governor::governed_max_pixels;
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 use crate::worker_pool::{MAX_WASM_WORKERS, WorkerPool};
-
-#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-const ACTIVE_POLL_CADENCE: Duration = Duration::from_millis(8);
 
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 const _: () = {
@@ -81,7 +76,9 @@ pub(crate) struct WasmRuntime {
   max_threads: NonZeroU32,
   max_pixels: u64,
   server_init_json: Box<[u8]>,
-  doorbell: FutexWord,
+  doorbell: Arc<FutexWord>,
+  #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+  wake_latch: FrameWakeLatch,
   command_ring: CommandRing,
   frame_slot: SharedFrameSlot,
   #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
@@ -100,13 +97,23 @@ impl WasmRuntime {
       .into_boxed_str()
       .into_boxed_bytes();
     let coordinator = RenderCoordinator::new(initial_config.clone());
+    let doorbell = Arc::new(FutexWord::new(0));
+    #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+    let wake_latch = {
+      let wake_doorbell = Arc::clone(&doorbell);
+      FrameWakeLatch::new(move || {
+        let _ = wake_doorbell.bump_and_wake_one();
+      })
+    };
 
     Self {
       #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
       max_threads: clamped_threads,
       max_pixels,
       server_init_json,
-      doorbell: FutexWord::new(0),
+      doorbell,
+      #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
+      wake_latch,
       command_ring: CommandRing::new(),
       frame_slot: SharedFrameSlot::new(),
       #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
@@ -132,7 +139,7 @@ impl WasmRuntime {
   }
 
   #[must_use]
-  pub(crate) const fn doorbell(&self) -> &FutexWord {
+  pub(crate) fn doorbell(&self) -> &FutexWord {
     &self.doorbell
   }
 
@@ -167,19 +174,19 @@ impl WasmRuntime {
         return;
       }
 
-      let wait_timeout = self.publish_frame_and_compute_wait();
+      self.publish_frame_and_arm_wake();
       if self.shutdown_requested.load(Ordering::Acquire) {
         self.shutdown_threaded();
         return;
       }
-      self.doorbell.wait(observed, wait_timeout);
+      self.doorbell.wait(observed, None);
     }
   }
 
   /// Blocking Compute Worker loop executed on each pooled Compute Web Worker.
   #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
   pub(crate) fn run_worker_loop(&self, worker_id: usize) {
-    self.worker_pool.run_worker_loop(worker_id, &self.doorbell);
+    self.worker_pool.run_worker_loop(worker_id, &self.doorbell, &self.wake_latch);
   }
 
   /// Non-blocking single-threaded cooperative slice executed under `YieldBudget`.
@@ -340,12 +347,28 @@ impl WasmRuntime {
   }
 
   #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-  fn publish_frame_and_compute_wait(&self) -> Option<Duration> {
+  fn publish_frame_and_arm_wake(&self) {
+    if !self.frame_slot.can_publish_next_frame() {
+      self.wake_latch.disarm();
+      return;
+    }
     let mut engine = self.engine.lock().expect("engine mutex not poisoned");
-    let _ = self.try_publish_frame_locked(&mut engine);
-    let active = engine.frame_state.has_active_render();
+    let Some(expected_size) = engine.expected_size else {
+      self.wake_latch.disarm();
+      return;
+    };
+    let state = &mut *engine;
+    let frame =
+      state.frame_cursor.poll_with_wake(&mut state.frame_state, expected_size, &self.wake_latch);
+    let next_seq = frame.as_ref().map(|_| {
+      let seq = next_frame_seq(engine.sent_frame_seq);
+      engine.sent_frame_seq = seq;
+      seq
+    });
     drop(engine);
-    coordinator_wait_timeout(active, self.frame_slot.can_publish_next_frame())
+    if let (Some(seq), Some(frame)) = (next_seq, frame) {
+      self.frame_slot.publish(seq, frame);
+    }
   }
 
   #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
@@ -426,6 +449,7 @@ impl WasmRuntime {
     Some(command.into_render_command(&mut engine.config))
   }
 
+  #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
   fn try_publish_frame_locked(&self, engine: &mut EngineState) -> bool {
     if !self.frame_slot.can_publish_next_frame() {
       return false;
@@ -461,14 +485,6 @@ fn effective_max_threads(requested: NonZeroU32) -> NonZeroU32 {
     NonZeroU32::new(requested.get().min(MAX_WASM_WORKERS))
       .expect("MAX_WASM_WORKERS >= 1 guarantees non-zero thread ceiling")
   }
-}
-
-#[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
-const fn coordinator_wait_timeout(
-  render_active: bool,
-  can_publish_frame: bool,
-) -> Option<Duration> {
-  if render_active && can_publish_frame { Some(ACTIVE_POLL_CADENCE) } else { None }
 }
 
 #[cfg(test)]

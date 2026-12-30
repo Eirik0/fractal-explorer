@@ -3,35 +3,38 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
 
 use fractal_core::Size;
-use fractal_engine::render::{FrameCursor, FrameUpdate, RenderConfig};
+use fractal_engine::render::{FrameCursor, FrameUpdate, FrameWakeLatch, RenderConfig};
 use fractal_state::wire::SequencedClientCommand;
 use tokio::sync::Notify;
 
-use super::renderer::{Message, Renderer, SharedFrameState};
+use super::renderer::{FrameSignal, Message, Renderer, SharedFrameState};
 
 #[derive(Clone, Debug)]
 pub(crate) struct FrameReader {
   frame_state: Arc<Mutex<SharedFrameState>>,
+  wake_latch: Arc<FrameWakeLatch>,
 }
 
 impl FrameReader {
   /// Drains `SafeImage`'s compact dirty-tile bitmask (`<= 1 KiB`) and captures frame metadata +
   /// `Arc<SafeImage>` under `Mutex<SharedFrameState>` after verifying `applied_client_id`,
-  /// keeping all multi-megabyte pixel reads (`encode_frame`) lock-free outside the mutex.
+  /// arming or disarming `wake_latch` strictly for the active session so a superseded tab can
+  /// never disarm an active session's wake latch.
+  ///
+  /// Callers must call `frame_notify.notified().enable()` strictly before `poll_frame`.
   pub(crate) fn poll_frame(
     &self,
     client_id: u64,
     expected_size: Size<u32>,
     cursor: &mut FrameCursor,
-  ) -> (Option<FrameUpdate>, bool) {
+  ) -> Option<FrameUpdate> {
     let mut shared = self.frame_state.lock().expect("failed to lock frame state");
     if shared.applied_client_id != client_id {
-      return (None, false);
+      return None;
     }
-    let frame = cursor.poll(&mut shared.frame_state, expected_size);
-    let render_active = shared.frame_state.has_active_render();
+    let frame = cursor.poll_with_wake(&mut shared.frame_state, expected_size, &self.wake_latch);
     drop(shared);
-    (frame, render_active)
+    frame
   }
 }
 
@@ -49,11 +52,11 @@ impl RenderHandle {
   pub(crate) fn new(max_threads: NonZeroU32) -> Self {
     let (sender, receiver) = mpsc::channel();
     let frame_state = Arc::new(Mutex::new(SharedFrameState::new()));
-    let frame_notify = Arc::new(Notify::new());
+    let signal = FrameSignal::new();
     let config = RenderConfig::new(max_threads);
 
     let state_clone = Arc::clone(&frame_state);
-    let notify_clone = Arc::clone(&frame_notify);
+    let signal_clone = signal.clone();
     let initial_config = config.clone();
     let sender_clone = sender.clone();
 
@@ -61,15 +64,15 @@ impl RenderHandle {
       .name("Renderer".to_owned())
       .spawn(move || {
         let mut renderer =
-          Renderer::new(initial_config, state_clone, notify_clone, &sender_clone, receiver);
+          Renderer::new(initial_config, state_clone, signal_clone, &sender_clone, receiver);
         renderer.run();
       })
       .expect("failed to spawn Renderer thread");
 
     Self {
       config,
-      frame_reader: FrameReader { frame_state },
-      frame_notify,
+      frame_reader: FrameReader { frame_state, wake_latch: signal.latch },
+      frame_notify: signal.notify,
       sender,
       join_handle: Some(join_handle),
     }

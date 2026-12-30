@@ -27,6 +27,7 @@ pub(super) struct RowContext {
 }
 
 #[derive(Debug)]
+#[must_use]
 pub(super) struct PassSampler<'a> {
   context: &'a TaskContext<'a>,
   image: &'a SafeImageView,
@@ -52,7 +53,11 @@ impl<'a> PassSampler<'a> {
     pass: RenderPass,
   ) -> Self {
     assert!(pass.samples.is_power_of_two(), "pass samples must be a power of two");
-    context.control().set_current_pass(u8::try_from(pass_index).expect("pass index fits in u8"));
+    let pass_u8 = u8::try_from(pass_index).expect("pass index fits in u8");
+    if context.control().current_pass() != pass_u8 {
+      context.control().set_current_pass(pass_u8);
+      context.trigger_frame_wake();
+    }
     let sub_step = 1.0 / f64::from(pass.samples);
     Self {
       context,
@@ -109,6 +114,7 @@ impl<'a> PassSampler<'a> {
     self.pass.draw_pixel(self.image, view_pixel, color, &self.dirty_batch);
     if self.context.record_samples(1, self.samples_per_pixel) {
       self.dirty_batch.flush();
+      self.context.trigger_frame_wake();
     }
     Ok(escaped)
   }
@@ -160,6 +166,7 @@ impl<'a> PassSampler<'a> {
 
     if self.context.record_samples(4, 4) {
       self.dirty_batch.flush();
+      self.context.trigger_frame_wake();
     }
     Ok(())
   }
@@ -189,6 +196,7 @@ impl<'a> PassSampler<'a> {
   pub(super) fn record_skipped_cells(&self, skipped_cells: u64) {
     if skipped_cells > 0 && self.context.record_samples(1, skipped_cells * self.samples_per_pixel) {
       self.dirty_batch.flush();
+      self.context.trigger_frame_wake();
     }
   }
 
@@ -374,6 +382,13 @@ impl<'a> PassSampler<'a> {
           .check_interrupt()
           .expect_err("interrupted escape_time_4 must have interrupt flag set")
       })
+  }
+}
+
+impl Drop for PassSampler<'_> {
+  fn drop(&mut self) {
+    self.dirty_batch.flush();
+    self.context.trigger_frame_wake();
   }
 }
 

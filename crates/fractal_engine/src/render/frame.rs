@@ -3,6 +3,7 @@ use std::sync::Arc;
 use fractal_core::{Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
 
 use super::pass::{PASS_COUNT, PASSES, PassMask};
+use super::wake::FrameWakeLatch;
 
 /// Snapshot of one currently executing worker's attribution, task generation, region, and cursor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,6 +109,32 @@ impl FrameCursor {
     Self { watermark: FrameWatermark::new() }
   }
 
+  /// Arms `wake_latch` strictly before polling when `state` is actively streaming live updates for
+  /// `expected_size`, and disarms `wake_latch` whenever a frame is returned or live updates cannot
+  /// currently publish (idle or mismatched viewport size).
+  ///
+  /// Callers must register their host waiter (`Notify::notified().enable()` or futex sequence
+  /// load) strictly before calling `poll_with_wake`.
+  ///
+  /// `proof-ref: concurrency_01#edge-triggered-frame-wake-latch-dekker-ordering`
+  #[must_use]
+  pub fn poll_with_wake(
+    &mut self,
+    state: &mut FrameState,
+    expected_size: Size<u32>,
+    wake_latch: &FrameWakeLatch,
+  ) -> Option<FrameUpdate> {
+    let can_publish_live = state.can_publish_live_updates(expected_size);
+    if can_publish_live {
+      wake_latch.arm();
+    }
+    let frame = self.poll(state, expected_size);
+    if frame.is_some() || !can_publish_live {
+      wake_latch.disarm();
+    }
+    frame
+  }
+
   /// Drains `SafeImage`'s compact dirty-tile bitmask (`<= 1 KiB`) and ephemeral overlay events
   /// (`splits`, `completed`) and captures frame metadata + `Arc<SafeImage>` without reading pixel
   /// payloads, keeping multi-megabyte pixel copies lock-free outside the producer mutex.
@@ -151,6 +178,15 @@ impl FrameCursor {
 
     let mut tiles = Vec::new();
     image.drain_dirty_tiles(|rect| tiles.push(rect));
+
+    if active_watermark.is_some()
+      && tiles.is_empty()
+      && state.completed.is_empty()
+      && completed_passes == 0
+      && pass_progress.iter().all(|&byte| byte == 0)
+    {
+      return None;
+    }
 
     if let Some(active) = active_watermark
       && tiles.is_empty()
@@ -241,11 +277,6 @@ impl FrameState {
     }
   }
 
-  #[must_use]
-  pub const fn has_active_render(&self) -> bool {
-    !self.active_workers.is_empty()
-  }
-
   /// Resets `acknowledged_seq` to `0`, clears historical ephemeral overlay events, and marks any
   /// cached framebuffer dirty for a newly connected client session.
   pub fn begin_session(&mut self) {
@@ -325,6 +356,11 @@ impl FrameState {
     self.active_workers.clear();
     self.splits.clear();
     self.completed.clear();
+  }
+
+  fn can_publish_live_updates(&self, expected_size: Size<u32>) -> bool {
+    self.image.as_ref().is_some_and(|image| image.size() == expected_size)
+      && !self.active_workers.is_empty()
   }
 }
 

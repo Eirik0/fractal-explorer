@@ -68,3 +68,44 @@ when a single high-iteration pixel exceeds the slice budget—and never overwrit
    (`INTERRUPT_YIELD = 3`). If another thread or controller has already written `INTERRUPT_SPLIT`
    (`1`) or `INTERRUPT_CANCEL` (`2`), the CAS fails harmlessly and preserves the higher-priority
    state. $\square$
+
+## Edge-Triggered Frame Wake Latch Dekker Ordering
+
+**Symbols:** `FrameWakeLatch::{arm, disarm, trigger}` in `crates/fractal_engine/src/render/wake.rs`;
+`FrameCursor::poll_with_wake` in `crates/fractal_engine/src/render/frame.rs`;
+`PassSampler::{new, record_skipped_cells, sample_row_4, sample_row_pixel}` in
+`crates/fractal_engine/src/render/task/sampler.rs`.
+
+**Claim:** When the frame consumer registers its host waiter, arms `FrameWakeLatch`
+(`armed.store(true, Release); fence(SeqCst)`), and polls `SafeImage::drain_dirty_tiles`
+(`load(Relaxed)` zero-skip + `swap(0, Acquire)`) and `TaskControl::current_pass` (`load(Acquire)`),
+and workers invoke `FrameWakeLatch::trigger` (`fence(SeqCst); armed.load`) after
+`DirtyTileBatch::flush` (`fetch_or(..., Release)`) or `set_current_pass(..., Release)`, host waiter
+registration happens-before any winning callback invocation, no dirty-tile flush or pass transition
+can be both missed by `poll` and fail to fire the host wake callback, and at most one worker fires
+the callback per armed edge.
+
+**Proof:**
+
+1. **Host registration happens-before callback execution (`Release` -> `AcqRel`):** `arm()` stores
+   `true` with `Ordering::Release` strictly after host waiter registration (`Notified::enable()` or
+   futex sequence read). Any winning worker executing `armed.swap(false, Ordering::AcqRel)` reads
+   that `Release` store, establishing a `Release -> Acquire` synchronizes-with edge so the host
+   waiter registration is visible to `callback` on weakly ordered architectures (ARM64).
+2. **Zero lost wakes (C++20 `SeqCst` fence total order):** Suppose for contradiction that a consumer
+   observes an empty `poll` (reading pre-flush `dirty_tiles` / `current_pass` values) while the
+   flushing worker reads `armed == false` (pre-`arm()` value). Let $F_c$ denote the consumer's
+   `fence(SeqCst)` in `FrameWakeLatch::arm` and $F_w$ denote the worker's `fence(SeqCst)` in
+   `FrameWakeLatch::trigger`. All `SeqCst` fences lie in a single strict total order $S$:
+   - If $F_w <_S F_c$, then by the C++20/Rust fence ordering rules (`[atomics.fences]`), the
+     worker's prior atomic write (`fetch_or` / `set_current_pass`) precedes the consumer's
+     subsequent atomic read (`dirty_tiles[w].load(Relaxed)` / `current_pass.load`) in modification
+     order, so the non-zero bit cannot be skipped and contradicts an empty `poll`.
+   - If $F_c <_S F_w$, then the consumer's prior `armed.store(true, Release)` precedes the worker's
+     subsequent `armed.load(Relaxed)`, contradicting `armed == false`. Hence every flush or pass
+     transition is either observed directly by `poll` or wakes the consumer via the host callback
+     (`Notify::notify_waiters` or `FutexWord::bump_and_wake_one`).
+3. **Zero wake storms (single-winner edge consumption):** Once `armed.load(Relaxed)` sees `true`,
+   contending workers execute `armed.swap(false, Ordering::AcqRel)`. Atomic RMW serialization on
+   `armed` guarantees strictly one thread observes `true` and executes `callback`, leaving `armed`
+   `false` until the consumer next parks and calls `arm()`. $\square$
