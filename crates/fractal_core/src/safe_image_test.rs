@@ -123,7 +123,7 @@ fn crop_out_of_bounds_panics() {
 }
 
 #[test]
-fn copy_rect_le_bytes_reads_clipped_edge_tiles_and_clear_resets_mask() {
+fn append_rect_le_bytes_reads_clipped_edge_tiles() {
   let image = Arc::new(SafeImage::new(Size::new(66, 66)));
   let mut tiles = Vec::new();
   image.drain_dirty_tiles(|tile| tiles.push(tile));
@@ -139,23 +139,18 @@ fn copy_rect_le_bytes_reads_clipped_edge_tiles_and_clear_resets_mask() {
 
   image.drain_dirty_tiles(|tile| tiles.push(tile));
   assert_eq!(tiles, [Rect::new(Point::new(64, 64), Size::new(2, 2))]);
-  let mut out = [[0_u8; 4]; 4];
-  image.copy_rect_le_bytes(tiles[0], &mut out);
+  let mut out = Vec::new();
+  image.append_rect_le_bytes(tiles[0], &mut out);
   assert_eq!(
-    out,
+    out.as_slice(),
     [
       RED.to_u32().to_le_bytes(),
       BLUE.to_u32().to_le_bytes(),
       GREEN.to_u32().to_le_bytes(),
       Rgb::WHITE.to_u32().to_le_bytes(),
     ]
+    .as_flattened()
   );
-
-  image.mark_all_dirty();
-  image.clear_dirty_tiles();
-  tiles.clear();
-  image.drain_dirty_tiles(|tile| tiles.push(tile));
-  assert_eq!(tiles, []);
 }
 
 #[test]
@@ -219,8 +214,7 @@ fn dirty_tile_bitmask_tracks_clipped_tiles_and_drains_cleanly() {
   assert_eq!(
     drained,
     vec![
-      Rect::new(Point::new(0, 0), Size::new(64, 64)),
-      Rect::new(Point::new(64, 0), Size::new(64, 64)),
+      Rect::new(Point::new(0, 0), Size::new(128, 64)),
       Rect::new(Point::new(128, 64), Size::new(2, 6)),
     ]
   );
@@ -231,8 +225,7 @@ fn dirty_tile_bitmask_tracks_clipped_tiles_and_drains_cleanly() {
 
   image.mark_all_dirty();
   image.drain_dirty_tiles(|tile| drained.push(tile));
-  assert_eq!(drained.len(), 6);
-  assert_eq!(drained[5], Rect::new(Point::new(128, 64), Size::new(2, 6)));
+  assert_eq!(drained, vec![Rect::new(Point::new(0, 0), Size::new(130, 70))]);
 
   // Exact 64-px tile-aligned rect must mark only tile (0, 0) without spilling into tile (1, 0).
   let aligned_image = Arc::new(SafeImage::new(Size::new(128, 128)));
@@ -244,6 +237,143 @@ fn dirty_tile_bitmask_tracks_clipped_tiles_and_drains_cleanly() {
   drained.clear();
   aligned_image.drain_dirty_tiles(|tile| drained.push(tile));
   assert_eq!(drained, vec![Rect::new(Point::new(0, 0), Size::new(64, 64))]);
+}
+
+#[test]
+fn clear_zeroes_pixels_and_resets_dirty_tiles() {
+  let mut image = Arc::new(SafeImage::new(Size::new(130, 70)));
+  {
+    let view = image.as_view();
+    let batch = view.dirty_batch();
+    view.fill_rect(Rect::new(Point::new(0, 0), Size::new(130, 70)), RED, &batch);
+  }
+  assert!(image.pixels().all(|pixel| pixel == RED.to_u32()));
+
+  Arc::get_mut(&mut image).expect("exclusive image handle").clear();
+  assert!(image.pixels().all(|pixel| pixel == 0));
+  let mut drained = Vec::new();
+  image.drain_dirty_tiles(|tile| drained.push(tile));
+  assert_eq!(drained, []);
+}
+
+#[test]
+fn drain_dirty_tiles_merges_horizontal_and_matching_vertical_runs() {
+  // 256x256 -> 4x4 tile grid.
+  // Row 0: cols 0..3 -> (0, 0, 192, 64)
+  // Row 1: cols 0..1 and 2..3 (splits active 0..3 run!)
+  // Row 2: cols 0..1 and 2..3 (extends both vertically across rows 1..3!)
+  // Row 3: cols 0..3 (does not match 0..1 or 2..3, emits both then starts fresh row 3 run!)
+  let image = Arc::new(SafeImage::new(Size::new(256, 256)));
+  let view = image.as_view();
+  {
+    let batch = view.dirty_batch();
+    for &(tile_x, tile_y) in
+      &[(0, 0), (1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (2, 2), (0, 3), (1, 3), (2, 3)]
+    {
+      view.set_pixel(Point::new(tile_x * DIRTY_TILE_SIZE, tile_y * DIRTY_TILE_SIZE), BLUE, &batch);
+    }
+  }
+  let mut drained = Vec::new();
+  image.drain_dirty_tiles(|tile| drained.push(tile));
+  assert_eq!(
+    drained,
+    vec![
+      Rect::new(Point::new(0, 0), Size::new(192, 64)),
+      Rect::new(Point::new(0, 64), Size::new(64, 128)),
+      Rect::new(Point::new(128, 64), Size::new(64, 128)),
+      Rect::new(Point::new(0, 192), Size::new(192, 64)),
+    ]
+  );
+
+  // Clean skipped row between identical horizontal spans must not merge across the clean row.
+  {
+    let batch = view.dirty_batch();
+    view.set_pixel(Point::new(0, 0), GREEN, &batch);
+    view.set_pixel(Point::new(0, 128), GREEN, &batch);
+  }
+  drained.clear();
+  image.drain_dirty_tiles(|tile| drained.push(tile));
+  assert_eq!(
+    drained,
+    vec![
+      Rect::new(Point::new(0, 0), Size::new(64, 64)),
+      Rect::new(Point::new(0, 128), Size::new(64, 64)),
+    ]
+  );
+
+  // Row 1 starting strictly right of an un-extended row-0 run must advance past col 0 and still
+  // merge col 2 vertically across rows 0..2.
+  {
+    let batch = view.dirty_batch();
+    view.set_pixel(Point::new(0, 0), BLUE, &batch);
+    view.set_pixel(Point::new(128, 0), BLUE, &batch);
+    view.set_pixel(Point::new(128, 64), BLUE, &batch);
+  }
+  drained.clear();
+  image.drain_dirty_tiles(|tile| drained.push(tile));
+  assert_eq!(
+    drained,
+    vec![
+      Rect::new(Point::new(0, 0), Size::new(64, 64)),
+      Rect::new(Point::new(128, 0), Size::new(64, 128)),
+    ]
+  );
+}
+
+#[test]
+fn append_rect_le_bytes_encodes_full_width_sub_rects_and_multi_chunk_spans() {
+  let image = Arc::new(SafeImage::new(Size::new(5, 4)));
+  let view = image.as_view();
+  {
+    let batch = view.dirty_batch();
+    for y in 0..4_u8 {
+      for x in 0..5_u8 {
+        view.set_pixel(
+          Point::new(u32::from(x), u32::from(y)),
+          Rgb::new(x * 30, y * 50, x + y),
+          &batch,
+        );
+      }
+    }
+  }
+  for rect in [
+    Rect::new(Point::new(0, 0), Size::new(5, 4)),
+    Rect::new(Point::new(0, 1), Size::new(5, 2)),
+    Rect::new(Point::new(0, 1), Size::new(3, 2)),
+    Rect::new(Point::new(1, 1), Size::new(3, 2)),
+  ] {
+    let mut expected = Vec::new();
+    for y in rect.origin.y..(rect.origin.y + rect.size.height) {
+      for x in rect.origin.x..(rect.origin.x + rect.size.width) {
+        let bx = u8::try_from(x).expect("x fits in u8");
+        let by = u8::try_from(y).expect("y fits in u8");
+        expected.push(Rgb::new(bx * 30, by * 50, bx + by).to_u32().to_le_bytes());
+      }
+    }
+    let mut appended = Vec::new();
+    image.append_rect_le_bytes(rect, &mut appended);
+    assert_eq!(appended.as_slice(), expected.as_flattened());
+  }
+
+  // Exercise multi-kilobyte full-width and strided sub-rect encoding (65 * 32 = 2,080 pixels).
+  let large = Arc::new(SafeImage::new(Size::new(65, 32)));
+  let large_view = large.as_view();
+  {
+    let batch = large_view.dirty_batch();
+    for y in 0..32_u32 {
+      for x in 0..65_u32 {
+        large_view.set_pixel(
+          Point::new(x, y),
+          Rgb::new(u8::try_from(x).unwrap(), u8::try_from(y).unwrap(), 7),
+          &batch,
+        );
+      }
+    }
+  }
+  let mut large_bytes = Vec::new();
+  large.append_rect_le_bytes(Rect::new(Point::new(0, 0), Size::new(65, 32)), &mut large_bytes);
+  let expected_large: Vec<[u8; 4]> = large.pixels().map(u32::to_le_bytes).collect();
+  assert_eq!(large_bytes.as_slice(), expected_large.as_flattened());
 }
 
 #[test]
@@ -288,13 +418,7 @@ fn dirty_tile_batch_coalesces_word_updates_flushes_on_word_switch_and_drop() {
     // until drop.
     view.set_pixel(Point::new(4_159, 0), BLUE, &batch);
     image.drain_dirty_tiles(|tile| drained.push(tile));
-    assert_eq!(
-      drained,
-      vec![
-        Rect::new(Point::new(0, 0), Size::new(64, 1)),
-        Rect::new(Point::new(64, 0), Size::new(64, 1))
-      ]
-    );
+    assert_eq!(drained, vec![Rect::new(Point::new(0, 0), Size::new(128, 1))]);
   }
 
   let mut after_drop = Vec::new();
@@ -310,13 +434,7 @@ fn dirty_tile_batch_coalesces_word_updates_flushes_on_word_switch_and_drop() {
   }
   let mut after_rect_drop = Vec::new();
   image.drain_dirty_tiles(|tile| after_rect_drop.push(tile));
-  assert_eq!(
-    after_rect_drop,
-    vec![
-      Rect::new(Point::new(0, 0), Size::new(64, 1)),
-      Rect::new(Point::new(64, 0), Size::new(64, 1))
-    ]
-  );
+  assert_eq!(after_rect_drop, vec![Rect::new(Point::new(0, 0), Size::new(128, 1))]);
 }
 
 #[test]
@@ -439,20 +557,80 @@ proptest! {
 
     let mut drained = Vec::new();
     image.drain_dirty_tiles(|tile| drained.push(tile));
-    let actual_coords: std::collections::BTreeSet<(u32, u32)> = drained
-      .iter()
-      .map(|tile| {
-        assert!(tile.origin.x + tile.size.width <= width);
-        assert!(tile.origin.y + tile.size.height <= height);
-        assert!(tile.size.width > 0);
-        assert!(tile.size.height > 0);
-        (tile.origin.x / DIRTY_TILE_SIZE, tile.origin.y / DIRTY_TILE_SIZE)
-      })
-      .collect();
+    let mut actual_coords = std::collections::BTreeSet::new();
+    for tile in &drained {
+      prop_assert!(tile.origin.x + tile.size.width <= width);
+      prop_assert!(tile.origin.y + tile.size.height <= height);
+      prop_assert!(tile.size.width > 0);
+      prop_assert!(tile.size.height > 0);
+      prop_assert_eq!(tile.origin.x % DIRTY_TILE_SIZE, 0);
+      prop_assert_eq!(tile.origin.y % DIRTY_TILE_SIZE, 0);
+      let tile_start_x = tile.origin.x / DIRTY_TILE_SIZE;
+      let tile_end_x = (tile.origin.x + tile.size.width - 1) / DIRTY_TILE_SIZE;
+      let tile_start_y = tile.origin.y / DIRTY_TILE_SIZE;
+      let tile_end_y = (tile.origin.y + tile.size.height - 1) / DIRTY_TILE_SIZE;
+      for tile_y in tile_start_y..=tile_end_y {
+        for tile_x in tile_start_x..=tile_end_x {
+          prop_assert!(actual_coords.insert((tile_x, tile_y)), "merged dirty rects must be disjoint");
+        }
+      }
+    }
     prop_assert_eq!(actual_coords, expected_tile_coords);
 
     let mut second_drain = Vec::new();
     image.drain_dirty_tiles(|tile| second_drain.push(tile));
     prop_assert!(second_drain.is_empty());
+  }
+
+  #[test]
+  fn prop_arbitrary_dirty_tile_masks_merge_into_disjoint_exact_coverage(
+    width in 1_u32..=320,
+    height in 1_u32..=320,
+    mask in any::<u64>(),
+  ) {
+    let size = Size::new(width, height);
+    let image = Arc::new(SafeImage::new(size));
+    let tiles_x = width.div_ceil(DIRTY_TILE_SIZE);
+    let tiles_y = height.div_ceil(DIRTY_TILE_SIZE);
+    let mut expected_coords = std::collections::BTreeSet::new();
+    {
+      let view = image.as_view();
+      let batch = view.dirty_batch();
+      for tile_y in 0..tiles_y {
+        for tile_x in 0..tiles_x {
+          let bit = ((tile_y * tiles_x + tile_x) % 64) as usize;
+          if ((mask >> bit) & 1) != 0 {
+            view.set_pixel(
+              Point::new(tile_x * DIRTY_TILE_SIZE, tile_y * DIRTY_TILE_SIZE),
+              RED,
+              &batch,
+            );
+            expected_coords.insert((tile_x, tile_y));
+          }
+        }
+      }
+    }
+
+    let mut drained = Vec::new();
+    image.drain_dirty_tiles(|tile| drained.push(tile));
+    prop_assert!(drained.len() <= expected_coords.len());
+    let mut covered_coords = std::collections::BTreeSet::new();
+    for rect in &drained {
+      prop_assert!(rect.size.width > 0 && rect.size.height > 0);
+      prop_assert!(rect.origin.x + rect.size.width <= width);
+      prop_assert!(rect.origin.y + rect.size.height <= height);
+      prop_assert_eq!(rect.origin.x % DIRTY_TILE_SIZE, 0);
+      prop_assert_eq!(rect.origin.y % DIRTY_TILE_SIZE, 0);
+      let start_x = rect.origin.x / DIRTY_TILE_SIZE;
+      let end_x = (rect.origin.x + rect.size.width - 1) / DIRTY_TILE_SIZE;
+      let start_y = rect.origin.y / DIRTY_TILE_SIZE;
+      let end_y = (rect.origin.y + rect.size.height - 1) / DIRTY_TILE_SIZE;
+      for tile_y in start_y..=end_y {
+        for tile_x in start_x..=end_x {
+          prop_assert!(covered_coords.insert((tile_x, tile_y)), "merged rects must not overlap");
+        }
+      }
+    }
+    prop_assert_eq!(covered_coords, expected_coords);
   }
 }

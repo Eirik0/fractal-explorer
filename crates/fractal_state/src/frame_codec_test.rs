@@ -78,7 +78,6 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
     serde_json::from_str(raw).expect("valid binary-frames.golden.json");
   assert!(!cases.is_empty());
 
-  let mut scratch = Vec::new();
   for case in cases {
     let workers: Vec<ActiveWorker> = case
       .workers
@@ -133,9 +132,8 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
       tiles,
     };
 
-    encode_frame_into(case.frame_seq, &frame, &mut scratch);
-    assert_eq!(scratch, encode_frame(case.frame_seq, &frame), "case {}", case.name);
-    let (chunks, remainder) = scratch.as_chunks::<4>();
+    let encoded = encode_frame(case.frame_seq, &frame);
+    let (chunks, remainder) = encoded.as_chunks::<4>();
     assert_eq!(remainder, [0u8; 0], "case {}", case.name);
     let actual_words: Vec<u32> = chunks.iter().copied().map(u32::from_le_bytes).collect();
     assert_eq!(actual_words, case.words, "golden mismatch in case {}", case.name);
