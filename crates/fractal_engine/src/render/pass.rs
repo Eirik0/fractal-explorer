@@ -67,6 +67,13 @@ impl PassMask {
     PASSES[self.first_pass()].step > 1
   }
 
+  /// Returns `true` when pass `0` (`1/4096`, `step == DIRTY_TILE_SIZE`) is enabled, guaranteeing
+  /// every `64x64` tile is completely overwritten before publication so pixel zeroing can be
+  /// skipped on buffer reuse.
+  pub(super) const fn includes_full_tile_coarse(self) -> bool {
+    (self.bits & 1) != 0
+  }
+
   /// Returns the initial scheduling stage: single-sample passes (`1/4096..1x`) when any are
   /// enabled, otherwise the entire supersampling mask (`4x..4096x`).
   pub(super) const fn first_stage(self) -> Self {

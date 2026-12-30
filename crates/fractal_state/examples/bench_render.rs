@@ -236,7 +236,7 @@ fn encode_dirty_frame(
   space: CartesianSpace,
   passes: PassMask,
 ) -> (u32, f64) {
-  image.mark_all_dirty();
+  image.mark_written_dirty();
   let mut tiles = Vec::new();
   image.drain_dirty_tiles(|tile| tiles.push(tile));
   let enabled_passes = u32::from(passes.bits());

@@ -61,9 +61,9 @@ fn cropped_regions_partitions_outer_minus_inner_without_overlap() {
 }
 
 fn assert_first_pixel(image: &SafeImage, expected: Rgb) {
-  let mut pixel = [[0_u8; 4]; 1];
-  image.copy_rect_le_bytes(Rect::new(Point::new(0, 0), Size::new(1, 1)), &mut pixel);
-  assert_eq!(pixel[0], expected.to_u32().to_le_bytes());
+  let mut pixel = Vec::with_capacity(4);
+  image.append_rect_strided_le_bytes(Rect::new(Point::new(0, 0), Size::new(1, 1)), 1, &mut pixel);
+  assert_eq!(pixel.as_slice(), expected.to_u32().to_le_bytes());
 }
 
 fn entry(
@@ -116,7 +116,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   assert!(cursor.poll(&mut state, Size::new(8, 8)).is_none());
 
   let view = image.as_view();
-  let batch = view.dirty_batch();
+  let batch = view.dirty_batch(1);
   view.set_pixel(Point::new(0, 0), Rgb::new(12, 34, 56), &batch);
   drop(batch);
 
@@ -136,7 +136,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   );
   assert_eq!(update.splits, [split_left, split_right]);
   assert_eq!(update.completed, []);
-  assert_eq!(update.tiles, [Rect::new(Point::new(0, 0), size)]);
+  assert_eq!(update.tiles, [DirtyTile::new(Rect::new(Point::new(0, 0), size), 1)]);
   assert_first_pixel(&update.image, Rgb::new(12, 34, 56));
   assert!(cursor.poll(&mut state, size).is_none());
 
@@ -174,6 +174,9 @@ fn frame_state_begin_session_clears_unpolled_overlays_mid_render() {
   let size = Size::new(16, 16);
   let left = Rect::new(Point::new(0, 0), Size::new(8, 16));
   let image = Arc::new(SafeImage::new(size));
+  let view = image.as_view();
+  view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &view.dirty_batch(1));
+  drop(view);
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let worker = Arc::new(TaskControl::new(128, 5, true));
   let mut state = FrameState::new();
@@ -195,7 +198,7 @@ fn frame_state_begin_session_clears_unpolled_overlays_mid_render() {
   assert_eq!(update.splits, []);
   assert_eq!(update.completed, []);
   assert_eq!(update.workers.len(), 1);
-  assert_eq!(update.tiles, [Rect::new(Point::new(0, 0), size)]);
+  assert_eq!(update.tiles, [DirtyTile::new(Rect::new(Point::new(0, 0), size), 1)]);
 }
 
 #[test]
@@ -247,11 +250,11 @@ fn frame_cursor_suppresses_empty_initial_active_frame_without_progress() {
 
   // Flushing even one dirty pixel unlocks active streaming immediately.
   let view = image.as_view();
-  let batch = view.dirty_batch();
+  let batch = view.dirty_batch(1);
   view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &batch);
   drop(batch);
   let active_update = cursor.poll(&mut state, size).expect("first dirty tile unlocks streaming");
-  assert_eq!(active_update.tiles, [bounds]);
+  assert_eq!(active_update.tiles, [DirtyTile::new(bounds, 1)]);
 }
 
 #[test]
@@ -272,7 +275,7 @@ fn frame_state_idle_ack_reconnect_refresh_and_abort() {
     Vec::new(),
   );
   let view = image.as_view();
-  let batch = view.dirty_batch();
+  let batch = view.dirty_batch(1);
   view.set_pixel(Point::new(0, 0), Rgb::new(12, 34, 56), &batch);
   drop(batch);
   state.complete_task([], completed_rect);
@@ -298,7 +301,7 @@ fn frame_state_idle_ack_reconnect_refresh_and_abort() {
   assert_eq!(update.acknowledged_seq, 0);
   assert_eq!(update.splits, []);
   assert_eq!(update.completed, []);
-  assert_eq!(update.tiles, [bounds]);
+  assert_eq!(update.tiles, [DirtyTile::new(bounds, 1)]);
   assert_first_pixel(&update.image, Rgb::new(12, 34, 56));
   assert!(reconnect_cursor.poll(&mut state, size).is_none());
 
@@ -333,13 +336,13 @@ fn frame_cursor_holds_partial_coarse_first_pass_until_full_coverage_and_streams_
     Vec::new(),
   );
   let view = image.as_view();
-  view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &view.dirty_batch());
+  view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &view.dirty_batch(1));
 
   assert!(cursor.poll(&mut state, size).is_none());
   slow_worker.set_current_pass(1);
   let update = cursor.poll(&mut state, size).expect("coherent coarse frame after pass 0 completes");
   assert_eq!(update.completed_passes, 1);
-  assert_eq!(update.tiles, [bounds]);
+  assert_eq!(update.tiles, [DirtyTile::new(bounds, 1)]);
 
   // Narrowest coarse pass (step=2, pass index 4) also holds until pass 4 finishes.
   let quarter_worker = Arc::new(TaskControl::new(500, 4, true));
@@ -376,12 +379,12 @@ fn frame_cursor_holds_partial_coarse_first_pass_until_full_coverage_and_streams_
     [entry(0, 5, bounds, &fine_worker)],
     Vec::new(),
   );
-  let fine_batch = view.dirty_batch();
+  let fine_batch = view.dirty_batch(1);
   view.set_pixel(Point::new(1, 1), Rgb::new(40, 50, 60), &fine_batch);
   drop(fine_batch);
   let fine_update = cursor.poll(&mut state, size).expect("1x-only render streams immediately");
   assert_eq!(fine_update.completed_passes, 0);
-  assert_eq!(fine_update.tiles, [bounds]);
+  assert_eq!(fine_update.tiles, [DirtyTile::new(bounds, 1)]);
 }
 
 #[test]
@@ -499,7 +502,7 @@ fn poll_with_wake_arms_only_for_live_matching_size_and_disarms_stale_or_publishe
   // Publishing a dirty frame disarms the latch so triggers do not wake while a frame is in flight.
   {
     let view = image.as_view();
-    let batch = view.dirty_batch();
+    let batch = view.dirty_batch(1);
     view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &batch);
   }
   assert!(cursor.poll_with_wake(&mut state, size, &latch).is_some());

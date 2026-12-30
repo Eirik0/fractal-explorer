@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use fractal_core::{Point, Rect, Rgb, SafeImage, Size, ViewportPose};
+use fractal_core::{DirtyTile, Point, Rect, Rgb, SafeImage, Size, ViewportPose};
 use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect};
 use serde::Deserialize;
 
@@ -21,6 +21,7 @@ struct GoldenTile {
   y: u32,
   width: u32,
   height: u32,
+  step: u8,
   pixels: Vec<u32>,
 }
 
@@ -98,16 +99,32 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
 
     let image = Arc::new(SafeImage::new(Size::new(case.width, case.height)));
     let view = image.as_view();
-    let batch = view.dirty_batch();
+    let batch = view.dirty_batch(1);
     let mut tiles = Vec::with_capacity(case.tiles.len());
     for tile in &case.tiles {
-      tiles.push(Rect::new(Point::new(tile.x, tile.y), Size::new(tile.width, tile.height)));
-      for row in 0..tile.height {
-        for column in 0..tile.width {
-          let word = tile.pixels[(row * tile.width + column) as usize];
+      let step_u32 = u32::from(tile.step);
+      let grid_w = tile.width.div_ceil(step_u32);
+      let grid_h = tile.height.div_ceil(step_u32);
+      tiles.push(DirtyTile::new(
+        Rect::new(Point::new(tile.x, tile.y), Size::new(tile.width, tile.height)),
+        tile.step,
+      ));
+      for row in 0..grid_h {
+        for column in 0..grid_w {
+          let word = tile.pixels[(row * grid_w + column) as usize];
           let [r, g, b, alpha] = word.to_le_bytes();
           assert_eq!(alpha, 255, "golden pixel alpha must be 255 in case {}", case.name);
-          view.set_pixel(Point::new(tile.x + column, tile.y + row), Rgb::new(r, g, b), &batch);
+          view.fill_rect(
+            Rect::new(
+              Point::new(tile.x + column * step_u32, tile.y + row * step_u32),
+              Size::new(
+                step_u32.min(tile.width - column * step_u32),
+                step_u32.min(tile.height - row * step_u32),
+              ),
+            ),
+            Rgb::new(r, g, b),
+            &batch,
+          );
         }
       }
     }
@@ -166,6 +183,28 @@ fn pack_worker_pass_encodes_worker_low_and_pass_high() {
   assert_eq!(pack_worker_pass(0, 0), 0);
   assert_eq!(pack_worker_pass(0x002a, 7), (7 << 16) | 0x002a);
   assert_eq!(pack_worker_pass(u32::from(u16::MAX), u32::from(u16::MAX)), u32::MAX);
+}
+
+#[test]
+fn pack_tile_width_step_encodes_width_low_and_step_code_high() {
+  for (step, expected_code) in [(1_u8, 0_u32), (2, 1), (4, 2), (8, 3), (16, 4), (32, 5), (64, 6)] {
+    for width in [1_u32, 64, 3_840, TILE_WIDTH_MASK] {
+      let packed = pack_tile_width_step(width, step);
+      assert_eq!(packed, width | (expected_code << TILE_STEP_SHIFT));
+    }
+  }
+}
+
+#[test]
+#[should_panic(expected = "invalid dirty tile step")]
+fn pack_tile_width_step_rejects_non_power_of_two_step() {
+  std::hint::black_box(pack_tile_width_step(64, 3));
+}
+
+#[test]
+#[should_panic(expected = "invalid dirty tile step")]
+fn pack_tile_width_step_rejects_step_above_tile_size() {
+  std::hint::black_box(pack_tile_width_step(64, 128));
 }
 
 #[test]

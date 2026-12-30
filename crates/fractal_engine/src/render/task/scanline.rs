@@ -114,7 +114,7 @@ impl ScanlineWork {
       }
     }
 
-    if !self.image.can_split_aligned(align) {
+    if !self.image.can_split(align) {
       return (self, None);
     }
 
@@ -129,7 +129,7 @@ impl ScanlineWork {
   fn split_vertically(self, passes: PassMask, align: u32) -> (Self, Self) {
     let Self { image, start: Point { x, y }, pass_index } = self;
     let step = PASSES[pass_index].step;
-    let (left, right) = image.split_vertically_aligned(align);
+    let (left, right) = image.split_vertically(align);
     let width = left.bounds().size.width;
     let height = left.bounds().size.height;
 
@@ -153,7 +153,7 @@ impl ScanlineWork {
 
   fn split_horizontally(self, passes: PassMask, align: u32) -> (Self, Self) {
     let Self { image, start: Point { x, y }, pass_index } = self;
-    let (top, bottom) = image.split_horizontally_aligned(align);
+    let (top, bottom) = image.split_horizontally(align);
     let height = top.bounds().size.height;
 
     if y < height {

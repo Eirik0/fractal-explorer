@@ -65,8 +65,8 @@ fn split_active_grid_crops_final_unit_step_pass_and_handles_coarse_step_alignmen
   let right = right_half.unwrap();
   assert_eq!(left_view.bounds(), Rect::new(Point::new(4, 6), Size::new(4, 3)));
   assert_eq!(right.0.bounds(), Rect::new(Point::new(8, 6), Size::new(4, 3)));
-  assert_eq!(left_state.unwrap().grid_size(), Size::new(4, 3));
-  assert_eq!(right.1.unwrap().grid_size(), Size::new(4, 3));
+  assert_eq!(left_state.grid_size(), Size::new(4, 3));
+  assert_eq!(right.1.grid_size(), Size::new(4, 3));
 
   // Final-pass active bounds reduced to a single cell become indivisible after cropping.
   let single_cell = StubGridState {
@@ -77,7 +77,7 @@ fn split_active_grid_crops_final_unit_step_pass_and_handles_coarse_step_alignmen
   let ((cropped_only, cropped_state), second) =
     split_active_grid(image.as_view(), 5, final_mask, single_cell);
   assert_eq!(cropped_only.bounds(), Rect::new(Point::new(19, 11), Size::new(1, 1)));
-  assert_eq!(cropped_state.unwrap().grid_size(), Size::new(1, 1));
+  assert_eq!(cropped_state.grid_size(), Size::new(1, 1));
   assert!(second.is_none());
 
   // Coarse pass 2 (`step == 8`): tile-aligned vertical and horizontal splits always divide cleanly
@@ -94,8 +94,8 @@ fn split_active_grid_crops_final_unit_step_pass_and_handles_coarse_step_alignmen
   let (right_view, right_state) = aligned_right.unwrap();
   assert_eq!(left_view.bounds(), Rect::new(Point::new(0, 0), Size::new(64, 64)));
   assert_eq!(right_view.bounds(), Rect::new(Point::new(64, 0), Size::new(66, 64)));
-  assert_eq!(aligned_left.unwrap().grid_size(), Size::new(8, 8));
-  assert_eq!(right_state.unwrap().grid_size(), Size::new(9, 8));
+  assert_eq!(aligned_left.grid_size(), Size::new(8, 8));
+  assert_eq!(right_state.grid_size(), Size::new(9, 8));
 
   let aligned_portrait = Arc::new(SafeImage::new(Size::new(64, 130)));
   let aligned_portrait_state = StubGridState {
@@ -108,8 +108,8 @@ fn split_active_grid_crops_final_unit_step_pass_and_handles_coarse_step_alignmen
   let (bottom_view, bottom_state) = bottom_aligned.unwrap();
   assert_eq!(top_view.bounds(), Rect::new(Point::new(0, 0), Size::new(64, 64)));
   assert_eq!(bottom_view.bounds(), Rect::new(Point::new(0, 64), Size::new(64, 66)));
-  assert_eq!(top_aligned.unwrap().grid_size(), Size::new(8, 8));
-  assert_eq!(bottom_state.unwrap().grid_size(), Size::new(8, 9));
+  assert_eq!(top_aligned.grid_size(), Size::new(8, 8));
+  assert_eq!(bottom_state.grid_size(), Size::new(8, 9));
 
   // Regions within a single 64x64 tile remain indivisible while `step > 1`.
   let single_tile = Arc::new(SafeImage::new(Size::new(64, 64)));
@@ -121,6 +121,6 @@ fn split_active_grid_crops_final_unit_step_pass_and_handles_coarse_step_alignmen
   let ((kept_view, kept_state), none_half) =
     split_active_grid(single_tile.as_view(), 2, coarse_mask, single_tile_state);
   assert_eq!(kept_view.bounds(), Rect::new(Point::new(0, 0), Size::new(64, 64)));
-  assert_eq!(kept_state.unwrap().grid_size(), Size::new(8, 8));
+  assert_eq!(kept_state.grid_size(), Size::new(8, 8));
   assert!(none_half.is_none());
 }

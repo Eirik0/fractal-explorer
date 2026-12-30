@@ -3,11 +3,12 @@
 use std::sync::atomic::AtomicBool;
 use std::thread;
 
-use fractal_core::{Point, Rect, Rgb, Size, ViewportPose};
+use fractal_core::{DirtyTile, Point, Rect, Rgb, Size, ViewportPose};
 use fractal_engine::render::{ActiveWorker, OverlayRect};
 use fractal_state::frame_codec::{
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
+  pack_tile_width_step,
   pack_worker_pass,
 };
 
@@ -50,18 +51,14 @@ impl SharedFrameSlot {
   }
 
   #[must_use]
-  pub(crate) fn tile_rect(&self, tile_index: usize) -> Rect<u32> {
+  pub(crate) fn tile_words(&self, tile_index: usize) -> [u32; TILE_HEADER_WORDS] {
     let base = tile_index * TILE_HEADER_WORDS;
-    Rect::new(
-      Point::new(
-        self.tiles[base].load(Ordering::Relaxed),
-        self.tiles[base + 1].load(Ordering::Relaxed),
-      ),
-      Size::new(
-        self.tiles[base + 2].load(Ordering::Relaxed),
-        self.tiles[base + 3].load(Ordering::Relaxed),
-      ),
-    )
+    [
+      self.tiles[base].load(Ordering::Relaxed),
+      self.tiles[base + 1].load(Ordering::Relaxed),
+      self.tiles[base + 2].load(Ordering::Relaxed),
+      self.tiles[base + 3].load(Ordering::Relaxed),
+    ]
   }
 
   pub(crate) fn with_pinned_image<R>(&self, visit: impl FnOnce(&SafeImage) -> R) -> Option<R> {
@@ -125,7 +122,7 @@ fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
     }],
     splits: vec![OverlayRect::new(0, 5, top), OverlayRect::new(1, 5, bottom)],
     completed: vec![OverlayRect::new(0, 5, Rect::new(Point::new(0, 0), size))],
-    tiles: vec![Rect::new(Point::new(0, 0), size)],
+    tiles: vec![DirtyTile::new(Rect::new(Point::new(0, 0), size), 64)],
   }
 }
 
@@ -143,7 +140,7 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
   let weak = Arc::downgrade(&image);
   {
     let view = image.as_view();
-    let batch = view.dirty_batch();
+    let batch = view.dirty_batch(1);
     view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &batch);
   }
 
@@ -178,7 +175,7 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
     slot.read_pose(),
     ViewportPose { center: Point::new(-0.5, 0.25), scale_inv: 0.0125, rotation: 0.5 }
   );
-  assert_eq!(slot.tile_rect(0), Rect::new(Point::new(0, 0), Size::new(4, 4)));
+  assert_eq!(slot.tile_words(0), [0, 0, pack_tile_width_step(4, 64), 4]);
   let snapshot = slot.snapshot_telemetry();
   assert_eq!(snapshot.workers, vec![pack_worker_pass(0, 5), 7, 1, 0, 0, 0, 4, 2]);
   assert_eq!(

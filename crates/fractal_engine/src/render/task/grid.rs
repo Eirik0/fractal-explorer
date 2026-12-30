@@ -2,7 +2,7 @@ use fractal_core::{DIRTY_TILE_SIZE, Point, Rect, SafeImageView, Size};
 
 use super::super::pass::{PASSES, PassMask};
 
-pub(super) type SplitGridHalf<S> = (SafeImageView, Option<Box<S>>);
+pub(super) type SplitGridHalf<S> = (SafeImageView, Box<S>);
 
 pub(super) trait GridState: Sized {
   fn grid_size(&self) -> Size<u32>;
@@ -52,8 +52,8 @@ pub(super) fn split_active_grid<S: GridState>(
     }
   }
 
-  if !image.can_split_aligned(align) {
-    return ((image, Some(Box::new(state))), None);
+  if !image.can_split(align) {
+    return ((image, Box::new(state)), None);
   }
 
   let parent_size = state.grid_size();
@@ -63,8 +63,8 @@ pub(super) fn split_active_grid<S: GridState>(
     split_horizontally(image, parent_size, step, align)
   };
 
-  let first_state = Some(Box::new(state.slice(partition.first_rect)));
-  let second_state = Some(Box::new(state.slice(partition.second_rect)));
+  let first_state = Box::new(state.slice(partition.first_rect));
+  let second_state = Box::new(state.slice(partition.second_rect));
   ((partition.first_image, first_state), Some((partition.second_image, second_state)))
 }
 
@@ -74,7 +74,7 @@ fn split_vertically(
   step: u32,
   align: u32,
 ) -> GridPartition {
-  let (first_image, second_image) = image.split_vertically_aligned(align);
+  let (first_image, second_image) = image.split_vertically(align);
   let left_pixel_width = first_image.bounds().size.width;
   debug_assert!(
     left_pixel_width.is_multiple_of(step),
@@ -95,7 +95,7 @@ fn split_horizontally(
   step: u32,
   align: u32,
 ) -> GridPartition {
-  let (first_image, second_image) = image.split_horizontally_aligned(align);
+  let (first_image, second_image) = image.split_horizontally(align);
   let top_pixel_height = first_image.bounds().size.height;
   debug_assert!(
     top_pixel_height.is_multiple_of(step),

@@ -155,8 +155,8 @@ fn pass_sampler_centers_progress_indicators_and_ignores_zero_skipped_cells() {
   // Split a 32x32 image horizontally then vertically to get a non-zero-origin sub-view at (16, 16)
   // with size 16x16.
   let image = Arc::new(SafeImage::new(Size::new(32, 32)));
-  let (_, right_half) = image.as_view().split_longest_axis();
-  let (_, bottom_right) = right_half.split_longest_axis();
+  let (_, right_half) = image.as_view().split_longest_axis(1);
+  let (_, bottom_right) = right_half.split_longest_axis(1);
   assert_eq!(bottom_right.bounds(), Rect::new(Point::new(16, 16), Size::new(16, 16)));
 
   let space =
@@ -296,9 +296,9 @@ fn render_quad_split_pass(
   pass: RenderPass,
 ) -> Vec<u32> {
   let image = Arc::new(SafeImage::new(size));
-  let (left, right) = image.as_view().split_vertically();
-  let (top_left, bottom_left) = left.split_horizontally();
-  let (top_right, bottom_right) = right.split_horizontally();
+  let (left, right) = image.as_view().split_vertically(1);
+  let (top_left, bottom_left) = left.split_horizontally(1);
+  let (top_right, bottom_right) = right.split_horizontally(1);
   for sub_view in [top_left, bottom_left, top_right, bottom_right] {
     let sub_bounds = sub_view.bounds();
     let control = TaskControl::new(100_000, 5, false);

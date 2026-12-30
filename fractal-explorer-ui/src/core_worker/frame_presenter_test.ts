@@ -5,11 +5,14 @@ import {
   DEFAULT_OVERLAY_FADE_MS,
   OVERLAY_COLOR_MONOCHROME,
 } from "../core_protocol/transport_api.ts";
+import { DIRTY_TILE_SIZE, TILE_STEP_SHIFT } from "./frame_api.ts";
 import { EMPTY_WORDS, type DecodedFrame } from "./frame_decoder.ts";
 import { FramePresenter } from "./frame_presenter.ts";
 
 interface PutImageDataRecord {
   readonly pixels: readonly number[];
+  readonly imageWidth: number;
+  readonly imageHeight: number;
   readonly dx: number;
   readonly dy: number;
   readonly dirtyX: number;
@@ -18,12 +21,29 @@ interface PutImageDataRecord {
   readonly dirtyHeight: number;
 }
 
+interface DrawImageRecord {
+  readonly source: FakePresenterCanvas;
+  readonly sx: number;
+  readonly sy: number;
+  readonly sw: number;
+  readonly sh: number;
+  readonly dx: number;
+  readonly dy: number;
+  readonly dw: number;
+  readonly dh: number;
+  readonly smoothing: boolean;
+}
+
 class FakePresenterContext2d {
   public readonly putCalls: PutImageDataRecord[] = [];
+  public readonly drawCalls: DrawImageRecord[] = [];
+  public readonly createdImageDataSizes: (readonly [number, number])[] = [];
   public clearCalls = 0;
   public strokeCalls = 0;
+  public imageSmoothingEnabled = true;
 
   public createImageData(width: number, height: number): ImageData {
+    this.createdImageDataSizes.push([width, height]);
     return {
       data: new Uint8ClampedArray(width * height * 4),
       width,
@@ -35,12 +55,30 @@ class FakePresenterContext2d {
     const [dx = 0, dy = 0, dirtyX = 0, dirtyY = 0, dirtyWidth = 0, dirtyHeight = 0] = coords;
     this.putCalls.push({
       pixels: [...new Uint32Array(imageData.data.buffer)],
+      imageWidth: imageData.width,
+      imageHeight: imageData.height,
       dx,
       dy,
       dirtyX,
       dirtyY,
       dirtyWidth,
       dirtyHeight,
+    });
+  }
+
+  public drawImage(source: FakePresenterCanvas, ...coords: readonly number[]): void {
+    const [sx = 0, sy = 0, sw = 0, sh = 0, dx = 0, dy = 0, dw = 0, dh = 0] = coords;
+    this.drawCalls.push({
+      source,
+      sx,
+      sy,
+      sw,
+      sh,
+      dx,
+      dy,
+      dw,
+      dh,
+      smoothing: this.imageSmoothingEnabled,
     });
   }
 
@@ -102,61 +140,11 @@ function makeDecodedFrame(
 }
 
 function solidTile(x: number, y: number, width: number, height: number, color: number) {
-  return { x, y, width, height, pixels: new Uint32Array(width * height).fill(color) };
+  return { x, y, width, height, step: 1, pixels: new Uint32Array(width * height).fill(color) };
 }
 
 void describe("FramePresenter", () => {
-  void it("falls back to a single bounding-box putImageData when at least half of tiles are dirty and emits one FrameAck per paint", () => {
-    const fractalCanvas = new FakePresenterCanvas(4, 4);
-    const overlayCanvas = new FakePresenterCanvas(4, 4);
-    const acknowledged: number[] = [];
-
-    const presenter = new FramePresenter({
-      fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
-      overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
-      pixelRatio: 1,
-      onFramePainted: seq => {
-        acknowledged.push(seq);
-      },
-    });
-
-    presenter.applyFrame(
-      makeDecodedFrame({
-        frameSeq: 1,
-        tiles: [
-          { x: 1, y: 0, width: 1, height: 2, pixels: new Uint32Array([0xff00_0011, 0xff00_0022]) },
-        ],
-      }),
-    );
-    presenter.applyFrame(
-      makeDecodedFrame({
-        frameSeq: 2,
-        tiles: [
-          { x: 2, y: 2, width: 2, height: 1, pixels: new Uint32Array([0xff00_0033, 0xff00_0044]) },
-        ],
-      }),
-    );
-
-    assert.deepEqual(acknowledged, []);
-    assert.equal(presenter.paint(16), false);
-
-    assert.deepEqual(acknowledged, [2]);
-    assert.equal(fractalCanvas.context.putCalls.length, 1);
-    const blit = fractalCanvas.context.putCalls[0];
-    assert.ok(blit);
-    assert.equal(blit.dirtyX, 1);
-    assert.equal(blit.dirtyY, 0);
-    assert.equal(blit.dirtyWidth, 3);
-    assert.equal(blit.dirtyHeight, 3);
-    assert.equal(blit.pixels[1], 0xff00_0011);
-    assert.equal(blit.pixels[5], 0xff00_0022);
-    assert.equal(blit.pixels[10], 0xff00_0033);
-    assert.equal(blit.pixels[11], 0xff00_0044);
-  });
-
-  void it("merges sparse contiguous dirty tiles into horizontal strips instead of uploading the full viewport", () => {
-    // 256x256 -> 4x4 grid (16 tiles). Marking 3 tiles (< 50%) should produce 2 horizontal strips:
-    // row 0 cols 0..2 -> (0, 0, 128, 64) and row 3 col 3 -> (192, 192, 64, 64).
+  void it("blits step=1 tiles directly in bounded 64-row strips and emits one FrameAck per paint", () => {
     const fractalCanvas = new FakePresenterCanvas(256, 256);
     const overlayCanvas = new FakePresenterCanvas(256, 256);
     const acknowledged: number[] = [];
@@ -170,59 +158,121 @@ void describe("FramePresenter", () => {
       },
     });
 
+    // Zero eager full-res CPU ImageData allocation on construction.
+    assert.deepEqual(fractalCanvas.context.createdImageDataSizes, []);
+
     presenter.applyFrame(
       makeDecodedFrame({
-        frameSeq: 3,
+        frameSeq: 1,
         width: 256,
         height: 256,
-        tiles: [
-          solidTile(0, 0, 64, 64, 0xff00_00aa),
-          solidTile(64, 0, 64, 64, 0xff00_00bb),
-          solidTile(192, 192, 64, 64, 0xff00_00cc),
-        ],
+        tiles: [solidTile(0, 0, 256, 128, 0xff00_00aa)],
+      }),
+    );
+    presenter.applyFrame(
+      makeDecodedFrame({
+        frameSeq: 2,
+        width: 256,
+        height: 256,
+        tiles: [solidTile(192, 192, 64, 64, 0xff00_00cc)],
       }),
     );
 
-    assert.equal(presenter.paint(32), false);
-    assert.deepEqual(acknowledged, [3]);
-    assert.equal(fractalCanvas.context.putCalls.length, 2);
+    assert.deepEqual(acknowledged, []);
+    assert.equal(presenter.paint(16), false);
+
+    // Strip ImageData is capped at width x DIRTY_TILE_SIZE (64 rows), never 256x256.
+    assert.deepEqual(fractalCanvas.context.createdImageDataSizes, [[256, DIRTY_TILE_SIZE]]);
+    assert.deepEqual(acknowledged, [2]);
     assert.deepEqual(
-      fractalCanvas.context.putCalls.map(({ dirtyX, dirtyY, dirtyWidth, dirtyHeight }) => ({
+      fractalCanvas.context.putCalls.map(({ dx, dy, dirtyX, dirtyY, dirtyWidth, dirtyHeight }) => ({
+        dx,
+        dy,
         dirtyX,
         dirtyY,
         dirtyWidth,
         dirtyHeight,
       })),
       [
-        { dirtyX: 0, dirtyY: 0, dirtyWidth: 128, dirtyHeight: 64 },
-        { dirtyX: 192, dirtyY: 192, dirtyWidth: 64, dirtyHeight: 64 },
+        { dx: 0, dy: 0, dirtyX: 0, dirtyY: 0, dirtyWidth: 256, dirtyHeight: 64 },
+        { dx: 0, dy: 64, dirtyX: 0, dirtyY: 0, dirtyWidth: 256, dirtyHeight: 64 },
+        { dx: 192, dy: 192, dirtyX: 0, dirtyY: 0, dirtyWidth: 64, dirtyHeight: 64 },
       ],
     );
+    assert.equal(fractalCanvas.context.putCalls[0]?.pixels[0], 0xff00_00aa);
+    assert.equal(fractalCanvas.context.putCalls[2]?.pixels[0], 0xff00_00cc);
+  });
 
-    // Dense update (8 of 16 tiles == 50%) falls back to one bounding-box upload.
-    fractalCanvas.context.putCalls.length = 0;
-    const denseTiles = [];
-    for (let tileY = 0; tileY < 2; tileY += 1) {
-      for (let tileX = 0; tileX < 4; tileX += 1) {
-        denseTiles.push(solidTile(tileX * 64, tileY * 64, 64, 64, 0xff00_00dd));
-      }
-    }
+  void it("scales up coarse WebSocket tiles via bounded scratch OffscreenCanvas with exact edge alignment", () => {
+    const fractalCanvas = new FakePresenterCanvas(130, 70);
+    const overlayCanvas = new FakePresenterCanvas(130, 70);
+    const scratchCanvases: FakePresenterCanvas[] = [];
+
+    const presenter = new FramePresenter({
+      fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
+      overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
+      pixelRatio: 1,
+      onFramePainted: () => {},
+      createScratchCanvas: (width, height) => {
+        const scratch = new FakePresenterCanvas(width, height);
+        scratchCanvases.push(scratch);
+        return scratch as unknown as OffscreenCanvas;
+      },
+    });
+
+    // Full-viewport step=64 tile on 130x70 -> grid 3x2 drawn into 192x128 (canvas clips at 130x70
+    // so blocks stay 64.00 px with 0.0 px jump).
     presenter.applyFrame(
       makeDecodedFrame({
-        frameSeq: 4,
-        width: 256,
-        height: 256,
-        tiles: denseTiles,
+        frameSeq: 1,
+        width: 130,
+        height: 70,
+        tiles: [
+          {
+            x: 0,
+            y: 0,
+            width: 130,
+            height: 70,
+            step: 64,
+            pixels: new Uint32Array([
+              0xff00_0001, 0xff00_0002, 0xff00_0003, 0xff00_0004, 0xff00_0005, 0xff00_0006,
+            ]),
+          },
+        ],
       }),
     );
-    assert.equal(presenter.paint(48), false);
-    assert.equal(fractalCanvas.context.putCalls.length, 1);
-    const fullBlit = fractalCanvas.context.putCalls[0];
-    assert.ok(fullBlit);
-    assert.equal(fullBlit.dirtyX, 0);
-    assert.equal(fullBlit.dirtyY, 0);
-    assert.equal(fullBlit.dirtyWidth, 256);
-    assert.equal(fullBlit.dirtyHeight, 128);
+    assert.equal(presenter.paint(16), false);
+
+    assert.equal(scratchCanvases.length, 1);
+    const scratch = scratchCanvases[0];
+    assert.ok(scratch);
+    assert.equal(scratch.width, 65);
+    assert.equal(scratch.height, 35);
+    assert.equal(scratch.context.putCalls.length, 1);
+    const scratchPut = scratch.context.putCalls[0];
+    assert.ok(scratchPut);
+    assert.equal(scratchPut.dirtyWidth, 3);
+    assert.equal(scratchPut.dirtyHeight, 2);
+    assert.equal(scratchPut.pixels[0], 0xff00_0001);
+    assert.equal(scratchPut.pixels[65], 0xff00_0004);
+
+    assert.equal(fractalCanvas.context.drawCalls.length, 1);
+    const draw = fractalCanvas.context.drawCalls[0];
+    assert.ok(draw);
+    assert.equal(draw.smoothing, false);
+    assert.deepEqual(
+      {
+        sx: draw.sx,
+        sy: draw.sy,
+        sw: draw.sw,
+        sh: draw.sh,
+        dx: draw.dx,
+        dy: draw.dy,
+        dw: draw.dw,
+        dh: draw.dh,
+      },
+      { sx: 0, sy: 0, sw: 3, sh: 2, dx: 0, dy: 0, dw: 192, dh: 128 },
+    );
   });
 
   void it("stamps queued overlay telemetry with the unified rAF timestamp and acknowledges stale-size frames", () => {
@@ -264,7 +314,7 @@ void describe("FramePresenter", () => {
 
     assert.equal(presenter.resizeFractal(8, 8), true);
     assert.equal(presenter.resizeFractal(8, 8), false);
-    // Canvas retains previous 4x4 bitmap until the first matching 8x8 pixel frame arrives.
+    // Canvas retains previous 4x4 bitmap until the first matching 8x8 pixel frame paints.
     assert.equal(fractalCanvas.width, 4);
     assert.equal(fractalCanvas.height, 4);
 
@@ -274,7 +324,7 @@ void describe("FramePresenter", () => {
         frameSeq: 5,
         width: 4,
         height: 4,
-        tiles: [{ x: 0, y: 0, width: 1, height: 1, pixels: new Uint32Array([0xffff_ffff]) }],
+        tiles: [solidTile(0, 0, 1, 1, 0xffff_ffff)],
       }),
     );
 
@@ -296,7 +346,7 @@ void describe("FramePresenter", () => {
     assert.equal(fractalCanvas.width, 4);
     assert.deepEqual(acknowledged, [1, 5, 6]);
 
-    // First matching-size pixel frame stages ImageData without blanking the canvas until paint().
+    // First matching-size pixel frame queues without blanking the canvas until paint().
     const widthTransitions: number[] = [];
     let currentWidth = fractalCanvas.width;
     Object.defineProperty(fractalCanvas, "width", {
@@ -359,7 +409,7 @@ void describe("FramePresenter", () => {
         tiles: [solidTile(0, 0, 8, 8, 0xff11_1111)],
       }),
     );
-    // Another resize lands before rAF: dirty tiles are cleared and the 4x4 canvas stays intact.
+    // Another resize lands before rAF: queued tiles are dropped and the 4x4 canvas stays intact.
     assert.equal(presenter.resizeFractal(12, 12), true);
     assert.equal(presenter.paint(16), false);
     assert.deepEqual(widthTransitions, []);
@@ -386,118 +436,10 @@ void describe("FramePresenter", () => {
     assert.deepEqual(acknowledged, [1, 2]);
   });
 
-  void it("clears pending dirty tiles on resize and skips reallocation when resized back to active size", () => {
-    const fractalCanvas = new FakePresenterCanvas(4, 4);
-    const overlayCanvas = new FakePresenterCanvas(4, 4);
-    const acknowledged: number[] = [];
-
-    const presenter = new FramePresenter({
-      fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
-      overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
-      pixelRatio: 1,
-      onFramePainted: seq => {
-        acknowledged.push(seq);
-      },
-    });
-
-    const widthTransitions: number[] = [];
-    let currentWidth = fractalCanvas.width;
-    Object.defineProperty(fractalCanvas, "width", {
-      get: () => currentWidth,
-      set: (next: number) => {
-        widthTransitions.push(next);
-        currentWidth = next;
-      },
-      configurable: true,
-    });
-
-    // Queue a 4x4 tile, then resize away before paint(): stale dirty tiles must not paint.
-    presenter.applyFrame(
-      makeDecodedFrame({
-        frameSeq: 1,
-        tiles: [solidTile(0, 0, 4, 4, 0xffaa_aaaa)],
-      }),
-    );
-    assert.equal(presenter.resizeFractal(8, 8), true);
-    assert.equal(presenter.paint(16), false);
-    assert.equal(fractalCanvas.context.putCalls.length, 0);
-    assert.deepEqual(acknowledged, [1]);
-
-    // Resize back to 4x4 before any 8x8 frame arrives: reuses active 4x4 backing store seamlessly.
-    assert.equal(presenter.resizeFractal(4, 4), true);
-    presenter.applyFrame(
-      makeDecodedFrame({
-        frameSeq: 2,
-        tiles: [solidTile(0, 0, 2, 2, 0xffbb_bbbb)],
-      }),
-    );
-    assert.equal(presenter.paint(32), false);
-    assert.deepEqual(widthTransitions, []);
-    assert.equal(fractalCanvas.context.putCalls.length, 1);
-    assert.deepEqual(acknowledged, [1, 2]);
-  });
-
-  void it("uploads full ImageData when deferred canvas reallocation flushes a sparse dirty-tile subset", () => {
-    const fractalCanvas = new FakePresenterCanvas(128, 128);
-    const overlayCanvas = new FakePresenterCanvas(128, 128);
-    const acknowledged: number[] = [];
-
-    const presenter = new FramePresenter({
-      fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
-      overlayCanvas: overlayCanvas as unknown as OffscreenCanvas,
-      pixelRatio: 1,
-      onFramePainted: seq => {
-        acknowledged.push(seq);
-      },
-    });
-
-    // Resize 128x128 -> 256x256, stage a full matching frame into #imageData before rAF, then
-    // oscillate 256x256 -> 257x256 -> 256x256 so pending dirty flags clear while #imageData stays
-    // 256x256 and #fractalCanvas remains 128x128.
-    assert.equal(presenter.resizeFractal(256, 256), true);
-    const allTiles = [];
-    for (let tileY = 0; tileY < 4; tileY += 1) {
-      for (let tileX = 0; tileX < 4; tileX += 1) {
-        allTiles.push(solidTile(tileX * 64, tileY * 64, 64, 64, 0xff11_2233));
-      }
-    }
-    presenter.applyFrame(
-      makeDecodedFrame({ frameSeq: 1, width: 256, height: 256, tiles: allTiles }),
-    );
-    assert.equal(presenter.resizeFractal(257, 256), true);
-    assert.equal(presenter.resizeFractal(256, 256), true);
-    assert.equal(presenter.paint(16), false);
-    assert.equal(fractalCanvas.width, 128);
-    assert.equal(fractalCanvas.context.putCalls.length, 0);
-
-    // Subsequent sparse (< 50%) update triggers deferred canvas resize; presenter must upload full
-    // 256x256 ImageData so non-dirty tiles from frame 1 are never wiped to transparent black.
-    presenter.applyFrame(
-      makeDecodedFrame({
-        frameSeq: 2,
-        width: 256,
-        height: 256,
-        tiles: [solidTile(0, 0, 64, 64, 0xff44_5566)],
-      }),
-    );
-    assert.equal(presenter.paint(32), false);
-    assert.equal(fractalCanvas.width, 256);
-    assert.equal(fractalCanvas.height, 256);
-    assert.equal(fractalCanvas.context.putCalls.length, 1);
-    const blit = fractalCanvas.context.putCalls[0];
-    assert.ok(blit);
-    assert.equal(blit.dirtyX, 0);
-    assert.equal(blit.dirtyY, 0);
-    assert.equal(blit.dirtyWidth, 256);
-    assert.equal(blit.dirtyHeight, 256);
-    assert.equal(blit.pixels[0], 0xff44_5566);
-    assert.equal(blit.pixels[200 * 256 + 200], 0xff11_2233);
-    assert.deepEqual(acknowledged, [1, 2]);
-  });
-
-  void it("blits dirty tiles directly from strided SharedArrayBuffer linear memory without staging", () => {
+  void it("blits fine and coarse strided SharedArrayBuffer tiles directly and commits deferred canvas resize on first matching pixel frame", () => {
     const fractalCanvas = new FakePresenterCanvas(256, 256);
     const overlayCanvas = new FakePresenterCanvas(256, 256);
+    const scratchCanvases: FakePresenterCanvas[] = [];
     const acknowledged: number[] = [];
 
     const presenter = new FramePresenter({
@@ -506,15 +448,22 @@ void describe("FramePresenter", () => {
       pixelRatio: 1,
       onFramePainted: seq => {
         acknowledged.push(seq);
+      },
+      createScratchCanvas: (width, height) => {
+        const scratch = new FakePresenterCanvas(width, height);
+        scratchCanvases.push(scratch);
+        return scratch as unknown as OffscreenCanvas;
       },
     });
 
     const sharedArrayBuffer = new SharedArrayBuffer((16 + 256 * 256) * 4);
     const linearWords = new Uint32Array(sharedArrayBuffer);
     const pixelWordOffset = 16;
-    // Paint pixel (1, 2) inside tile (0, 0, 64, 64) and pixel (200, 200) inside tile (192, 192, 64, 64).
+    // Tile 0 (step=1): pixel (1, 2) inside (0, 0, 64, 64).
     linearWords[pixelWordOffset + 2 * 256 + 1] = 0xff11_2233;
-    linearWords[pixelWordOffset + 200 * 256 + 200] = 0xff44_5566;
+    // Tile 1 (step=64, log2 code=6): top-left pixel (192, 192) inside (192, 192, 64, 64).
+    linearWords[pixelWordOffset + 192 * 256 + 192] = 0xff44_5566;
+    const packedCoarse64 = (64 | (6 << TILE_STEP_SHIFT)) >>> 0;
 
     presenter.applyStridedFrame({
       frameSeq: 9,
@@ -524,7 +473,7 @@ void describe("FramePresenter", () => {
       pixels: linearWords,
       pixelsWordOffset: pixelWordOffset,
       stridePixels: 256,
-      tiles: new Uint32Array([0, 0, 64, 64, 192, 192, 64, 64]),
+      tiles: new Uint32Array([0, 0, 64, 64, 192, 192, packedCoarse64, 64]),
       tileCount: 2,
       workers: EMPTY_WORDS,
       splits: EMPTY_WORDS,
@@ -533,18 +482,26 @@ void describe("FramePresenter", () => {
 
     assert.equal(presenter.paint(16), false);
     assert.deepEqual(acknowledged, [9]);
-    assert.equal(fractalCanvas.context.putCalls.length, 2);
-    const first = fractalCanvas.context.putCalls[0];
-    assert.ok(first);
-    assert.equal(first.dirtyX, 0);
-    assert.equal(first.dirtyY, 0);
-    assert.equal(first.dirtyWidth, 64);
-    assert.equal(first.dirtyHeight, 64);
-    assert.equal(first.pixels[2 * 256 + 1], 0xff11_2233);
-    assert.equal(first.pixels[200 * 256 + 200], 0xff44_5566);
+    assert.equal(fractalCanvas.context.putCalls.length, 1);
+    const fineBlit = fractalCanvas.context.putCalls[0];
+    assert.ok(fineBlit);
+    assert.equal(fineBlit.dx, 0);
+    assert.equal(fineBlit.dy, 0);
+    assert.equal(fineBlit.dirtyWidth, 64);
+    assert.equal(fineBlit.dirtyHeight, 64);
+    assert.equal(fineBlit.pixels[2 * 256 + 1], 0xff11_2233);
 
-    // Deferred resize leaves canvas untouched until the first matching-size strided frame arrives,
-    // then zeroes dimensions before allocating the replacement backing store.
+    assert.equal(fractalCanvas.context.drawCalls.length, 1);
+    const coarseDraw = fractalCanvas.context.drawCalls[0];
+    assert.ok(coarseDraw);
+    assert.equal(coarseDraw.dx, 192);
+    assert.equal(coarseDraw.dy, 192);
+    assert.equal(coarseDraw.dw, 64);
+    assert.equal(coarseDraw.dh, 64);
+    assert.equal(scratchCanvases[0]?.context.putCalls[0]?.pixels[0], 0xff44_5566);
+
+    // Deferred resize leaves canvas untouched across resize and 0-tile frames, then commits
+    // directly on the first matching-size pixel frame inside rAF without staging detached tiles.
     const widthTransitions: number[] = [];
     let currentWidth = fractalCanvas.width;
     Object.defineProperty(fractalCanvas, "width", {
@@ -568,16 +525,33 @@ void describe("FramePresenter", () => {
       pixels: resizedPixels,
       pixelsWordOffset: 16,
       stridePixels: 128,
-      tiles: new Uint32Array([0, 0, 64, 64]),
-      tileCount: 1,
+      tiles: EMPTY_WORDS,
+      tileCount: 0,
       workers: EMPTY_WORDS,
       splits: EMPTY_WORDS,
       completed: EMPTY_WORDS,
     });
     assert.deepEqual(widthTransitions, []);
-    assert.equal(presenter.paint(32), false);
+
+    presenter.applyStridedFrame({
+      frameSeq: 11,
+      renderId: 3,
+      width: 128,
+      height: 128,
+      pixels: resizedPixels,
+      pixelsWordOffset: 16,
+      stridePixels: 128,
+      tiles: new Uint32Array([0, 0, packedCoarse64, 64]),
+      tileCount: 1,
+      workers: EMPTY_WORDS,
+      splits: EMPTY_WORDS,
+      completed: EMPTY_WORDS,
+    });
+    // Pixel data is blitted immediately during applyStridedFrame, so subsequent SAB reuse is safe.
+    resizedPixels[16] = 0;
     assert.deepEqual(widthTransitions, [0, 128]);
-    assert.equal(fractalCanvas.context.putCalls.at(-1)?.pixels[0], 0xff77_8899);
-    assert.deepEqual(acknowledged, [9, 10]);
+    assert.equal(scratchCanvases.at(-1)?.context.putCalls.at(-1)?.pixels[0], 0xff77_8899);
+    assert.equal(presenter.paint(32), false);
+    assert.deepEqual(acknowledged, [9, 11]);
   });
 });

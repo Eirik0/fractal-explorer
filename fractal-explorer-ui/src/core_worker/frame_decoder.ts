@@ -10,6 +10,8 @@ import {
   OVERLAY_RECT_WORDS,
   PASS_PROGRESS_WORDS,
   TILE_HEADER_WORDS,
+  TILE_STEP_SHIFT,
+  TILE_WIDTH_MASK,
 } from "./frame_api.ts";
 
 const POSE_WORD_COUNT = 8;
@@ -17,6 +19,7 @@ const POSE_BYTE_LENGTH = 4 * Float64Array.BYTES_PER_ELEMENT;
 const FRAME_ACK_BYTE_LENGTH = FRAME_ACK_WORDS * Uint32Array.BYTES_PER_ELEMENT;
 const MAX_U32 = 0xffff_ffff;
 const FULL_PASS_PROGRESS = 255;
+const MAX_TILE_STEP_CODE = 6;
 
 export const ACTIVE_WORKER_OFFSET: {
   readonly packed: 0;
@@ -60,6 +63,7 @@ export interface DecodedTile {
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly step: number;
   readonly pixels: Uint32Array;
 }
 
@@ -211,6 +215,16 @@ export function unpackPassIndex(packed: number): number {
   return packed >>> 16;
 }
 
+export function unpackTileWidth(packed: number): number {
+  return packed & TILE_WIDTH_MASK;
+}
+
+export function unpackTileStep(packed: number): number {
+  const code = packed >>> TILE_STEP_SHIFT;
+  assert(code <= MAX_TILE_STEP_CODE, "Invalid dirty-tile step code");
+  return 1 << code;
+}
+
 function decodeViewportPoseFromWords(words: Uint32Array, wordOffset: number): ViewportPose {
   assert(wordOffset + POSE_WORD_COUNT <= words.length, "ViewportPose word slice out of bounds");
   const byteOffset = words.byteOffset + wordOffset * Uint32Array.BYTES_PER_ELEMENT;
@@ -284,20 +298,25 @@ function decodeTiles(
     assert(cursor + TILE_HEADER_WORDS <= words.length, "Truncated dirty-tile header");
     const x = readTelemetryWord(words, cursor);
     const y = readTelemetryWord(words, cursor + 1);
-    const width = readTelemetryWord(words, cursor + 2);
+    const packedWidth = readTelemetryWord(words, cursor + 2);
     const height = readTelemetryWord(words, cursor + 3);
+    const width = unpackTileWidth(packedWidth);
+    const step = unpackTileStep(packedWidth);
     assert(
       width > 0 && height > 0 && x + width <= frameWidth && y + height <= frameHeight,
       "Dirty-tile bounds fall outside frame dimensions",
     );
+    const gridWidth = Math.ceil(width / step);
+    const gridHeight = Math.ceil(height / step);
     const pixelStart = cursor + TILE_HEADER_WORDS;
-    const pixelEnd = pixelStart + width * height;
+    const pixelEnd = pixelStart + gridWidth * gridHeight;
     assert(pixelEnd <= words.length, "Truncated dirty-tile pixel payload");
     tiles.push({
       x,
       y,
       width,
       height,
+      step,
       pixels: words.subarray(pixelStart, pixelEnd),
     });
     cursor = pixelEnd;

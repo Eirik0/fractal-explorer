@@ -307,12 +307,12 @@ impl FloodFillWork {
   ) -> (Self, Option<Self>) {
     let ((first_image, first_state), second) = split_active_grid(image, pass_index, passes, state);
     (
-      Self { image: first_image, order, pass_index, state: first_state },
+      Self { image: first_image, order, pass_index, state: Some(first_state) },
       second.map(|(second_image, second_state)| Self {
         image: second_image,
         order,
         pass_index,
-        state: second_state,
+        state: Some(second_state),
       }),
     )
   }

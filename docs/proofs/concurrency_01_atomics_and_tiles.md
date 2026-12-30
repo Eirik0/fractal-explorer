@@ -7,28 +7,47 @@ and escape-time kernel proofs).
 
 ## Lock-Free Tile Release-Acquire Ordering
 
-**Symbols:** `DirtyTileBatch`, `SafeImage`, `SafeImageView` in
+**Symbols:** `DirtyTile`, `DirtyTileBatch`, `SafeImage`, `SafeImageView` in
 `crates/fractal_core/src/safe_image.rs`.
 
 **Claim:** When worker threads write pixels through disjoint `SafeImageView` regions using
-`Ordering::Relaxed` and publish `64x64` tile bits through `DirtyTileBatch` (`Ordering::Release`),
-any reader draining dirty bits via `drain_dirty_tiles` (`Ordering::Acquire`) observes tear-free,
-up-to-date RGBA pixels across every drained tile without locks or data races.
+`Ordering::Relaxed` and publish `64x64` tile subsample steps and dirty bits through `DirtyTileBatch`
+(`Ordering::Release`), any reader draining dirty tiles via `drain_dirty_tiles` (`Ordering::Acquire`)
+or refreshing written tiles via `mark_written_dirty` observes tear-free, up-to-date RGBA pixels and
+valid power-of-two subsample steps (`1..=64`) across every drained tile without locks, data races,
+or stale-pose leaks—even when pixel zeroing is skipped on renders starting with pass `0` (`1/4096`,
+`step == 64`).
 
 **Proof:**
 
 1. **Spatial disjointness (zero pixel write-write races):** `SafeImageView::split_horizontally` and
    `split_vertically` partition $[0, W) \times [0, H)$ into strictly disjoint half-open rectangles.
-   Within any active pass generation, at most one worker holds a `SafeImageView` covering index $p =
-   y W + x$, so `buffer[p].store(rgba, Ordering::Relaxed)` has a unique writer per pass.
+   During coarse passes (`step > 1`), partitions and work-stealing splits align strictly to
+   `DIRTY_TILE_SIZE` (`64`), ensuring at most one worker owns any `64x64` tile during subsampling;
+   within every active pass generation, at most one worker holds a `SafeImageView` covering index
+   $p = y W + x$, so `buffer[p].store(rgba, Ordering::Relaxed)` has a unique writer per pass.
 
-2. **Release-sequence synchronization on `dirty_tiles[w]`:** After storing `buffer[p]`, the worker
-   marks tile $(t_x, t_y) = (x \gg 6, y \gg 6)$ in `DirtyTileBatch`, which executes
+2. **Monotonic `tile_steps` publication & zero-clear `1/4096` safety:** Each `64x64` tile slot in
+   `tile_steps` initializes to `UNWRITTEN_TILE_STEP` (`u8::MAX`). Exclusive buffer reuse via
+   `Arc::get_mut` either wipes pixels and metadata (`clear`, when pass `0` is disabled) or resets
+   only `dirty_tiles` and `tile_steps` (`reset_tile_metadata`, when pass `0` is enabled). After
+   storing all pixels of a pixel or `step x step` block, `DirtyTileBatch` records tile $(t_x, t_y) =
+   (x \gg 6, y \gg 6)$: on the first touch of a tile within a batch, `SafeImage::record_tile_step`
+   checks `tile_steps[tile_index].load(Ordering::Relaxed) > step` and executes
+   `tile_steps[tile_index].fetch_min(step, Ordering::Release)` (at most 7 atomic RMWs per tile
+   across `64 -> 32 -> 16 -> 8 -> 4 -> 2 -> 1`, zero per-pixel atomics). Because pass `0` writes a
+   full `64x64` block covering 100% of the clipped tile strictly before
+   `record_tile_step(tile_index, 64)`, no tile transitions out of `UNWRITTEN_TILE_STEP` until every
+   pixel in that tile belongs to the current render. `mark_written_dirty` loads
+   `tile_steps[tile_index]` with `Ordering::Acquire` and only sets dirty bits
+   (`fetch_or(..., Ordering::Release)`) for tiles `!= UNWRITTEN_TILE_STEP`, so mid-render reconnects
+   never expose unwritten stale-pose pixels.
+
+3. **Release-sequence synchronization on `dirty_tiles[w]`:** After updating
+   `tile_steps[tile_index]`, `DirtyTileBatch` executes
    `dirty_tiles[w].fetch_or(mask, Ordering::Release)` on word switch, every `SAMPLES_FLUSH_STRIDE`
    (`64`) writes, explicit `flush()`, and `Drop` (covering `Cancel`, `Split`, and `Yield` exits).
-   Likewise, `mark_all_dirty` uses `fetch_or(mask, Ordering::Release)` rather than a plain `store`.
-
-3. Under the C++20 / Rust atomic memory model, consecutive atomic read-modify-write operations
+   Under the C++20 / Rust atomic memory model, consecutive atomic read-modify-write operations
    (`fetch_or`) on `dirty_tiles[w]` form a continuous **release sequence** headed by each worker's
    `Release` RMW. When the frame encoder executes
    `let bits = dirty_tiles[w].swap(0, Ordering::Acquire)` and observes bit $b = 1$, that `Acquire`
@@ -36,11 +55,14 @@ up-to-date RGBA pixels across every drained tile without locks or data races.
    `swap(0)`, establishing a strict happens-before chain:
 
    ```text
-   buffer[p].store(Relaxed) -> fetch_or(Release) -> swap(0, Acquire) -> buffer[p].load(Relaxed)
+   buffer[p].store(Relaxed) -> tile_steps[tile_index].fetch_min(Release)
+     -> dirty_tiles[w].fetch_or(Release) -> dirty_tiles[w].swap(0, Acquire)
+     -> tile_steps[tile_index].load(Acquire) -> buffer[p].load(Relaxed)
    ```
 
-   Therefore every pixel modification that set bit $b$ before the `swap(0)` is guaranteed visible to
-   the reader's subsequent `Relaxed` pixel loads. $\square$
+   Therefore every pixel modification and subsample step recorded before the `swap(0)` is guaranteed
+   visible to `drain_dirty_tiles` (merging only contiguous same-step tiles) and to the reader's
+   subsequent `Relaxed` pixel loads in `append_rect_strided_le_bytes` / `SharedFrameSlot`. $\square$
 
 ## Cooperative Time-Slice Monotonic Progress
 
@@ -63,11 +85,57 @@ when a single high-iteration pixel exceeds the slice budget—and never overwrit
    is `true`. Hence at slice start (`made_progress == false`), an already-expired deadline cannot
    preempt the first pixel/cell evaluation; every `StepOutcome::Yield` decreases remaining task work
    strictly monotonically (`work_after < work_before`), guaranteeing finite termination.
-3. `TaskControl::request_yield` executes
-   `interrupt_flag.compare_exchange(INTERRUPT_NONE, INTERRUPT_YIELD, Ordering::Relaxed, Ordering::Relaxed)`
-   (`INTERRUPT_YIELD = 3`). If another thread or controller has already written `INTERRUPT_SPLIT`
-   (`1`) or `INTERRUPT_CANCEL` (`2`), the CAS fails harmlessly and preserves the higher-priority
-   state. $\square$
+3. `TaskControl::request_yield` executes a CAS loop on `TaskControl::state` (`AtomicU8`) that
+   transitions any non-interrupted running state (`current < INTERRUPT_SPLIT`:
+   `RUNNING_COARSE_LOCKED`, `RUNNING_FINE_READY`, or `RUNNING_SPLIT_WHEN_FINE`) to `INTERRUPT_YIELD`
+   (`5`), guaranteeing `is_interrupted()` on return while preserving higher-priority
+   `INTERRUPT_SPLIT` (`3`) and `INTERRUPT_CANCEL` (`4`) states (any cleared deferred split is
+   re-armed by `RenderCoordinator::complete_worker(RenderResult::Yield)` via `schedule_splits()`).
+   $\square$
+
+## Deferred Split-When-Fine Handoff
+
+**Symbols:** `SplitEligibility`,
+`TaskControl::{arm_split_when_fine, enable_split, has_pending_split, split_eligibility}` in
+`crates/fractal_core/src/task_control.rs`; `RenderCoordinator::schedule_splits` in
+`crates/fractal_engine/src/render/coordinator.rs`; `PassSampler::new` in
+`crates/fractal_engine/src/render/task/sampler.rs`.
+
+**Claim:** Encoding both coarse/fine split readiness and interrupt reasons inside a single
+`TaskControl::state` (`AtomicU8`: `RUNNING_COARSE_LOCKED = 0`, `RUNNING_FINE_READY = 1`,
+`RUNNING_SPLIT_WHEN_FINE = 2`, `INTERRUPT_SPLIT = 3`, `INTERRUPT_CANCEL = 4`, `INTERRUPT_YIELD = 5`)
+and classifying tasks in a single atomic load (`split_eligibility`) guarantees that (a) concurrent
+`schedule_splits()` and `enable_split()` always converge to `INTERRUPT_SPLIT` with zero lost splits,
+(b) `has_pending_split()` never transiently observes `false` during promotion so
+`active_count + splits_in_flight <= target_threads` holds unconditionally, and (c)
+`INTERRUPT_CANCEL` is strictly terminal while hot-loop `is_interrupted()` executes a single
+`Ordering::Relaxed` load.
+
+**Proof:**
+
+1. **Zero lost splits (single-load classification + single-variable modification order):**
+   `RenderCoordinator::schedule_splits` classifies each active task via a single atomic load in
+   `TaskControl::split_eligibility` (selecting `Ready` before `CoarseLocked`), dispatching
+   `Ready -> request_split()` and `CoarseLocked -> arm_split_when_fine()`. Both
+   `arm_split_when_fine()` and `enable_split()` execute compare-exchange loops on the same
+   `AtomicU8` (`state`). By C++20/Rust modification-order coherence on a single atomic object, a
+   concurrent `enable_split()` cannot drop a task between separate ready/coarse scans: whichever RMW
+   succeeds first from `RUNNING_COARSE_LOCKED` moves `state` to either `RUNNING_SPLIT_WHEN_FINE` or
+   `RUNNING_FINE_READY`, and the second thread's CAS observes the updated state and atomically
+   transitions it to `INTERRUPT_SPLIT`.
+2. **Thread-cap preservation (`active_count + splits_in_flight <= target_threads`):** Once
+   `RenderCoordinator::schedule_splits` reserves an idle slot via `arm_split_when_fine()`, `state`
+   becomes `RUNNING_SPLIT_WHEN_FINE` (or immediately `INTERRUPT_SPLIT`). Promotion upon entering
+   `step == 1` (`PassSampler::new` -> `enable_split()`) performs the single atomic CAS
+   `RUNNING_SPLIT_WHEN_FINE -> INTERRUPT_SPLIT`. Because `has_pending_split()` returns `true` for
+   both states, no concurrent `schedule_splits()` call can ever observe
+   `has_pending_split() == false` and double-book the reserved worker slot.
+3. **Terminal `Cancel` dominance & zero hot-loop cost:** `request_cancel()` stores
+   `INTERRUPT_CANCEL` (`4`), and every non-cancel mutator (`arm_split_when_fine`, `enable_split`,
+   `request_split`, `request_yield`) leaves `INTERRUPT_CANCEL` unchanged. Inner escape-time loops
+   (`is_interrupted()`, `check_interrupt()`) read only
+   `state.load(Ordering::Relaxed) >= INTERRUPT_SPLIT`, adding zero extra loads or synchronization to
+   pixel evaluation. $\square$
 
 ## Edge-Triggered Frame Wake Latch Dekker Ordering
 

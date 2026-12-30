@@ -61,11 +61,12 @@ impl<'a> PassSampler<'a> {
     if pass.step == 1 && image.bounds().size.area() > 1 {
       context.control().enable_split();
     }
+    let pass_step = u8::try_from(pass.step).expect("pass step fits in u8");
     let sub_step = 1.0 / f64::from(pass.samples);
     Self {
       context,
       image,
-      dirty_batch: image.dirty_batch(),
+      dirty_batch: image.dirty_batch(pass_step),
       bounds: image.bounds(),
       pass,
       half_step: f64::from(pass.step) * 0.5,
@@ -133,8 +134,7 @@ impl<'a> PassSampler<'a> {
     self.context.control().check_interrupt()?;
 
     let step = self.pass.step;
-    let indicator_x =
-      self.bounds.origin.x + view_pixel.x + (self.bounds.size.width - view_pixel.x).min(step) / 2;
+    let indicator_x = self.bounds.origin.x + view_pixel.x + step / 2;
     self.context.control().set_current_pixel(Point::new(indicator_x, row.indicator_y));
 
     let space = self.context.cartesian_space();

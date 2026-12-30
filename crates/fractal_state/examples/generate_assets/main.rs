@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{env, fs};
 
-use fractal_core::{CartesianSpace, Point, Rect, SafeImage, Size, TaskControl, ViewportView};
+use fractal_core::{CartesianSpace, Point, SafeImage, Size, TaskControl, ViewportView};
 use fractal_engine::fractals::Fractal;
 use fractal_engine::render::{
   PassMask,
@@ -141,10 +141,9 @@ fn render_rgb_16x(
   assert!(matches!(result, RenderResult::Complete), "static asset render must complete");
 
   let pixel_count = usize::try_from(size.area()).expect("pixel count fits in usize");
-  let mut rgba = vec![[0_u8; 4]; pixel_count];
-  image.copy_rect_le_bytes(Rect::new(Point::new(0, 0), size), &mut rgba);
   let mut rgb = Vec::with_capacity(pixel_count * 3);
-  for [red, green, blue, _] in rgba {
+  for word in image.pixels() {
+    let [red, green, blue, _] = word.to_le_bytes();
     rgb.extend_from_slice(&[red, green, blue]);
   }
   rgb

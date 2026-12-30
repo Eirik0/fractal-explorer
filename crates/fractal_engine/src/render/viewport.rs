@@ -38,22 +38,29 @@ impl ViewportState {
   }
 
   /// Returns a writable `SafeImage` for the next render: reuses the cached buffer when no active
-  /// reader holds a clone (`Arc::strong_count == 1`), or allocates a fresh buffer if an
+  /// reader holds a clone (`Arc::get_mut`), calling `clear()` when `clear_pixels` is true or
+  /// `reset_tile_metadata()` when `1/4096` overwrites every tile, or allocates a fresh buffer if an
   /// asynchronous consumer is still reading the previous `Arc<SafeImage>` lock-free outside the
   /// frame mutex.
-  pub(super) fn acquire_writable_image(&mut self) -> Arc<SafeImage> {
+  pub(super) fn acquire_writable_image(&mut self, clear_pixels: bool) -> Arc<SafeImage> {
     let size = self.size;
-    let needs_fresh =
-      self.image.as_ref().is_none_or(|image| image.size() != size || Arc::strong_count(image) > 1);
-    if needs_fresh {
-      // Release any previous cached handle before allocating its replacement so RHS evaluation
-      // never holds two SafeImage buffers simultaneously on 32-bit Wasm heaps.
-      self.image = None;
-      self.image = Some(Arc::new(SafeImage::new(size)));
+    if let Some(cached) = self.image.as_mut()
+      && cached.size() == size
+      && let Some(exclusive) = Arc::get_mut(cached)
+    {
+      if clear_pixels {
+        exclusive.clear();
+      } else {
+        exclusive.reset_tile_metadata();
+      }
+      return Arc::clone(cached);
     }
-    let image = self.image.as_ref().expect("viewport image initialized");
-    debug_assert_eq!(image.size(), size, "allocated SafeImage must match viewport size");
-    Arc::clone(image)
+    // Release any previous cached handle before allocating its replacement so RHS evaluation
+    // never holds two SafeImage buffers simultaneously on 32-bit Wasm heaps.
+    self.image = None;
+    let fresh = Arc::new(SafeImage::new(size));
+    self.image = Some(Arc::clone(&fresh));
+    fresh
   }
 
   pub(super) fn current_image(&self) -> Arc<SafeImage> {
@@ -73,33 +80,23 @@ pub(super) fn partition_viewport(
   mode: PartitionMode,
 ) -> Vec<SafeImageView> {
   let target_threads = usize::try_from(thread_count.get()).expect("u32 fits in usize");
+  let alignments: &[u32] = match mode {
+    PartitionMode::CoarseTileAligned => &[DIRTY_TILE_SIZE],
+    PartitionMode::CoarseAlignedWithPixelFallback => &[DIRTY_TILE_SIZE, 1],
+  };
   let mut sub_images = vec![image.as_view()];
 
-  while sub_images.len() < target_threads {
-    let Some((index, _)) = sub_images
-      .iter()
-      .enumerate()
-      .filter(|(_, view)| view.can_split_aligned(DIRTY_TILE_SIZE))
-      .max_by_key(|(_, view)| view.bounds().size.area())
-    else {
-      break;
-    };
-    let (left, right) = sub_images.remove(index).split_longest_axis_aligned(DIRTY_TILE_SIZE);
-    sub_images.push(left);
-    sub_images.push(right);
-  }
-
-  if mode == PartitionMode::CoarseAlignedWithPixelFallback {
+  for &align in alignments {
     while sub_images.len() < target_threads {
-      let (index, _) = sub_images
+      let Some((index, _)) = sub_images
         .iter()
         .enumerate()
+        .filter(|(_, view)| view.can_split(align))
         .max_by_key(|(_, view)| view.bounds().size.area())
-        .expect("images vector is empty");
-      if sub_images[index].bounds().size.area() <= 1 {
+      else {
         break;
-      }
-      let (left, right) = sub_images.remove(index).split_longest_axis();
+      };
+      let (left, right) = sub_images.remove(index).split_longest_axis(align);
       sub_images.push(left);
       sub_images.push(right);
     }

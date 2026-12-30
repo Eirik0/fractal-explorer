@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::fmt;
 
-use fractal_core::{Rect, Size};
+use fractal_core::{DIRTY_TILE_SIZE, Rect, Size};
 use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect, PASS_COUNT};
 
 pub const FRAME_ACK_WORDS: usize = 1;
@@ -14,6 +14,8 @@ pub const FRAME_HEADER_WORDS: usize = 23;
 pub const ACTIVE_WORKER_WORDS: usize = 8;
 pub const OVERLAY_RECT_WORDS: usize = 5;
 pub const TILE_HEADER_WORDS: usize = 4;
+pub const TILE_STEP_SHIFT: u32 = 29;
+pub const TILE_WIDTH_MASK: u32 = 536_870_911;
 pub const NO_CURSOR_COORD: u32 = 4_294_967_295;
 
 const _: () = {
@@ -21,6 +23,7 @@ const _: () = {
   assert!(FRAME_POSE_OFFSET_WORDS + 8 == FRAME_PASS_PROGRESS_OFFSET_WORDS);
   assert!(PASS_PROGRESS_WORDS * 4 == PASS_COUNT);
   assert!(FRAME_PASS_PROGRESS_OFFSET_WORDS + PASS_PROGRESS_WORDS == FRAME_HEADER_WORDS);
+  assert!(TILE_WIDTH_MASK == (1_u32 << TILE_STEP_SHIFT) - 1);
   assert!(NO_CURSOR_COORD == u32::MAX);
 };
 
@@ -78,7 +81,8 @@ pub const fn decode_frame_ack(bytes: &[u8]) -> Result<u32, FrameAckDecodeError> 
 /// - variable payload: `workers` (`8w`: `[packed_worker_pass, task_id, cursor_x, cursor_y,
 ///   bounds_x, bounds_y, bounds_w, bounds_h]`), `splits` (`5w`: `[packed_worker_pass, x, y, width,
 ///   height]`), `completed` (`5w`: `[packed_worker_pass, x, y, width, height]`), and `tiles` (`4w`
-///   `[x, y, width, height]` + `width * height` row-major RGBA `u32` words).
+///   `[x, y, packed_width_step, height]` + `ceil(width / step) * ceil(height / step)` subsampled
+///   row-major RGBA `u32` words).
 #[must_use]
 pub fn encode_frame(frame_seq: u32, frame: &FrameUpdate) -> Vec<u8> {
   let total_words = validate_and_measure_frame(frame);
@@ -191,6 +195,14 @@ pub const fn pack_worker_pass(worker_id: u32, pass_index: u32) -> u32 {
   u32::from_le_bytes([w0, w1, p0, p1])
 }
 
+/// Packs a dirty tile's width (`1..=TILE_WIDTH_MASK`) and 3-bit `log2(step)` code (`0..=6` for
+/// `1..=64`; code `7` reserved) into tile header word 2 (`step == 1` leaves `width` unchanged).
+#[must_use]
+pub const fn pack_tile_width_step(width: u32, step: u8) -> u32 {
+  assert!(width > 0 && width <= TILE_WIDTH_MASK, "tile width out of 29-bit wire range");
+  width | (encode_tile_step_code(step) << TILE_STEP_SHIFT)
+}
+
 const fn encode_f64_words(value: f64) -> [u32; 2] {
   let bytes = value.to_le_bytes();
   [
@@ -251,12 +263,17 @@ fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
   let completed_words =
     frame.completed.len().checked_mul(OVERLAY_RECT_WORDS).expect("completed words fit in usize");
   let mut tile_words = 0_usize;
-  for &rect in &frame.tiles {
-    assert_rect_within_frame(rect, size, "dirty tile");
-    let area = usize::try_from(rect.size.area()).expect("tile area fits in usize");
+  for &tile in &frame.tiles {
+    assert_rect_within_frame(tile.rect, size, "dirty tile");
+    let _ = encode_tile_step_code(tile.step);
+    let step = u32::from(tile.step);
+    let grid_w = tile.rect.size.width.div_ceil(step);
+    let grid_h = tile.rect.size.height.div_ceil(step);
+    let pixels = Size::new(grid_w, grid_h).area();
+    let pixels = usize::try_from(pixels).expect("subsampled tile pixel count fits in usize");
     tile_words = tile_words
       .checked_add(TILE_HEADER_WORDS)
-      .and_then(|words| words.checked_add(area))
+      .and_then(|words| words.checked_add(pixels))
       .expect("tile words fit in usize");
   }
 
@@ -269,13 +286,19 @@ fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
 }
 
 fn append_dirty_tiles(frame: &FrameUpdate, frame_data: &mut Vec<u8>) {
-  for &rect in &frame.tiles {
-    frame_data.extend_from_slice(&rect.origin.x.to_le_bytes());
-    frame_data.extend_from_slice(&rect.origin.y.to_le_bytes());
-    frame_data.extend_from_slice(&rect.size.width.to_le_bytes());
-    frame_data.extend_from_slice(&rect.size.height.to_le_bytes());
-    frame.image.append_rect_le_bytes(rect, frame_data);
+  for &tile in &frame.tiles {
+    frame_data.extend_from_slice(&tile.rect.origin.x.to_le_bytes());
+    frame_data.extend_from_slice(&tile.rect.origin.y.to_le_bytes());
+    frame_data
+      .extend_from_slice(&pack_tile_width_step(tile.rect.size.width, tile.step).to_le_bytes());
+    frame_data.extend_from_slice(&tile.rect.size.height.to_le_bytes());
+    frame.image.append_rect_strided_le_bytes(tile.rect, tile.step, frame_data);
   }
+}
+
+const fn encode_tile_step_code(step: u8) -> u32 {
+  assert!(step.is_power_of_two() && (step as u32) <= DIRTY_TILE_SIZE, "invalid dirty tile step");
+  step.trailing_zeros()
 }
 
 const fn assert_worker_pass_fits(worker_id: u32, pass_index: u32) {

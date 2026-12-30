@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use fractal_core::{Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
+use fractal_core::{DirtyTile, Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
 
 use super::pass::{PASS_COUNT, PASSES, PassMask};
 use super::wake::FrameWakeLatch;
@@ -45,7 +45,7 @@ pub struct FrameUpdate {
   pub workers: Vec<ActiveWorker>,
   pub splits: Vec<OverlayRect>,
   pub completed: Vec<OverlayRect>,
-  pub tiles: Vec<Rect<u32>>,
+  pub tiles: Vec<DirtyTile>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -180,7 +180,7 @@ impl FrameCursor {
       };
 
     let mut tiles = Vec::new();
-    image.drain_dirty_tiles(|rect| tiles.push(rect));
+    image.drain_dirty_tiles(|tile| tiles.push(tile));
 
     if active_watermark.is_some()
       && tiles.is_empty()
@@ -290,7 +290,7 @@ impl FrameState {
     self.splits.clear();
     self.completed.clear();
     if let Some(image) = &self.image {
-      image.mark_all_dirty();
+      image.mark_written_dirty();
     }
   }
 

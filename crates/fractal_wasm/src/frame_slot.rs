@@ -18,6 +18,7 @@ use fractal_state::frame_codec::{
   encode_active_worker_words,
   encode_frame_header_words,
   encode_overlay_rect_words,
+  pack_tile_width_step,
 };
 
 use crate::abi::{
@@ -177,10 +178,10 @@ impl SharedFrameSlot {
     let header_words = encode_frame_header_words(frame_seq, &frame);
 
     for (chunk, tile) in self.tiles.as_chunks::<TILE_HEADER_WORDS>().0.iter().zip(&frame.tiles) {
-      chunk[0].store(tile.origin.x, Ordering::Relaxed);
-      chunk[1].store(tile.origin.y, Ordering::Relaxed);
-      chunk[2].store(tile.size.width, Ordering::Relaxed);
-      chunk[3].store(tile.size.height, Ordering::Relaxed);
+      chunk[0].store(tile.rect.origin.x, Ordering::Relaxed);
+      chunk[1].store(tile.rect.origin.y, Ordering::Relaxed);
+      chunk[2].store(pack_tile_width_step(tile.rect.size.width, tile.step), Ordering::Relaxed);
+      chunk[3].store(tile.rect.size.height, Ordering::Relaxed);
     }
 
     let (workers_byte_offset, splits_byte_offset, completed_byte_offset) = {

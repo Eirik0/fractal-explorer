@@ -478,6 +478,8 @@ constants = [
   "OVERLAY_RECT_WORDS",
   "PASS_PROGRESS_WORDS",
   "TILE_HEADER_WORDS",
+  "TILE_STEP_SHIFT",
+  "TILE_WIDTH_MASK",
 ]
 output = "fractal-explorer-ui/src/core_worker/frame_api.ts"
 sources = [

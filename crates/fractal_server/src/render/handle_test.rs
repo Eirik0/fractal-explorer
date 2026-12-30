@@ -41,7 +41,7 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut cursor = FrameCursor::new();
     let mut canvas = [0_u32; 24];
-    let mut tile_words = Vec::new();
+    let mut tile_bytes = Vec::new();
     let mut final_ack_seq = 0_u32;
     let mut completed = false;
 
@@ -49,12 +49,12 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
       if let Some(frame) = reader.poll_frame(1, target_size, &mut cursor) {
         final_ack_seq = frame.acknowledged_seq;
         let stride = target_size.width as usize;
-        for &rect in &frame.tiles {
+        for &tile in &frame.tiles {
+          let rect = tile.rect;
           let w = rect.size.width as usize;
-          let h = rect.size.height as usize;
-          tile_words.resize(w * h, [0_u8; 4]);
-          frame.image.copy_rect_le_bytes(rect, &mut tile_words);
-          for (row, source_row) in tile_words.chunks_exact(w).enumerate() {
+          tile_bytes.clear();
+          frame.image.append_rect_strided_le_bytes(rect, 1, &mut tile_bytes);
+          for (row, source_row) in tile_bytes.as_chunks::<4>().0.chunks_exact(w).enumerate() {
             let destination = (rect.origin.y as usize + row) * stride + rect.origin.x as usize;
             for (pixel, &bytes) in canvas[destination..destination + w].iter_mut().zip(source_row) {
               *pixel = u32::from_le_bytes(bytes);

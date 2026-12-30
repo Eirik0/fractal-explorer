@@ -90,6 +90,11 @@ fn pass_mask_try_new_bounds() {
 
 #[test]
 fn pass_mask_two_tier_stage_decomposition() {
+  assert!(PassMask::DEFAULT.includes_full_tile_coarse());
+  assert!(PassMask::try_new(1).unwrap().includes_full_tile_coarse());
+  assert!(!PassMask::try_new(1 << 1).unwrap().includes_full_tile_coarse());
+  assert!(!PassMask::try_new(1 << 5).unwrap().includes_full_tile_coarse());
+
   let stage1 = PassMask::DEFAULT.first_stage();
   assert_eq!(stage1.bits(), BASE_STAGE_BITS);
   let stage2 = PassMask::DEFAULT.next_stage(stage1).expect("AA stage follows base stage");

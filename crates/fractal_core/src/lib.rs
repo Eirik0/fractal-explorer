@@ -19,5 +19,5 @@ pub use self::cartesian_space::{
 };
 pub use self::geometry::{Point, Rect, Size};
 pub use self::palette::{ColorStep, Palette, Rgb};
-pub use self::safe_image::{DIRTY_TILE_SIZE, DirtyTileBatch, SafeImage, SafeImageView};
-pub use self::task_control::{Interrupt, TaskControl};
+pub use self::safe_image::{DIRTY_TILE_SIZE, DirtyTile, DirtyTileBatch, SafeImage, SafeImageView};
+pub use self::task_control::{Interrupt, SplitEligibility, TaskControl};

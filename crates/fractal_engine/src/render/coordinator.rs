@@ -5,6 +5,7 @@ use fractal_core::{
   DIRTY_TILE_SIZE,
   Rect,
   Size,
+  SplitEligibility,
   TaskControl,
   ViewTransform,
   ViewportView,
@@ -307,30 +308,6 @@ impl RenderCoordinator {
     self.active_count == 0
   }
 
-  fn schedule_splits(&self) {
-    let min_split_samples = PASSES[self.active_stage.last_pass()].samples_per_pixel();
-    let mut splits_in_flight =
-      self.active_tasks.iter().flatten().filter(|task| task.control.is_splitting()).count();
-
-    let target_threads =
-      usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
-    while self.active_count + splits_in_flight < target_threads {
-      let Some(slowest_task) = self
-        .active_tasks
-        .iter()
-        .flatten()
-        .filter(|task| task.control.can_split_above(min_split_samples))
-        .max_by_key(|task| task.control.samples_remaining())
-      else {
-        break;
-      };
-      // Recreating `TaskControl` on worker assignment makes racing against natural task completion
-      // harmless.
-      slowest_task.control.request_split();
-      splits_in_flight += 1;
-    }
-  }
-
   fn sync_viewport_space_size(&mut self, size: Size<u32>) {
     if let Some(viewport) = &mut self.viewport {
       viewport.set_space_size(size);
@@ -381,8 +358,7 @@ impl RenderCoordinator {
     self.active_stage = stage;
     let viewport = self.viewport.as_mut().expect("render requires initialized viewport");
     let pose = viewport.cartesian_space().pose();
-    let image = viewport.acquire_writable_image();
-    image.clear_dirty_tiles();
+    let image = viewport.acquire_writable_image(!stage.includes_full_tile_coarse());
     let partition_mode = if stage.starts_with_coarse_pass() {
       PartitionMode::CoarseTileAligned
     } else {
@@ -407,6 +383,7 @@ impl RenderCoordinator {
     }
 
     self.has_valid_render = true;
+    self.schedule_splits();
     frame_state.start_render(
       RenderStart {
         image,
@@ -419,6 +396,42 @@ impl RenderCoordinator {
       initial_splits,
     );
     assignments
+  }
+
+  fn schedule_splits(&self) {
+    let min_split_samples = PASSES[self.active_stage.last_pass()].samples_per_pixel();
+    let stage_reaches_unit_step = PASSES[self.active_stage.last_pass()].step == 1;
+    let mut splits_in_flight =
+      self.active_tasks.iter().flatten().filter(|task| task.control.has_pending_split()).count();
+
+    let target_threads =
+      usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
+    while self.active_count + splits_in_flight < target_threads {
+      let Some((task, eligibility)) = self
+        .active_tasks
+        .iter()
+        .flatten()
+        .filter_map(|task| {
+          let eligibility = task.control.split_eligibility(min_split_samples)?;
+          if eligibility == SplitEligibility::CoarseLocked
+            && (!stage_reaches_unit_step || task.bounds.size.area() <= 1)
+          {
+            return None;
+          }
+          Some((task, eligibility))
+        })
+        .max_by_key(|(task, eligibility)| (*eligibility, task.control.samples_remaining()))
+      else {
+        break;
+      };
+      // Recreating `TaskControl` on worker assignment makes racing against natural task completion
+      // harmless; `arm_split_when_fine` promotes a concurrent `enable_split` directly to split.
+      match eligibility {
+        SplitEligibility::Ready => task.control.request_split(),
+        SplitEligibility::CoarseLocked => task.control.arm_split_when_fine(),
+      }
+      splits_in_flight += 1;
+    }
   }
 
   fn launch_next_stage(
@@ -485,7 +498,7 @@ impl RenderCoordinator {
     let bounds = work.image().bounds();
     let current_pass = work.current_pass();
     let align = if PASSES[usize::from(current_pass)].step > 1 { DIRTY_TILE_SIZE } else { 1 };
-    let can_split = work.image().can_split_aligned(align);
+    let can_split = work.image().can_split(align);
     let control = Arc::new(TaskControl::new(
       work.count_remaining_samples(self.active_stage),
       current_pass,
@@ -507,5 +520,8 @@ impl RenderCoordinator {
 }
 
 #[cfg(test)]
-#[path = "coordinator_test.rs"]
-mod tests;
+#[path = "coordinator_test/lifecycle_test.rs"]
+mod lifecycle_test;
+#[cfg(test)]
+#[path = "coordinator_test/trace_test.rs"]
+mod trace_test;

@@ -1,34 +1,55 @@
+mod dirty_merger;
+
 use std::cell::Cell;
 use std::ptr;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
+use self::dirty_merger::DirtyRectMerger;
 use crate::geometry::{Point, Rect, Size};
 use crate::palette::Rgb;
 
 pub const DIRTY_TILE_SIZE: u32 = 64;
 const DIRTY_TILE_SHIFT: u32 = 6;
+const UNWRITTEN_TILE_STEP: u8 = u8::MAX;
 const _: () = {
   const fn assert_send_sync<T: Send + Sync>() {}
   const fn assert_send<T: Send>() {}
   assert!(usize::BITS >= u32::BITS);
   assert!((1_u32 << DIRTY_TILE_SHIFT) == DIRTY_TILE_SIZE);
+  assert_send_sync::<DirtyTile>();
   assert_send_sync::<SafeImage>();
   assert_send_sync::<SafeImageView>();
   assert_send::<DirtyTileBatch<'_>>();
 };
 
-/// A lock-free image buffer backed by `AtomicU32` pixels and a `64x64`-tile atomic dirty bitmask
-/// (`<= 1 KiB` up to 8K).
+/// A merged dirty pixel rectangle paired with the finest power-of-two subsample step (`1..=64`)
+/// written across its constituent `64x64` tiles.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DirtyTile {
+  pub rect: Rect<u32>,
+  pub step: u8,
+}
+
+impl DirtyTile {
+  #[must_use]
+  pub const fn new(rect: Rect<u32>, step: u8) -> Self {
+    assert!(is_valid_tile_step(step), "dirty tile step must be a power of two in 1..=64");
+    Self { rect, step }
+  }
+}
+
+/// A lock-free image buffer backed by `AtomicU32` pixels, a `64x64`-tile atomic dirty bitmask
+/// (`<= 1 KiB` up to 8K), and per-tile `AtomicU8` subsample step metadata (`~2 KiB` at 4K).
 ///
 /// `proof-ref: concurrency_01#lock-free-tile-release-acquire-ordering`
 #[derive(Debug)]
 pub struct SafeImage {
   size: Size<u32>,
   tiles_x: u32,
-  tiles_y: u32,
   buffer: Box<[AtomicU32]>,
   dirty_tiles: Box<[AtomicU64]>,
+  tile_steps: Box<[AtomicU8]>,
 }
 
 impl SafeImage {
@@ -45,7 +66,11 @@ impl SafeImage {
     let dirty_words = tile_count.div_ceil(u64::BITS as usize);
     let dirty_tiles =
       (0..dirty_words).map(|_| AtomicU64::new(0)).collect::<Vec<_>>().into_boxed_slice();
-    Self { size, tiles_x, tiles_y, buffer, dirty_tiles }
+    let tile_steps = (0..tile_count)
+      .map(|_| AtomicU8::new(UNWRITTEN_TILE_STEP))
+      .collect::<Vec<_>>()
+      .into_boxed_slice();
+    Self { size, tiles_x, buffer, dirty_tiles, tile_steps }
   }
 
   pub fn pixels(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
@@ -64,47 +89,53 @@ impl SafeImage {
     self.size
   }
 
-  /// Zeroes all pixels (`alpha = 0`) and clears dirty-tile bits when the caller holds exclusive
-  /// ownership (`Arc::get_mut`), eliminating stale-pose pixels before a new render starts.
+  /// Zeroes all pixels (`alpha = 0`), dirty-tile bits, and per-tile subsample steps when the caller
+  /// holds exclusive ownership (`Arc::get_mut`), eliminating stale-pose pixels before a render that
+  /// does not start with a full-tile `step == 64` pass.
   pub fn clear(&mut self) {
     for pixel in &mut self.buffer {
       *pixel.get_mut() = 0;
     }
+    self.reset_tile_metadata();
+  }
+
+  /// Resets dirty-tile bits and per-tile subsample steps without wiping pixel memory when exclusive
+  /// ownership is held and the upcoming render starts with a full-tile `1/4096` (`step == 64`)
+  /// pass that overwrites every pixel of each tile before publishing it.
+  pub fn reset_tile_metadata(&mut self) {
     for word in &mut self.dirty_tiles {
       *word.get_mut() = 0;
     }
-  }
-
-  /// Clears all dirty-tile bits when starting a fresh render after cancelled workers have drained.
-  pub fn clear_dirty_tiles(&self) {
-    for word in &self.dirty_tiles {
-      word.store(0, Ordering::Relaxed);
+    for step in &mut self.tile_steps {
+      *step.get_mut() = UNWRITTEN_TILE_STEP;
     }
   }
 
-  /// Marks every valid `64x64` tile dirty (e.g., to trigger a full refresh for a newly connected
-  /// client).
-  pub fn mark_all_dirty(&self) {
-    let tile_count = usize::try_from(u64::from(self.tiles_x) * u64::from(self.tiles_y))
-      .expect("tile count fits in usize");
-    let full_words = tile_count / (u64::BITS as usize);
-    let remainder = tile_count % (u64::BITS as usize);
+  /// Marks every `64x64` tile already written during the current render dirty (e.g., to trigger a
+  /// refresh for a newly connected client without publishing unwritten zero-clear tiles).
+  pub fn mark_written_dirty(&self) {
     // Use atomic RMW `fetch_or` rather than `store` so concurrent worker release sequences are
     // preserved.
-    for word in &self.dirty_tiles[..full_words] {
-      word.fetch_or(u64::MAX, Ordering::Release);
-    }
-    if remainder > 0 {
-      self.dirty_tiles[full_words].fetch_or((1_u64 << remainder) - 1, Ordering::Release);
+    for (word_index, step_chunk) in self.tile_steps.chunks(u64::BITS as usize).enumerate() {
+      let mut mask = 0_u64;
+      for (bit, slot) in step_chunk.iter().enumerate() {
+        if slot.load(Ordering::Acquire) != UNWRITTEN_TILE_STEP {
+          mask |= 1_u64 << bit;
+        }
+      }
+      if mask != 0 {
+        self.dirty_tiles[word_index].fetch_or(mask, Ordering::Release);
+      }
     }
   }
 
-  /// Atomically drains every dirty `64x64` tile (`Ordering::Acquire`), merges contiguous
+  /// Atomically drains every dirty `64x64` tile (`Ordering::Acquire`), merges contiguous same-step
   /// horizontal runs and matching vertical spans into maximal disjoint pixel rectangles, and
-  /// invokes `visit` with each clipped rectangle.
-  pub fn drain_dirty_tiles(&self, mut visit: impl FnMut(Rect<u32>)) {
+  /// invokes `visit` with each clipped [`DirtyTile`].
+  pub fn drain_dirty_tiles(&self, mut visit: impl FnMut(DirtyTile)) {
     let tiles_x = self.tiles_x;
-    let mut merger = DirtyRectMerger::new(self.size);
+    let mut emit = |rect, step| visit(DirtyTile::new(rect, step));
+    let mut merger = DirtyRectMerger::new(self.size, DIRTY_TILE_SIZE);
     for (word_index, word) in self.dirty_tiles.iter().enumerate() {
       if word.load(Ordering::Relaxed) == 0 {
         continue;
@@ -119,38 +150,62 @@ impl SafeImage {
           reason = "tile index fits in u32 for valid image dimensions"
         )]
         let tile_index = (base + bit) as u32;
-        merger.push_tile(tile_index % tiles_x, tile_index / tiles_x, &mut visit);
+        let step = self.tile_steps[tile_index as usize].load(Ordering::Acquire);
+        assert!(
+          is_valid_tile_step(step),
+          "dirty tile must record a valid subsample step before setting its dirty bit"
+        );
+        merger.push_tile(tile_index % tiles_x, tile_index / tiles_x, step, &mut emit);
       }
     }
-    merger.finish(&mut visit);
+    merger.finish(&mut emit);
   }
 
-  /// Copies row-major RGBA pixels inside `rect` directly into little-endian 4-byte wire words
-  /// (`Ordering::Relaxed`).
-  pub fn copy_rect_le_bytes(&self, rect: Rect<u32>, destination: &mut [[u8; 4]]) {
-    let area = self.assert_rect_in_bounds(rect);
-    assert_eq!(destination.len(), area, "destination word slice must match copy rect area");
-
-    let width = rect.size.width as usize;
-    let stride = self.size.width as usize;
-    let mut offset = (rect.origin.y as usize) * stride + (rect.origin.x as usize);
-    if width == stride {
-      for (pixel, out) in self.buffer[offset..offset + area].iter().zip(destination) {
-        *out = pixel.load(Ordering::Relaxed).to_le_bytes();
-      }
+  /// Appends subsampled row-major RGBA pixels inside `rect` stepped by a power-of-two `step`
+  /// (`1..=64`) directly onto `destination` as little-endian bytes (`Ordering::Relaxed`).
+  pub fn append_rect_strided_le_bytes(&self, rect: Rect<u32>, step: u8, destination: &mut Vec<u8>) {
+    assert!(is_valid_tile_step(step), "tile step must be a power of two in 1..=64");
+    if step == 1 {
+      self.append_rect_le_bytes(rect, destination);
       return;
     }
-    for destination_row in destination.chunks_exact_mut(width) {
-      for (pixel, out) in self.buffer[offset..offset + width].iter().zip(destination_row) {
-        *out = pixel.load(Ordering::Relaxed).to_le_bytes();
-      }
-      offset += stride;
+    let _area = self.assert_rect_in_bounds(rect);
+    let step_u32 = u32::from(step);
+    let step_usize = usize::from(step);
+    let grid_w = rect.size.width.div_ceil(step_u32) as usize;
+    let grid_h = rect.size.height.div_ceil(step_u32) as usize;
+    let pixel_count = grid_w.checked_mul(grid_h).expect("subsampled pixel count fits in usize");
+    destination.reserve(pixel_count.checked_mul(4).expect("subsampled byte length fits in usize"));
+
+    let stride = self.size.width as usize;
+    let start_x = rect.origin.x as usize;
+    let end_x = (rect.origin.x + rect.size.width) as usize;
+    let start_y = rect.origin.y as usize;
+    let end_y = (rect.origin.y + rect.size.height) as usize;
+    for y in (start_y..end_y).step_by(step_usize) {
+      let row_offset = y * stride;
+      let row_slice = &self.buffer[row_offset + start_x..row_offset + end_x];
+      destination.extend(
+        row_slice
+          .iter()
+          .step_by(step_usize)
+          .flat_map(|pixel| pixel.load(Ordering::Relaxed).to_le_bytes()),
+      );
     }
   }
 
-  /// Appends row-major RGBA pixels inside `rect` directly onto `destination` as little-endian
-  /// bytes (`Ordering::Relaxed`) without pre-zeroing buffer slack.
-  pub fn append_rect_le_bytes(&self, rect: Rect<u32>, destination: &mut Vec<u8>) {
+  #[must_use]
+  pub fn as_view(self: &Arc<Self>) -> SafeImageView {
+    let bounds = Rect::new(Point::new(0, 0), self.size);
+    SafeImageView {
+      image: Arc::clone(self),
+      start_offset: 0,
+      stride: self.size.width as usize,
+      bounds,
+    }
+  }
+
+  fn append_rect_le_bytes(&self, rect: Rect<u32>, destination: &mut Vec<u8>) {
     let area = self.assert_rect_in_bounds(rect);
     destination.reserve(area.checked_mul(4).expect("pixel byte length fits in usize"));
 
@@ -169,17 +224,6 @@ impl SafeImage {
     }
   }
 
-  #[must_use]
-  pub fn as_view(self: &Arc<Self>) -> SafeImageView {
-    let bounds = Rect::new(Point::new(0, 0), self.size);
-    SafeImageView {
-      image: Arc::clone(self),
-      start_offset: 0,
-      stride: self.size.width as usize,
-      bounds,
-    }
-  }
-
   fn assert_rect_in_bounds(&self, rect: Rect<u32>) -> usize {
     assert!(rect.size.width > 0, "copy rect width must be non-zero");
     assert!(rect.size.height > 0, "copy rect height must be non-zero");
@@ -195,21 +239,29 @@ impl SafeImage {
   }
 
   #[inline]
-  const fn dirty_tile_bit(&self, tile_column: u32, tile_row: u32) -> (usize, u64) {
-    let tile_index = (tile_row as usize) * (self.tiles_x as usize) + (tile_column as usize);
-    (tile_index >> 6, 1_u64 << (tile_index & 63))
+  const fn dirty_tile_index(&self, tile_column: u32, tile_row: u32) -> usize {
+    (tile_row as usize) * (self.tiles_x as usize) + (tile_column as usize)
+  }
+
+  #[inline]
+  fn record_tile_step(&self, tile_index: usize, step: u8) {
+    let slot = &self.tile_steps[tile_index];
+    if slot.load(Ordering::Relaxed) > step {
+      slot.fetch_min(step, Ordering::Release);
+    }
   }
 }
 
-/// Zero-allocation per-worker accumulator that coalesces `64x64` dirty-tile bits into one `Release`
-/// RMW per batch.
+/// Zero-allocation per-worker accumulator coalescing `64x64` dirty-tile bits and step metadata.
 ///
-/// Automatically flushes any remaining dirty bits on drop so early returns (`Cancel`, `Split`,
+/// Tracks each tile's finest written subsample step (`<= 7` atomic updates per tile over a full
+/// render) and flushes any remaining dirty bits on drop so early returns (`Cancel`, `Split`,
 /// `Yield`) never drop updates.
 #[derive(Debug)]
 #[must_use]
 pub struct DirtyTileBatch<'a> {
   image: &'a SafeImage,
+  pass_step: u8,
   word_index: Cell<usize>,
   mask: Cell<u64>,
 }
@@ -224,8 +276,9 @@ impl<'a> DirtyTileBatch<'a> {
   }
 
   #[inline]
-  const fn new(image: &'a SafeImage) -> Self {
-    Self { image, word_index: Cell::new(0), mask: Cell::new(0) }
+  const fn new(image: &'a SafeImage, pass_step: u8) -> Self {
+    assert!(is_valid_tile_step(pass_step), "dirty tile batch step must be valid");
+    Self { image, pass_step, word_index: Cell::new(0), mask: Cell::new(0) }
   }
 
   #[inline]
@@ -248,15 +301,21 @@ impl<'a> DirtyTileBatch<'a> {
 
   #[inline]
   fn record_tile(&self, tile_column: u32, tile_row: u32) {
-    let (word_index, bit) = self.image.dirty_tile_bit(tile_column, tile_row);
+    let tile_index = self.image.dirty_tile_index(tile_column, tile_row);
+    let word_index = tile_index >> 6;
+    let bit = 1_u64 << (tile_index & 63);
     let current_mask = self.mask.get();
     if self.word_index.get() == word_index {
+      if (current_mask & bit) == 0 {
+        self.image.record_tile_step(tile_index, self.pass_step);
+      }
       self.mask.set(current_mask | bit);
       return;
     }
     if current_mask != 0 {
       self.image.dirty_tiles[self.word_index.get()].fetch_or(current_mask, Ordering::Release);
     }
+    self.image.record_tile_step(tile_index, self.pass_step);
     self.word_index.set(word_index);
     self.mask.set(bit);
   }
@@ -286,8 +345,8 @@ impl SafeImageView {
     self.bounds
   }
 
-  pub fn dirty_batch(&self) -> DirtyTileBatch<'_> {
-    DirtyTileBatch::new(&self.image)
+  pub fn dirty_batch(&self, pass_step: u8) -> DirtyTileBatch<'_> {
+    DirtyTileBatch::new(&self.image, pass_step)
   }
 
   /// Writes a single pixel and records its `64x64` tile into `batch` without executing a per-pixel
@@ -340,23 +399,14 @@ impl SafeImageView {
   }
 
   #[must_use]
-  pub const fn can_split_aligned(&self, align: u32) -> bool {
+  pub const fn can_split(&self, align: u32) -> bool {
     assert!(align > 0, "split alignment must be non-zero");
     self.bounds.size.width > align || self.bounds.size.height > align
   }
 
   #[must_use]
-  pub fn split_longest_axis(self) -> (Self, Self) {
-    if self.is_landscape() { self.split_vertically() } else { self.split_horizontally() }
-  }
-
-  #[must_use]
-  pub fn split_longest_axis_aligned(self, align: u32) -> (Self, Self) {
-    if self.is_landscape() {
-      self.split_vertically_aligned(align)
-    } else {
-      self.split_horizontally_aligned(align)
-    }
+  pub fn split_longest_axis(self, align: u32) -> (Self, Self) {
+    if self.is_landscape() { self.split_vertically(align) } else { self.split_horizontally(align) }
   }
 
   #[must_use]
@@ -365,18 +415,7 @@ impl SafeImageView {
   }
 
   #[must_use]
-  pub fn split_horizontally(self) -> (Self, Self) {
-    let Size { width, height } = self.bounds.size;
-    assert!(height >= 2, "cannot split view with height < 2 horizontally");
-    let h1 = height.div_ceil(2);
-    let h2 = height - h1;
-    let top = self.clone().into_sub_image(Rect::new(Point::new(0, 0), Size::new(width, h1)));
-    let bottom = self.into_sub_image(Rect::new(Point::new(0, h1), Size::new(width, h2)));
-    (top, bottom)
-  }
-
-  #[must_use]
-  pub fn split_horizontally_aligned(self, align: u32) -> (Self, Self) {
+  pub fn split_horizontally(self, align: u32) -> (Self, Self) {
     let Size { width, height } = self.bounds.size;
     let h1 = split_aligned_midpoint(height, align);
     let h2 = height - h1;
@@ -386,18 +425,7 @@ impl SafeImageView {
   }
 
   #[must_use]
-  pub fn split_vertically(self) -> (Self, Self) {
-    let Size { width, height } = self.bounds.size;
-    assert!(width >= 2, "cannot split view with width < 2 vertically");
-    let w1 = width.div_ceil(2);
-    let w2 = width - w1;
-    let left = self.clone().into_sub_image(Rect::new(Point::new(0, 0), Size::new(w1, height)));
-    let right = self.into_sub_image(Rect::new(Point::new(w1, 0), Size::new(w2, height)));
-    (left, right)
-  }
-
-  #[must_use]
-  pub fn split_vertically_aligned(self, align: u32) -> (Self, Self) {
+  pub fn split_vertically(self, align: u32) -> (Self, Self) {
     let Size { width, height } = self.bounds.size;
     let w1 = split_aligned_midpoint(width, align);
     let w2 = width - w1;
@@ -453,102 +481,8 @@ impl SafeImageView {
   }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct TileRun {
-  column_start: u32,
-  column_end: u32,
-  row_start: u32,
-  row_end: u32,
-}
-
-struct DirtyRectMerger {
-  image_size: Size<u32>,
-  active_runs: Vec<TileRun>,
-  next_runs: Vec<TileRun>,
-  active_row: u32,
-  pending: Option<(u32, u32, u32)>,
-}
-
-impl DirtyRectMerger {
-  const fn new(image_size: Size<u32>) -> Self {
-    Self {
-      image_size,
-      active_runs: Vec::new(),
-      next_runs: Vec::new(),
-      active_row: 0,
-      pending: None,
-    }
-  }
-
-  fn push_tile(&mut self, tile_column: u32, tile_row: u32, visit: &mut impl FnMut(Rect<u32>)) {
-    let Some((pending_row, column_start, column_end)) = self.pending else {
-      self.pending = Some((tile_row, tile_column, tile_column + 1));
-      return;
-    };
-    if tile_row == pending_row && tile_column == column_end {
-      self.pending = Some((pending_row, column_start, column_end + 1));
-      return;
-    }
-    self.push_row_run(column_start, column_end, pending_row);
-    if tile_row > pending_row {
-      self.commit_row(pending_row, visit);
-    }
-    self.pending = Some((tile_row, tile_column, tile_column + 1));
-  }
-
-  fn finish(mut self, visit: &mut impl FnMut(Rect<u32>)) {
-    if let Some((pending_row, column_start, column_end)) = self.pending.take() {
-      if self.active_runs.is_empty() && self.next_runs.is_empty() {
-        emit_tile_run(
-          self.image_size,
-          TileRun { column_start, column_end, row_start: pending_row, row_end: pending_row + 1 },
-          visit,
-        );
-        return;
-      }
-      self.push_row_run(column_start, column_end, pending_row);
-      self.commit_row(pending_row, visit);
-    }
-    for run in self.active_runs {
-      emit_tile_run(self.image_size, run, visit);
-    }
-  }
-
-  fn push_row_run(&mut self, column_start: u32, column_end: u32, row: u32) {
-    self.next_runs.push(TileRun { column_start, column_end, row_start: row, row_end: row + 1 });
-  }
-
-  fn commit_row(&mut self, row: u32, visit: &mut impl FnMut(Rect<u32>)) {
-    if !self.active_runs.is_empty() && self.active_row + 1 != row {
-      for run in self.active_runs.drain(..) {
-        emit_tile_run(self.image_size, run, visit);
-      }
-    }
-
-    let mut active_cursor = 0_usize;
-    for next in &mut self.next_runs {
-      while active_cursor < self.active_runs.len()
-        && self.active_runs[active_cursor].column_start < next.column_start
-      {
-        emit_tile_run(self.image_size, self.active_runs[active_cursor], visit);
-        active_cursor += 1;
-      }
-      if active_cursor < self.active_runs.len() {
-        let active = self.active_runs[active_cursor];
-        if active.column_start == next.column_start && active.column_end == next.column_end {
-          next.row_start = active.row_start;
-          active_cursor += 1;
-        }
-      }
-    }
-    for &run in &self.active_runs[active_cursor..] {
-      emit_tile_run(self.image_size, run, visit);
-    }
-
-    self.active_runs.clear();
-    std::mem::swap(&mut self.active_runs, &mut self.next_runs);
-    self.active_row = row;
-  }
+const fn is_valid_tile_step(step: u8) -> bool {
+  step.is_power_of_two() && (step as u32) <= DIRTY_TILE_SIZE
 }
 
 // Single-pass `flat_map` into pre-reserved `destination` avoids double-copying through a stack
@@ -563,28 +497,16 @@ const fn split_aligned_midpoint(length: u32, align: u32) -> u32 {
   if align == 1 {
     return length.div_ceil(2);
   }
-  let max_split = ((length - 1) / align) * align;
   let align_u64 = align as u64;
-  let ideal = ((length as u64 / 2 + align_u64 / 2) / align_u64) * align_u64;
+  // For all integers `length >= align + 1`, `align <= floor(length/2) + floor(align/2) <= length -
+  // 1`, so rounding to the nearest multiple of `align` stays strictly within `align..length`.
   #[expect(
     clippy::cast_possible_truncation,
-    reason = "clamped between align and max_split < length, both u32"
+    reason = "nearest multiple of align is bounded strictly below length (u32)"
   )]
-  if ideal < align_u64 {
-    align
-  } else if ideal > max_split as u64 {
-    max_split
-  } else {
-    ideal as u32
+  {
+    (((length as u64 / 2 + align_u64 / 2) / align_u64) * align_u64) as u32
   }
-}
-
-fn emit_tile_run(image_size: Size<u32>, run: TileRun, visit: &mut impl FnMut(Rect<u32>)) {
-  let x = run.column_start * DIRTY_TILE_SIZE;
-  let y = run.row_start * DIRTY_TILE_SIZE;
-  let end_x = run.column_end.saturating_mul(DIRTY_TILE_SIZE).min(image_size.width);
-  let end_y = run.row_end.saturating_mul(DIRTY_TILE_SIZE).min(image_size.height);
-  visit(Rect::new(Point::new(x, y), Size::new(end_x - x, end_y - y)));
 }
 
 #[cfg(test)]
