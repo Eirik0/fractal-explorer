@@ -46,6 +46,7 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
     "check-miri",
     "check-deep-native",
     "check-deep-wasm",
+    "check-deep-browser",
     "check-mutants",
     "check-mutants-tarski",
   }.isdisjoint(by_id)
@@ -70,6 +71,7 @@ def test_build_check_nodes_adapts_live_ci_config_and_external_tarski_override(
     config.REPO_ROOT / graph.VSIX_BUILD_INFO_PATH,
   } <= set(by_id["check-types-ts"].expected_outputs)
   assert any(p.suffix == ".vsix" for p in by_id["check-tests-vsix"].expected_outputs)
+  assert "check-types-ts" in by_id["check-tests-vsix"].needs
   assert by_id["check-tests-vsix"].skip_vsix_tsc_if_built is True
 
   embed = by_id["check-embed"]
@@ -114,12 +116,20 @@ def test_build_deep_nodes_selects_tier2_jobs_and_marks_tarski_consumers(
   deep_by_id = {n.id: n for n in deep_nodes}
   declared_deep_ids = {j.id for j in live_config.jobs if j.tier == "deep"}
   assert set(deep_by_id) == declared_deep_ids
-  assert declared_deep_ids == {"check-miri", "check-deep-native", "check-deep-wasm"}
+  assert declared_deep_ids == {
+    "check-miri",
+    "check-deep-native",
+    "check-deep-wasm",
+    "check-deep-browser",
+  }
   assert deep_by_id["check-miri"].uses_tarski is False
   assert deep_by_id["check-deep-native"].uses_tarski is True
   assert deep_by_id["check-deep-wasm"].uses_tarski is True
+  assert deep_by_id["check-deep-browser"].uses_tarski is False
+  assert deep_by_id["check-deep-browser"].needs == ("check-deep-wasm",)
   for node in deep_nodes:
-    assert node.needs == ()
+    if node.id != "check-deep-browser":
+      assert node.needs == ()
 
 
 @pytest.mark.live_repo

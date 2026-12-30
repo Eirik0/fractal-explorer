@@ -11,6 +11,7 @@ cmark
 conftest
 cse
 detachhead
+domcontentloaded
 dtolnay
 embarkstudios
 fsmonitor
@@ -35,10 +36,12 @@ proptest
 pyproject
 pyrightconfig
 pytest
+requestfailed
 rumdl
 rvben
 scc
 sccs
+shm
 strongconnect
 swatinem
 taiki

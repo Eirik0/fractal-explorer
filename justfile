@@ -111,7 +111,7 @@ metrics:
 check-ci:
   uv run --locked python -m tools.ci.generator --check
 
-# Run incremental Tier-2 Miri checks, release numerical deep oracles, and software-FMA symbol audits
+# Run incremental Tier-2 Miri checks, release numerical oracles, FMA audits, and browser E2E tests
 check-deep *args:
   uv run --no-project --python 3.15 python -S -m tools.tasks.check deep {{args}}
 
@@ -132,7 +132,16 @@ check-deep-native:
 check-deep-wasm:
   cargo build --locked --profile release-symbols --target wasm32-unknown-unknown --target-dir target/wasm-audit -p fractal_engine --lib -p fractal_state --example bench_render
   uv run --locked python -m tools.tasks.build_wasm --profile release-symbols
-  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
+  cargo run --locked --manifest-path tools/tarski/Cargo.toml -- check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib .cache/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm .cache/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm
+
+# Build embedded server, Wasm web bundle, and run headless browser E2E smoke suite
+[env("FRACTAL_REQUIRE_WASM", "1")]
+check-deep-browser:
+  npx vite build --config fractal-explorer-ui/src/server/vite.config.ts
+  cargo build --locked -p fractal_server --release --features embed-assets
+  uv run --locked python -m tools.tasks.build_wasm --profile release-symbols --stage-dir target/wasm-stage
+  npx vite build --config fractal-explorer-ui/src/web/vite.config.ts --outDir ../target/e2e-web-dist
+  node --test "fractal-explorer-ui/tests/e2e_browser/**/*_test.ts"
 
 # Run local Tier-3 diff-scoped Rust mutation audit across all workspaces against origin/main
 check-mutants:

@@ -20,6 +20,7 @@ always_trigger_paths = [
 [env]
 CARGO_TERM_COLOR = "always"
 NODE_VERSION = "26.13.1"
+PLAYWRIGHT_VERSION = "1.66.1"
 PYTHON_VERSION = "3.15.3"
 RUST_NIGHTLY_TOOLCHAIN = "nightly-2026-12-03"
 UV_VERSION = "0.13.13"
@@ -28,6 +29,16 @@ UV_VERSION = "0.13.13"
 name = "🐸 Set up Node.js"
 uses = "$/.github/actions/setup-node"
 with = { node-version = "${{ env.NODE_VERSION }}" }
+
+[toolchains.playwright-chromium]
+name = "🎭 Set up Playwright Chromium"
+uses = "$/.github/actions/setup-playwright"
+with = { playwright-version = "${{ env.PLAYWRIGHT_VERSION }}", install-deps = "true" }
+
+[toolchains.warm-playwright-chromium]
+name = "🍿 Warm Playwright Chromium cache"
+uses = "$/.github/actions/setup-playwright"
+with = { playwright-version = "${{ env.PLAYWRIGHT_VERSION }}" }
 
 [toolchains.python]
 name = "🐍 Set up Python"
@@ -87,7 +98,7 @@ uses = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 comment = "v6.1.0"
 
 [toolchains.cache-wasm-build-std.with]
-path = "target/wasm-threaded\ntarget/wasm-single"
+path = ".cache/wasm-threaded\n.cache/wasm-single"
 key = "wasm-build-std-${{ runner.os }}-${{ runner.arch }}-${{ env.RUST_NIGHTLY_TOOLCHAIN }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'project.toml', 'tools/tasks/build_wasm.py') }}"
 
 [toolchains.rust-wasm-audit]
@@ -546,7 +557,32 @@ step_name = "🕸️ Run WebAssembly release-symbols audits"
 run = [
   "cargo build --locked --profile release-symbols --target wasm32-unknown-unknown --target-dir target/wasm-audit -p fractal_engine --lib -p fractal_state --example bench_render",
   "uv run --locked python -m tools.tasks.build_wasm --profile release-symbols",
-  "./tools/tarski/target/debug/tarski check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib target/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm target/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm",
+  "./tools/tarski/target/debug/tarski check-symbols target/wasm-audit/wasm32-unknown-unknown/release-symbols/examples/bench_render.wasm target/wasm-audit/wasm32-unknown-unknown/release-symbols/libfractal_engine.rlib .cache/wasm-threaded/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm .cache/wasm-single/wasm32-unknown-unknown/release-symbols/fractal_wasm.wasm",
+]
+
+[[jobs]]
+id = "check-deep-browser"
+emoji = "🔭"
+tier = "deep"
+toolchains = ["node", "playwright-chromium", "python", "rust-wasm", "cache-wasm-build-std", "rust"]
+job_deps = ["check-deep-wasm"]
+include_artifact_deps = true
+env = { FRACTAL_REQUIRE_WASM = "1" }
+targets = ["fractal-server", "ui-e2e", "ui-web"]
+paths = [
+  "tools/tasks/build_wasm.py",
+  "tsconfig.base.json",
+  "@node",
+  "@python",
+  "@rust",
+]
+step_name = "🔭 Run headless browser E2E smoke suite"
+run = [
+  "npx vite build --config fractal-explorer-ui/src/server/vite.config.ts",
+  "cargo build --locked -p fractal_server --release --features embed-assets",
+  "uv run --locked python -m tools.tasks.build_wasm --profile release-symbols --stage-dir target/wasm-stage",
+  "npx vite build --config fractal-explorer-ui/src/web/vite.config.ts --outDir ../target/e2e-web-dist",
+  'node --test "fractal-explorer-ui/tests/e2e_browser/**/*_test.ts"',
 ]
 
 [[jobs]]
@@ -606,6 +642,7 @@ run = [
 id = "check-tests-vsix"
 emoji = "🧩"
 toolchains = ["node", "python"]
+job_deps = ["check-types-ts"]
 targets = ["repo-tasks", "vscode-tarski"]
 paths = [
   ".gitattributes",

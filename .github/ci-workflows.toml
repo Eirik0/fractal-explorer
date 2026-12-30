@@ -100,6 +100,14 @@ timeout_minutes = 20
 checks = ["check-deep-wasm"]
 
 [[lanes]]
+id = "deep-browser"
+emoji = "🔭"
+runners = ["ubuntu"]
+timeout_minutes = 20
+env = { PLAYWRIGHT_BROWSERS_PATH = "${{ github.workspace }}/.cache/ms-playwright" }
+checks = ["check-deep-browser"]
+
+[[lanes]]
 id = "miri"
 emoji = "👻"
 runners = ["ubuntu"]
@@ -138,8 +146,17 @@ checks = ["check-mutants-tarski"]
 [cache_warm]
 name = "🔥 Cache Warm"
 branches = ["main"]
-env = ["CARGO_TERM_COLOR", "PYTHON_VERSION", "RUST_NIGHTLY_TOOLCHAIN", "RUST_STABLE_TOOLCHAIN"]
+env = [
+  "CARGO_TERM_COLOR",
+  "NODE_VERSION",
+  "PLAYWRIGHT_VERSION",
+  "PYTHON_VERSION",
+  "RUST_NIGHTLY_TOOLCHAIN",
+  "RUST_STABLE_TOOLCHAIN",
+]
 paths = [
+  ".github/actions/setup-node/**",
+  ".github/actions/setup-playwright/**",
   ".github/actions/setup-rust/**",
   ".github/actions/setup-tarski/**",
   ".github/ci-workflows.toml",
@@ -147,6 +164,8 @@ paths = [
   ".github/workflows/cache-warm.yaml",
   "Cargo.lock",
   "Cargo.toml",
+  "package-lock.json",
+  "package.json",
   "project.toml",
   "rust-toolchain.toml",
   "tools/tarski/**",
@@ -159,6 +178,13 @@ emoji = "🍳"
 runners = ["ubuntu", "windows", "macos"]
 timeout_minutes = 20
 toolchains = ["warm-tarski"]
+
+[[cache_warm.jobs]]
+id = "warm-playwright"
+emoji = "🍿"
+runners = ["ubuntu"]
+timeout_minutes = 15
+toolchains = ["node", "warm-playwright-chromium"]
 
 [[cache_warm.jobs]]
 id = "warm-nightly"

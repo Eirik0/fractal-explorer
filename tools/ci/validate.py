@@ -41,10 +41,11 @@ def validate_jobs_and_tools(
   jobs: tuple[JobSpec, ...],
   targets: dict[str, TargetNode],
 ) -> dict[str, str]:
-  """Validate unique job IDs and `produces_tool`/`tool_deps` contracts."""
+  """Validate unique job IDs, local `job_deps` DAG, and `produces_tool`/`tool_deps` contracts."""
   producers = _index_producers(jobs)
   for job in jobs:
     _validate_job_tool_deps(job, producers, targets)
+  _validate_job_deps(jobs, producers)
   return producers
 
 
@@ -198,6 +199,42 @@ def _validate_job_tool_deps(
     elif tool_id not in producers:
       message = f"Job '{job.id}' declares tool_deps '{tool_id}' without a produces_tool producer"
       raise ValueError(message)
+
+
+def _validate_job_deps(jobs: tuple[JobSpec, ...], producers: Mapping[str, str]) -> None:
+  jobs_by_id = {job.id: job for job in jobs}
+  dep_graph: dict[str, set[str]] = {}
+  for job in jobs:
+    local_deps: set[str] = set()
+    for dep_id in job.job_deps:
+      if dep_id == job.id:
+        message = f"Job '{job.id}' cannot list itself in job_deps"
+        raise ValueError(message)
+      dep_job = jobs_by_id.get(dep_id)
+      if dep_job is None:
+        message = f"Job '{job.id}' references unknown job_deps '{dep_id}'"
+        raise ValueError(message)
+      if dep_job.tier != job.tier:
+        message = (
+          f"Job '{job.id}' (tier '{job.tier}') cannot declare job_deps '{dep_id}' "
+          f"(tier '{dep_job.tier}')"
+        )
+        raise ValueError(message)
+      local_deps.add(dep_id)
+    for tool_id in job.tool_deps:
+      producer_id = producers.get(tool_id)
+      if (
+        producer_id is not None
+        and producer_id != job.id
+        and jobs_by_id[producer_id].tier == job.tier
+      ):
+        local_deps.add(producer_id)
+    dep_graph[job.id] = local_deps
+  try:
+    tuple(graphlib.TopologicalSorter(dep_graph).static_order())
+  except graphlib.CycleError as error:
+    message = f"Cycle detected in CI job_deps graph: {error}"
+    raise ValueError(message) from error
 
 
 def _validate_lane_checks(

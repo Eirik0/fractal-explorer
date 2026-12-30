@@ -39,9 +39,10 @@ See [`01_architecture_and_strata.md`](docs/style/01_architecture_and_strata.md):
   zero deps; `fractal_engine` free of I/O, `serde`, `tokio`, and clocks; `fractal-explorer-ui` zero
   runtime npm deps; zero `S0`/`S2` imports). Never add `S1` dependencies unless explicitly asked.
 - **Stratum `S2` (`.agents/skills/*`, `.agents/review_overlay.md`,
-  `fractal-explorer-ui/tests/bundle_smoke/`):** Portable playbooks (`project-portability` bans
-  `fractal*` across `tools/**`, `tarski.toml`, and portable skills), `S0`-backed review workflows,
-  and bundle smoke tests (negative specimens inside inline strings or `.txtar` only).
+  `fractal-explorer-ui/tests/{bundle_smoke,e2e_browser}/`):** Portable playbooks
+  (`project-portability` bans `fractal*` across `tools/**`, `tarski.toml`, and portable skills),
+  `S0`-backed review workflows, and bundle/E2E smoke tests (negative specimens inside inline strings
+  or `.txtar` only).
 - **Three SoC Laws:** (1) _Functional Core, Imperative Shell_ (pure clock/I/O-injected math and wire
   validation; thin OS/socket/DOM shells); (2) _Control vs. Hot Data Plane_ (never split hot SIMD or
   supersampling loops for line-count cosmetics); (3) _Single State Owner & Explicit Injection_
@@ -84,10 +85,11 @@ See [`02_testing_and_verification.md`](docs/style/02_testing_and_verification.md
   hardware-FMA parity from `1–2 ULP` host-`libm` transcendental ops; keep `just check` hermetic
   (`< 2.0 s` `cargo-nextest` timeout, `wasm32` Clippy, and bounded tail-band `proptest`/
   `fast-check`/`Hypothesis` suites under `prop-case-bound` and `test-prop-tail-band`), backed by
-  `just check-deep` (incremental parallel `check-miri`, `check-deep-native`, and `check-deep-wasm`
-  running Miri, `release-symbols` `deep-tests`, and `check-symbols`) and Tier-3 diff-scoped
-  `just check-mutants` (`.cargo/mutants.toml`, local + Linux PR CI; mandatory locally before Round-1
-  `review-loop` on risky `crates/` numerical, concurrency, kernel, or wire-validation diffs).
+  `just check-deep` (incremental parallel `check-miri`, `check-deep-native`, `check-deep-wasm`, and
+  `check-deep-browser` running Miri, `release-symbols` `deep-tests`, `check-symbols`, and headless
+  Playwright browser E2E smoke tests) and Tier-3 diff-scoped `just check-mutants`
+  (`.cargo/mutants.toml`, local + Linux PR CI; mandatory locally before Round-1 `review-loop` on
+  risky `crates/` numerical, concurrency, kernel, or wire-validation diffs).
 - **Zero naked suppressions & anti-ratchet:** Ban naked suppressions, production `as unknown as T`,
   weakened assertions, and `S1` ceiling or TOML waiver (`tarski_waivers.toml`) relaxations
   (`just check-thresholds`); use `#[expect(..., reason = "...")]` (exempting TS test fakes,

@@ -152,12 +152,21 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       resolution-matched coarse-pass rendering (`64x64..2x2`), and empirical `putImageData` /
       `drawImage` optimizations while profiling fast-pan `strong_count > 1` contention before adding
       any bounded 2-slot `SafeImage` pool.
-- [ ] **Deterministic headless browser E2E smoke suite (Tier-2 `just check-deep` + Linux CI)
-      (`4e`):**
-  - Add a deterministic headless browser E2E smoke test suite covering live canvas boot, Worker /
-    Service Worker / cross-origin isolation handshake, interactive pan/zoom/settings transitions,
-    and console/page-error assertions—wired into Tier-2 `just check-deep` and Linux CI on UI/Wasm
-    PRs with zero `S1` runtime dependencies and zero mandatory agentic `browser` subagent gates.
+- [x] **Deterministic headless browser E2E smoke suite (`4e`):** Added a Tier-2 `playwright-core`
+      (root `devDependencies` only, zero `S1` deps) + `node --test` headless browser smoke suite
+      under `fractal-explorer-ui/tests/e2e_browser/` (`ui-e2e` `S2` target, isolated
+      `target/e2e-web-dist`, zero `sleep()`/`waitForTimeout()`) covering strict-CSP `fractal_server`
+      `OffscreenCanvas`/WebSocket streaming, COI Service Worker COOP/COEP `SharedArrayBuffer`
+      threaded Wasm and blocked-SW single-threaded fallback, compositor `page.screenshot`
+      `createImageBitmap` RGBA pixel variance/diffs, PNG thumbnail/map loading, desktop `1280×720`
+      and mobile `375×667` peek-sheet/`.status-bar` lift/a11y focus restoration and
+      keyboard-scrollable `.diagnostics-body`, pan/wheel/marquee/`R`/`P`/`D`/`?` shortcuts, live
+      Diagnostics readouts, Mandelbrot↔Julia switching, and two-tab `CloseFrame(4000)` preemption +
+      Reconnect—wired into standalone `just check-deep-browser`, incremental `just check-deep` (via
+      repo-agnostic `job_deps = ["check-deep-wasm"]` reusing `release-symbols` Wasm), and an
+      `ubuntu`-only `deep-browser` CI lane with cached pinned Playwright Chromium
+      (`setup-playwright`, `PLAYWRIGHT_VERSION` lockfile parity, and `warm-playwright` in
+      `cache-warm.yaml`).
 - [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work stealing
       (`4f`):**
   - Add gradient-bar stop selection/reordering and cyclic phase offset/animation (enforcing
