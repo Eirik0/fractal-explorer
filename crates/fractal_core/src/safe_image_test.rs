@@ -43,6 +43,30 @@ fn split() {
 }
 
 #[test]
+fn split_aligned_keeps_tile_boundaries_and_balanced_midpoints() {
+  let small = Arc::new(SafeImage::new(Size::new(64, 64)));
+  assert!(!small.as_view().can_split_aligned(DIRTY_TILE_SIZE));
+  assert!(small.as_view().can_split_aligned(1));
+
+  let odd = Arc::new(SafeImage::new(Size::new(130, 100)));
+  let (left, right) = odd.as_view().split_longest_axis_aligned(DIRTY_TILE_SIZE);
+  assert_eq!(left.bounds(), Rect::new(Point::new(0, 0), Size::new(64, 100)));
+  assert_eq!(right.bounds(), Rect::new(Point::new(64, 0), Size::new(66, 100)));
+
+  let (top, bottom) = right.split_longest_axis_aligned(DIRTY_TILE_SIZE);
+  assert_eq!(top.bounds(), Rect::new(Point::new(64, 0), Size::new(66, 64)));
+  assert_eq!(bottom.bounds(), Rect::new(Point::new(64, 64), Size::new(66, 36)));
+
+  let full_hd = Arc::new(SafeImage::new(Size::new(1_920, 1_080)));
+  let (hd_left, hd_right) = full_hd.as_view().split_longest_axis_aligned(DIRTY_TILE_SIZE);
+  assert_eq!(hd_left.bounds().size, Size::new(960, 1_080));
+  assert_eq!(hd_right.bounds().origin, Point::new(960, 0));
+  let (hd_top, hd_bottom) = hd_left.split_longest_axis_aligned(DIRTY_TILE_SIZE);
+  assert_eq!(hd_top.bounds().size, Size::new(960, 512));
+  assert_eq!(hd_bottom.bounds().size, Size::new(960, 568));
+}
+
+#[test]
 fn set_pixel() {
   let image = Arc::new(SafeImage::new(Size::new(4, 4)));
   let batch = DirtyTileBatch::new(&image);

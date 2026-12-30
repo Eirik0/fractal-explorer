@@ -22,7 +22,7 @@ fn test_coordinator(max_threads: u32, thread_count: u32) -> RenderCoordinator {
   config.set_thread_count(non_zero(thread_count));
   let default_view = config.fractal.default_view();
   let mut coordinator = RenderCoordinator::new(config);
-  let mut viewport = ViewportState::new_space_only(Size::new(16, 16), default_view);
+  let mut viewport = ViewportState::new_space_only(Size::new(128, 128), default_view);
   drop(viewport.acquire_writable_image());
   coordinator.viewport = Some(viewport);
   coordinator
@@ -156,7 +156,7 @@ fn schedule_splits_ignores_single_pixel_and_final_pixel_tasks() {
 
   let single_pixel = Arc::new(TaskControl::new(10_000, 0, false));
   let final_pixel = Arc::new(TaskControl::new(
-    PASSES[coordinator.config.passes.last_pass()].samples_per_pixel(),
+    PASSES[coordinator.active_stage.last_pass()].samples_per_pixel(),
     0,
     true,
   ));
@@ -173,7 +173,7 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
   let mut coordinator = test_coordinator(4, 4);
   let mut frame_state = FrameState::new();
   let mut cursor = FrameCursor::new();
-  let size = Size::new(16, 16);
+  let size = Size::new(128, 128);
 
   let initial = coordinator.start_render(0, &mut frame_state);
   assert_eq!(initial.len(), 4);
@@ -236,7 +236,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
   let mut coordinator = test_coordinator(2, 2);
   let mut frame_state = FrameState::new();
   let mut cursor = FrameCursor::new();
-  let size = Size::new(16, 16);
+  let size = Size::new(128, 128);
 
   let initial =
     exec_command(&mut coordinator, &mut frame_state, 1, RenderCommand::SetSize { size });
@@ -255,7 +255,22 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
   assert_eq!(update.render_id, 1);
   assert_eq!(update.acknowledged_seq, 3);
 
+  let mut stage2_assignments = Vec::new();
   for assignment in initial {
+    stage2_assignments.extend(coordinator.complete_worker(
+      assignment.worker_id,
+      RenderResult::Complete,
+      &mut frame_state,
+    ));
+  }
+  // Tier 1 (1/4096..1x) hands off identically aligned partitions to Tier 2 (4x..64x) without
+  // duplicating initial splits or emitting premature completed flashes.
+  assert_eq!(stage2_assignments.len(), 2);
+  let stage2_update = cursor.poll(&mut frame_state, size).expect("tier 2 transition frame");
+  assert_eq!(stage2_update.splits, []);
+  assert_eq!(stage2_update.completed, []);
+  assert_eq!(stage2_update.completed_passes, (1 << 6) - 1);
+  for assignment in stage2_assignments {
     let follow_up =
       coordinator.complete_worker(assignment.worker_id, RenderResult::Complete, &mut frame_state);
     assert!(follow_up.is_empty());
@@ -302,8 +317,8 @@ fn set_view_publishes_rotated_pose_acknowledges_noop_and_syncs_pending_size() {
   let mut coordinator = test_coordinator(2, 2);
   let mut frame_state = FrameState::new();
   let mut cursor = FrameCursor::new();
-  let initial_size = Size::new(16, 16);
-  let resized = Size::new(20, 12);
+  let initial_size = Size::new(128, 128);
+  let resized = Size::new(192, 128);
   let target_center = Point::new(-0.75, 0.1);
   let target_span = 1.5;
   let target_rotation = 0.65;
@@ -482,6 +497,8 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
 fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() {
   let mut coordinator = test_coordinator(4, 4);
   coordinator.config.max_iterations = 16;
+  coordinator.config.passes = PassMask::try_new((1 << 5) | (1 << 6)).unwrap();
+  coordinator.active_stage = coordinator.config.passes.first_stage();
   let size = Size::new(10, 10);
   let mut viewport = ViewportState::new_space_only(size, Fractal::Mandelbrot.default_view());
   let image = viewport.acquire_writable_image();
@@ -491,7 +508,7 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
 
   let worker_id = 0;
   let initial_task_id = coordinator.allocate_task_id();
-  let control = Arc::new(TaskControl::new(100, 0, true));
+  let control = Arc::new(TaskControl::new(100, 5, true));
   coordinator.active_count = 1;
   coordinator.active_tasks[worker_id] = Some(ActiveTask {
     control: Arc::clone(&control),
@@ -503,6 +520,7 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
       image: Arc::clone(&image),
       acknowledged_seq: 1,
       passes: coordinator.config.passes,
+      stage_passes: coordinator.active_stage,
       viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 0.4, 0.0),
     },
     coordinator.active_worker_entries(),
@@ -512,11 +530,11 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   let cropped = image.as_view().crop(Rect::new(Point::new(2, 4), Size::new(8, 6)));
   let (left_view, right_view) = cropped.split_vertically();
   let split = SplitWork {
-    left_work: RenderWork::new(left_view, coordinator.config.strategy, coordinator.config.passes),
+    left_work: RenderWork::new(left_view, coordinator.config.strategy, coordinator.active_stage),
     right_work: Some(RenderWork::new(
       right_view,
       coordinator.config.strategy,
-      coordinator.config.passes,
+      coordinator.active_stage,
     )),
   };
   let mut queue: VecDeque<WorkerAssignment> = coordinator
@@ -524,18 +542,18 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
     .into();
 
   let mut completed = Vec::new();
-  for assignment in &queue {
-    assignment.task.control.set_current_pass(1);
-  }
+  // Flush 1 pixel so the active 1x frame is not suppressed by the empty-initial-frame guard.
+  let view = image.as_view();
+  view.set_pixel(Point::new(0, 0), fractal_core::Rgb::WHITE, &view.dirty_batch());
   let update = cursor.poll(&mut frame_state, size).expect("split frame");
   assert_eq!(update.splits.len(), 2);
+  assert_eq!(update.completed, []);
   assert_eq!(update.workers.len(), 2);
   // Original worker keeps its task_id across split; stolen half receives a distinct task_id.
   assert_eq!(update.workers[0].worker_id, 0);
   assert_eq!(update.workers[0].task_id, initial_task_id);
   assert_eq!(update.workers[1].worker_id, 1);
   assert_ne!(update.workers[1].task_id, initial_task_id);
-  completed.extend_from_slice(&update.completed);
 
   let first_assignment = queue.pop_front().unwrap();
   let yielded = first_assignment.task.work;
@@ -548,7 +566,6 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
   // `complete_worker(Yield)` must re-arm `schedule_splits()` when idle threads exist, keep the
   // worker's task_id intact for continuous cursor trails, and refresh `FrameState`.
   assert!(resumed[0].task.control.is_splitting());
-  resumed[0].task.control.set_current_pass(1);
   resumed[0].task.control.set_current_pixel(Point::new(3, 5));
   let update = cursor.poll(&mut frame_state, size).expect("resumed cursor frame");
   assert!(update.workers.iter().any(|w| w.worker_id == 0
@@ -617,12 +634,14 @@ proptest! {
   #[test]
   fn prop_coordinator_stateful_trace_conserves_workers_and_matches_scanline_oracle(
     max_threads in 1_u32..=4,
+    two_tier in any::<bool>(),
     ops in proptest::collection::vec(coord_trace_op_strategy(), 1..=16),
   ) {
     let mut base_config = RenderConfig::new(non_zero(max_threads));
     base_config.max_iterations = 8;
     base_config.strategy = RenderStrategy::Scanline;
-    base_config.passes = PassMask::try_new(1 << 5).unwrap();
+    base_config.passes =
+      PassMask::try_new(if two_tier { (1 << 4) | (1 << 5) | (1 << 6) } else { 1 << 5 }).unwrap();
 
     let mut coordinator = RenderCoordinator::new(base_config);
     let mut frame_state = FrameState::new();
@@ -634,83 +653,33 @@ proptest! {
     let mut client_canvas_size: Option<Size<u32>> = None;
 
     for op in ops {
-      match op {
+      let command = match op {
         CoordTraceOp::SetSize { width, height } => {
-          next_seq += 1;
-          apply_trace_command(
-            &mut coordinator,
-            &mut frame_state,
-            &mut queue,
-            next_seq,
-            RenderCommand::SetSize { size: Size::new(width, height) },
-          );
+          Some(RenderCommand::SetSize { size: Size::new(width, height) })
         }
-        CoordTraceOp::Pan { dx, dy } => {
-          next_seq += 1;
-          apply_trace_command(
-            &mut coordinator,
-            &mut frame_state,
-            &mut queue,
-            next_seq,
-            RenderCommand::TransformView {
-              transform: ViewTransform { offset: Point::new(dx, dy), ..ViewTransform::default() },
-            },
-          );
-        }
-        CoordTraceOp::Zoom { factor } => {
-          next_seq += 1;
-          apply_trace_command(
-            &mut coordinator,
-            &mut frame_state,
-            &mut queue,
-            next_seq,
-            RenderCommand::TransformView {
-              transform: ViewTransform {
-                anchor: Point::new(2.0, 2.0),
-                log_scale: factor,
-                ..ViewTransform::default()
-              },
-            },
-          );
-        }
-        CoordTraceOp::Rotate { delta_rotation } => {
-          next_seq += 1;
-          apply_trace_command(
-            &mut coordinator,
-            &mut frame_state,
-            &mut queue,
-            next_seq,
-            RenderCommand::TransformView {
-              transform: ViewTransform {
-                anchor: Point::new(2.0, 2.0),
-                delta_rotation,
-                ..ViewTransform::default()
-              },
-            },
-          );
-        }
+        CoordTraceOp::Pan { dx, dy } => Some(RenderCommand::TransformView {
+          transform: ViewTransform { offset: Point::new(dx, dy), ..ViewTransform::default() },
+        }),
+        CoordTraceOp::Zoom { factor } => Some(RenderCommand::TransformView {
+          transform: ViewTransform {
+            anchor: Point::new(2.0, 2.0),
+            log_scale: factor,
+            ..ViewTransform::default()
+          },
+        }),
+        CoordTraceOp::Rotate { delta_rotation } => Some(RenderCommand::TransformView {
+          transform: ViewTransform {
+            anchor: Point::new(2.0, 2.0),
+            delta_rotation,
+            ..ViewTransform::default()
+          },
+        }),
         CoordTraceOp::SetView { center_x, center_y, span, rotation } => {
-          next_seq += 1;
-          apply_trace_command(
-            &mut coordinator,
-            &mut frame_state,
-            &mut queue,
-            next_seq,
-            RenderCommand::SetView {
-              view: ViewportView::new(Point::new(center_x, center_y), span, rotation),
-            },
-          );
+          Some(RenderCommand::SetView {
+            view: ViewportView::new(Point::new(center_x, center_y), span, rotation),
+          })
         }
-        CoordTraceOp::ResetView => {
-          next_seq += 1;
-          apply_trace_command(
-            &mut coordinator,
-            &mut frame_state,
-            &mut queue,
-            next_seq,
-            RenderCommand::ResetView,
-          );
-        }
+        CoordTraceOp::ResetView => Some(RenderCommand::ResetView),
         CoordTraceOp::Pause => {
           if let Some(batch) = coordinator.begin_pause() {
             queue.clear();
@@ -719,6 +688,7 @@ proptest! {
             prop_assert!(assignments.is_empty());
             prop_assert!(coordinator.is_all_workers_available());
           }
+          None
         }
         CoordTraceOp::StepWorker { force_yield } => {
           if let Some(assignment) = queue.pop_front() {
@@ -729,7 +699,12 @@ proptest! {
             };
             queue.extend(coordinator.complete_worker(assignment.worker_id, result, &mut frame_state));
           }
+          None
         }
+      };
+      if let Some(command) = command {
+        next_seq += 1;
+        apply_trace_command(&mut coordinator, &mut frame_state, &mut queue, next_seq, command);
       }
 
       let active_count = coordinator.active_tasks.iter().filter(|slot| slot.is_some()).count();

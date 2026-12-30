@@ -1,4 +1,4 @@
-use fractal_core::{Interrupt, Point, SafeImageView};
+use fractal_core::{DIRTY_TILE_SIZE, Interrupt, Point, SafeImageView};
 
 use super::super::pass::{PASSES, PassMask};
 use super::context::{StepOutcome, TaskContext};
@@ -94,33 +94,42 @@ impl ScanlineWork {
   }
 
   fn split(mut self, passes: PassMask) -> (Self, Option<Self>) {
+    let step = PASSES[self.pass_index].step;
+    let align = if step > 1 { DIRTY_TILE_SIZE } else { 1 };
+
     if self.pass_index == passes.last_pass() {
-      if self.start.y > 0 {
-        self.image = self.image.discard_top_rows(self.start.y);
-        self.start.y = 0;
+      let trim_y = (self.start.y / align) * align;
+      if trim_y != 0 {
+        self.image = self.image.discard_top_rows(trim_y);
+        self.start.y -= trim_y;
       }
-      if self.image.bounds().size.height <= PASSES[self.pass_index].step && self.start.x > 0 {
-        self.image = self.image.discard_left_columns(self.start.x);
-        self.start.x = 0;
+      if self.image.bounds().size.height <= align
+        && self.start.y.saturating_add(step) >= self.image.bounds().size.height
+      {
+        let trim_x = (self.start.x / align) * align;
+        if trim_x != 0 {
+          self.image = self.image.discard_left_columns(trim_x);
+          self.start.x -= trim_x;
+        }
       }
     }
 
-    if self.image.bounds().size.area() <= 1 {
+    if !self.image.can_split_aligned(align) {
       return (self, None);
     }
 
     let (left, right) = if self.image.is_landscape() {
-      self.split_vertically(passes)
+      self.split_vertically(passes, align)
     } else {
-      self.split_horizontally(passes)
+      self.split_horizontally(passes, align)
     };
     (left, Some(right))
   }
 
-  fn split_vertically(self, passes: PassMask) -> (Self, Self) {
+  fn split_vertically(self, passes: PassMask, align: u32) -> (Self, Self) {
     let Self { image, start: Point { x, y }, pass_index } = self;
     let step = PASSES[pass_index].step;
-    let (left, right) = image.split_vertically();
+    let (left, right) = image.split_vertically_aligned(align);
     let width = left.bounds().size.width;
     let height = left.bounds().size.height;
 
@@ -142,9 +151,9 @@ impl ScanlineWork {
     }
   }
 
-  fn split_horizontally(self, passes: PassMask) -> (Self, Self) {
+  fn split_horizontally(self, passes: PassMask, align: u32) -> (Self, Self) {
     let Self { image, start: Point { x, y }, pass_index } = self;
-    let (top, bottom) = image.split_horizontally();
+    let (top, bottom) = image.split_horizontally_aligned(align);
     let height = top.bounds().size.height;
 
     if y < height {

@@ -61,15 +61,15 @@ fn split_vertical_row_almost_complete_unit_step() {
 }
 
 #[test]
-fn split_vertical_subsampling_advances_by_pass_step() {
-  let image = Arc::new(SafeImage::new(Size::new(64, 32)));
-  let work = ScanlineWork::new(image.as_view(), Point::new(48, 0), 1);
+fn split_vertical_subsampling_advances_by_pass_step_on_tile_boundaries() {
+  let image = Arc::new(SafeImage::new(Size::new(128, 64)));
+  let work = ScanlineWork::new(image.as_view(), Point::new(80, 0), 1);
 
   let (left, right) = work.split(PassMask::DEFAULT);
   let right = right.unwrap();
 
-  check_work(&left, Rect::new(Point::new(0, 0), Size::new(32, 32)), Point::new(0, 16), 1);
-  check_work(&right, Rect::new(Point::new(32, 0), Size::new(32, 32)), Point::new(16, 0), 1);
+  check_work(&left, Rect::new(Point::new(0, 0), Size::new(64, 64)), Point::new(0, 16), 1);
+  check_work(&right, Rect::new(Point::new(64, 0), Size::new(64, 64)), Point::new(16, 0), 1);
 }
 
 #[test]
@@ -172,19 +172,43 @@ fn split_horizontal_final_pass_two_pixels_remaining() {
 
 #[test]
 fn split_coarse_final_pass_and_sparse_pass_mask() {
+  // Coarse passes align trims and splits to `DIRTY_TILE_SIZE` (64 px) so workers never share a
+  // dirty tile while subsampling.
   let coarse_only = PassMask::try_new(1 << 3).unwrap();
-  let image = Arc::new(SafeImage::new(Size::new(20, 4)));
-  let work = ScanlineWork::new(image.as_view(), Point::new(12, 0), 3);
+  let image = Arc::new(SafeImage::new(Size::new(192, 64)));
+  let work = ScanlineWork::new(image.as_view(), Point::new(68, 60), 3);
   let samples_remaining = work.count_remaining_samples(coarse_only);
 
   let (left, right) = work.split(coarse_only);
   let right = right.unwrap();
-  check_work(&left, Rect::new(Point::new(12, 0), Size::new(4, 4)), Point::new(0, 0), 3);
-  check_work(&right, Rect::new(Point::new(16, 0), Size::new(4, 4)), Point::new(0, 0), 3);
+  check_work(&left, Rect::new(Point::new(64, 0), Size::new(64, 64)), Point::new(4, 60), 3);
+  check_work(&right, Rect::new(Point::new(128, 0), Size::new(64, 64)), Point::new(0, 60), 3);
   assert_eq!(
     samples_remaining,
     left.count_remaining_samples(coarse_only) + right.count_remaining_samples(coarse_only)
   );
+
+  // Coarse final pass trims completed 64-row bands vertically and avoids trimming x before the
+  // last coarse row of a single tile strip.
+  let tall = Arc::new(SafeImage::new(Size::new(128, 128)));
+  let (trimmed_left, trimmed_right) =
+    ScanlineWork::new(tall.as_view(), Point::new(8, 68), 3).split(coarse_only);
+  let trimmed_right = trimmed_right.unwrap();
+  check_work(&trimmed_left, Rect::new(Point::new(0, 64), Size::new(64, 64)), Point::new(8, 4), 3);
+  check_work(&trimmed_right, Rect::new(Point::new(64, 64), Size::new(64, 64)), Point::new(0, 4), 3);
+
+  let early_row = ScanlineWork::new(image.as_view(), Point::new(68, 0), 3);
+  let (early_left, early_right) = early_row.split(coarse_only);
+  let early_right = early_right.unwrap();
+  check_work(&early_left, Rect::new(Point::new(0, 0), Size::new(128, 64)), Point::new(68, 0), 3);
+  check_work(&early_right, Rect::new(Point::new(128, 0), Size::new(64, 64)), Point::new(0, 0), 3);
+
+  // Regions fitting inside a single 64x64 tile stay indivisible during coarse passes.
+  let small_coarse = Arc::new(SafeImage::new(Size::new(64, 64)));
+  let (kept, none) =
+    ScanlineWork::new(small_coarse.as_view(), Point::new(12, 0), 3).split(coarse_only);
+  check_work(&kept, Rect::new(Point::new(0, 0), Size::new(64, 64)), Point::new(12, 0), 3);
+  assert!(none.is_none());
 
   let sparse = PassMask::try_new((1 << 5) | (1 << 11)).unwrap();
   let sparse_image = Arc::new(SafeImage::new(Size::new(10, 20)));

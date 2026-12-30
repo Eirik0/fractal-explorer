@@ -58,6 +58,9 @@ impl<'a> PassSampler<'a> {
       context.control().set_current_pass(pass_u8);
       context.trigger_frame_wake();
     }
+    if pass.step == 1 && image.bounds().size.area() > 1 {
+      context.control().enable_split();
+    }
     let sub_step = 1.0 / f64::from(pass.samples);
     Self {
       context,

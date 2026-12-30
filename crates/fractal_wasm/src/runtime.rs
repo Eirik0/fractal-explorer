@@ -22,7 +22,7 @@ use fractal_engine::render::{
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 use fractal_engine::render::{FrameWakeLatch, WorkerAssignment};
 #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
-use fractal_engine::render::{RenderTask, YieldBudget};
+use fractal_engine::render::{RenderResult, RenderTask, YieldBudget};
 use fractal_state::frame_codec::next_frame_seq;
 use fractal_state::wire::{ClientCommand, ServerMessage, encode_server_message};
 
@@ -204,15 +204,24 @@ impl WasmRuntime {
     let mut engine = self.engine.lock().expect("engine mutex not poisoned");
     self.drain_commands_cooperative(&mut engine);
 
-    if let Some(task) = engine.cooperative_task.take() {
+    if engine.cooperative_task.is_some() {
       let clamped_budget = u64::from(budget_micros.max(1));
       let deadline_micros = now_micros().saturating_add(clamped_budget);
-      let result = task.run_with_budget(YieldBudget::new(deadline_micros, now_micros));
-      let state = &mut *engine;
-      let mut assignments = state.coordinator.complete_worker(0, result, &mut state.frame_state);
-      if let Some(assignment) = assignments.pop() {
-        debug_assert_eq!(assignment.worker_id, 0, "cooperative runtime uses worker slot 0");
-        engine.cooperative_task = Some(assignment.task);
+      for _ in 0..2 {
+        let Some(task) = engine.cooperative_task.take() else {
+          break;
+        };
+        let result = task.run_with_budget(YieldBudget::new(deadline_micros, now_micros));
+        let stage_completed = matches!(result, RenderResult::Complete);
+        let state = &mut *engine;
+        let mut assignments = state.coordinator.complete_worker(0, result, &mut state.frame_state);
+        if let Some(assignment) = assignments.pop() {
+          debug_assert_eq!(assignment.worker_id, 0, "cooperative runtime uses worker slot 0");
+          engine.cooperative_task = Some(assignment.task);
+        }
+        if !stage_completed || now_micros() >= deadline_micros {
+          break;
+        }
       }
     }
 

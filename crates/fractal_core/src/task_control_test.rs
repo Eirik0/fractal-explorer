@@ -14,6 +14,11 @@ fn task_control_current_pixel_and_interrupt_transitions() {
   assert_eq!(control.check_interrupt(), Ok(()));
   assert!(control.can_split_above(50));
 
+  let coarse_locked = TaskControl::new(100, 0, false);
+  assert!(!coarse_locked.can_split_above(50));
+  coarse_locked.enable_split();
+  assert!(coarse_locked.can_split_above(50));
+
   control.set_current_pixel(Point::new(0, 0));
   assert_eq!(control.current_pixel(), Some(Point::new(0, 0)));
 
@@ -46,6 +51,7 @@ fn task_control_current_pixel_and_interrupt_transitions() {
 #[cfg(not(miri))]
 #[derive(Clone, Copy, Debug)]
 enum ControlOp {
+  EnableSplit,
   RequestCancel,
   RequestSplit,
   RequestYield,
@@ -56,6 +62,7 @@ enum ControlOp {
 #[cfg(not(miri))]
 fn control_op_strategy() -> impl Strategy<Value = ControlOp> {
   prop_oneof![
+    Just(ControlOp::EnableSplit),
     Just(ControlOp::RequestYield),
     Just(ControlOp::RequestSplit),
     Just(ControlOp::RequestCancel),
@@ -75,12 +82,17 @@ proptest! {
     ops in proptest::collection::vec(control_op_strategy(), 1..=24),
   ) {
     let control = TaskControl::new(initial_remaining, 0, can_split);
+    let mut model_can_split = can_split;
     let mut model_interrupt: Option<Interrupt> = None;
     let mut model_pixel: Option<Point<u32>> = None;
     let mut model_remaining = initial_remaining;
 
     for op in ops {
       match op {
+        ControlOp::EnableSplit => {
+          control.enable_split();
+          model_can_split = true;
+        }
         ControlOp::RequestYield => {
           control.request_yield();
           if model_interrupt.is_none() {
@@ -114,7 +126,7 @@ proptest! {
       prop_assert_eq!(control.samples_remaining(), model_remaining);
       prop_assert_eq!(
         control.can_split_above(10),
-        can_split && model_interrupt.is_none() && model_remaining > 10
+        model_can_split && model_interrupt.is_none() && model_remaining > 10
       );
     }
   }

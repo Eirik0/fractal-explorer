@@ -67,19 +67,44 @@ fn lazy_image_allocation_and_resize_invalidation_preserve_space_center() {
 #[test]
 fn partition_viewport_splits_largest_region_and_clamps_on_tiny_images() {
   let image = Arc::new(SafeImage::new(Size::new(16, 8)));
-  let views = partition_viewport(&image, non_zero(4));
+  let coarse_small = partition_viewport(&image, non_zero(4), PartitionMode::CoarseTileAligned);
+  assert_eq!(coarse_small.len(), 1);
+  assert_eq!(coarse_small[0].bounds(), Rect::new(Point::new(0, 0), Size::new(16, 8)));
+
+  let views =
+    partition_viewport(&image, non_zero(4), PartitionMode::CoarseAlignedWithPixelFallback);
   assert_eq!(views.len(), 4);
   let total_area: u64 = views.iter().map(|view| view.bounds().size.area()).sum();
   assert_eq!(total_area, 128);
 
+  // On viewport sizes with >= thread_count 64x64 tiles, both modes produce the exact same
+  // tile-aligned partition grid so Tier 1 and Tier 2 reuse identical initial seams.
+  let normal = Arc::new(SafeImage::new(Size::new(320, 200)));
+  let tier1: Vec<_> = partition_viewport(&normal, non_zero(4), PartitionMode::CoarseTileAligned)
+    .into_iter()
+    .map(|view| view.bounds())
+    .collect();
+  let tier2: Vec<_> =
+    partition_viewport(&normal, non_zero(4), PartitionMode::CoarseAlignedWithPixelFallback)
+      .into_iter()
+      .map(|view| view.bounds())
+      .collect();
+  assert_eq!(tier1, tier2);
+  assert_eq!(tier1.len(), 4);
+  assert!(tier1.iter().all(|rect| {
+    rect.origin.x.is_multiple_of(DIRTY_TILE_SIZE) && rect.origin.y.is_multiple_of(DIRTY_TILE_SIZE)
+  }));
+
   let tiny = Arc::new(SafeImage::new(Size::new(2, 1)));
-  let tiny_views = partition_viewport(&tiny, non_zero(8));
+  let tiny_views =
+    partition_viewport(&tiny, non_zero(8), PartitionMode::CoarseAlignedWithPixelFallback);
   assert_eq!(tiny_views.len(), 2);
   assert_eq!(tiny_views[0].bounds(), Rect::new(Point::new(0, 0), Size::new(1, 1)));
   assert_eq!(tiny_views[1].bounds(), Rect::new(Point::new(1, 0), Size::new(1, 1)));
 
   let single = Arc::new(SafeImage::new(Size::new(1, 1)));
-  let single_views = partition_viewport(&single, non_zero(4));
+  let single_views =
+    partition_viewport(&single, non_zero(4), PartitionMode::CoarseAlignedWithPixelFallback);
   assert_eq!(single_views.len(), 1);
   assert_eq!(single_views[0].bounds(), Rect::new(Point::new(0, 0), Size::new(1, 1)));
 }

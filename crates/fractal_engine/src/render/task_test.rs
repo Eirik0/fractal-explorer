@@ -216,6 +216,7 @@ fn custom_pass_masks_and_4096x_pass_match_scanline_under_splits() {
   let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
 
   for (size, passes) in [
+    (Size::new(132, 70), mask((1 << 2) | (1 << 5))),
     (Size::new(16, 16), mask(1 << 3)),
     (Size::new(12, 10), mask(1 << 5)),
     (Size::new(12, 10), mask((1 << 2) | (1 << 6))),

@@ -340,8 +340,23 @@ impl SafeImageView {
   }
 
   #[must_use]
+  pub const fn can_split_aligned(&self, align: u32) -> bool {
+    assert!(align > 0, "split alignment must be non-zero");
+    self.bounds.size.width > align || self.bounds.size.height > align
+  }
+
+  #[must_use]
   pub fn split_longest_axis(self) -> (Self, Self) {
     if self.is_landscape() { self.split_vertically() } else { self.split_horizontally() }
+  }
+
+  #[must_use]
+  pub fn split_longest_axis_aligned(self, align: u32) -> (Self, Self) {
+    if self.is_landscape() {
+      self.split_vertically_aligned(align)
+    } else {
+      self.split_horizontally_aligned(align)
+    }
   }
 
   #[must_use]
@@ -361,10 +376,30 @@ impl SafeImageView {
   }
 
   #[must_use]
+  pub fn split_horizontally_aligned(self, align: u32) -> (Self, Self) {
+    let Size { width, height } = self.bounds.size;
+    let h1 = split_aligned_midpoint(height, align);
+    let h2 = height - h1;
+    let top = self.clone().into_sub_image(Rect::new(Point::new(0, 0), Size::new(width, h1)));
+    let bottom = self.into_sub_image(Rect::new(Point::new(0, h1), Size::new(width, h2)));
+    (top, bottom)
+  }
+
+  #[must_use]
   pub fn split_vertically(self) -> (Self, Self) {
     let Size { width, height } = self.bounds.size;
     assert!(width >= 2, "cannot split view with width < 2 vertically");
     let w1 = width.div_ceil(2);
+    let w2 = width - w1;
+    let left = self.clone().into_sub_image(Rect::new(Point::new(0, 0), Size::new(w1, height)));
+    let right = self.into_sub_image(Rect::new(Point::new(w1, 0), Size::new(w2, height)));
+    (left, right)
+  }
+
+  #[must_use]
+  pub fn split_vertically_aligned(self, align: u32) -> (Self, Self) {
+    let Size { width, height } = self.bounds.size;
+    let w1 = split_aligned_midpoint(width, align);
     let w2 = width - w1;
     let left = self.clone().into_sub_image(Rect::new(Point::new(0, 0), Size::new(w1, height)));
     let right = self.into_sub_image(Rect::new(Point::new(w1, 0), Size::new(w2, height)));
@@ -520,6 +555,28 @@ impl DirtyRectMerger {
 // buffer (empirically ~46% faster at 2880x2880 `--release` than a 4 KiB `[[u8; 4]; 1024]` chunk).
 fn append_slice_le_bytes(source: &[AtomicU32], destination: &mut Vec<u8>) {
   destination.extend(source.iter().flat_map(|pixel| pixel.load(Ordering::Relaxed).to_le_bytes()));
+}
+
+const fn split_aligned_midpoint(length: u32, align: u32) -> u32 {
+  assert!(align > 0, "split alignment must be non-zero");
+  assert!(length > align, "cannot split axis with length <= alignment");
+  if align == 1 {
+    return length.div_ceil(2);
+  }
+  let max_split = ((length - 1) / align) * align;
+  let align_u64 = align as u64;
+  let ideal = ((length as u64 / 2 + align_u64 / 2) / align_u64) * align_u64;
+  #[expect(
+    clippy::cast_possible_truncation,
+    reason = "clamped between align and max_split < length, both u32"
+  )]
+  if ideal < align_u64 {
+    align
+  } else if ideal > max_split as u64 {
+    max_split
+  } else {
+    ideal as u32
+  }
 }
 
 fn emit_tile_run(image_size: Size<u32>, run: TileRun, visit: &mut impl FnMut(Rect<u32>)) {

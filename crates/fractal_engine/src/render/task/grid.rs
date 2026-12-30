@@ -1,4 +1,4 @@
-use fractal_core::{Point, Rect, SafeImageView, Size};
+use fractal_core::{DIRTY_TILE_SIZE, Point, Rect, SafeImageView, Size};
 
 use super::super::pass::{PASSES, PassMask};
 
@@ -33,7 +33,7 @@ struct GridPartition {
   first_image: SafeImageView,
   second_image: SafeImageView,
   first_rect: Rect<u32>,
-  second_rect: Option<Rect<u32>>,
+  second_rect: Rect<u32>,
 }
 
 pub(super) fn split_active_grid<S: GridState>(
@@ -42,7 +42,9 @@ pub(super) fn split_active_grid<S: GridState>(
   passes: PassMask,
   mut state: S,
 ) -> (SplitGridHalf<S>, Option<SplitGridHalf<S>>) {
-  if pass_index == passes.last_pass() && PASSES[pass_index].step == 1 {
+  let step = PASSES[pass_index].step;
+  let align = if step > 1 { DIRTY_TILE_SIZE } else { 1 };
+  if pass_index == passes.last_pass() && step == 1 {
     let crop_rect = state.active_bounds();
     if crop_rect.size != image.bounds().size {
       state = state.slice(crop_rect);
@@ -50,52 +52,61 @@ pub(super) fn split_active_grid<S: GridState>(
     }
   }
 
-  if image.bounds().size.area() <= 1 {
+  if !image.can_split_aligned(align) {
     return ((image, Some(Box::new(state))), None);
   }
 
-  let step = PASSES[pass_index].step;
   let parent_size = state.grid_size();
   let partition = if image.is_landscape() {
-    split_vertically(image, parent_size, step)
+    split_vertically(image, parent_size, step, align)
   } else {
-    split_horizontally(image, parent_size, step)
+    split_horizontally(image, parent_size, step, align)
   };
 
   let first_state = Some(Box::new(state.slice(partition.first_rect)));
-  // Coarse splits unaligned with `step` return `None` so the right/bottom sub-view rebuilds from
-  // local `(0, 0)`.
-  let second_state = partition.second_rect.map(|rect| Box::new(state.slice(rect)));
+  let second_state = Some(Box::new(state.slice(partition.second_rect)));
   ((partition.first_image, first_state), Some((partition.second_image, second_state)))
 }
 
-fn split_vertically(image: SafeImageView, parent_size: Size<u32>, step: u32) -> GridPartition {
-  let (first_image, second_image) = image.split_vertically();
+fn split_vertically(
+  image: SafeImageView,
+  parent_size: Size<u32>,
+  step: u32,
+  align: u32,
+) -> GridPartition {
+  let (first_image, second_image) = image.split_vertically_aligned(align);
   let left_pixel_width = first_image.bounds().size.width;
-  let first_rect =
-    Rect::new(Point::new(0, 0), Size::new(left_pixel_width.div_ceil(step), parent_size.height));
-  let second_rect = (left_pixel_width % step == 0).then(|| {
-    let right_origin_x = left_pixel_width / step;
-    Rect::new(
-      Point::new(right_origin_x, 0),
-      Size::new(parent_size.width - right_origin_x, parent_size.height),
-    )
-  });
+  debug_assert!(
+    left_pixel_width.is_multiple_of(step),
+    "aligned vertical split width must divide cleanly by pass step"
+  );
+  let right_origin_x = left_pixel_width / step;
+  let first_rect = Rect::new(Point::new(0, 0), Size::new(right_origin_x, parent_size.height));
+  let second_rect = Rect::new(
+    Point::new(right_origin_x, 0),
+    Size::new(parent_size.width - right_origin_x, parent_size.height),
+  );
   GridPartition { first_image, second_image, first_rect, second_rect }
 }
 
-fn split_horizontally(image: SafeImageView, parent_size: Size<u32>, step: u32) -> GridPartition {
-  let (first_image, second_image) = image.split_horizontally();
+fn split_horizontally(
+  image: SafeImageView,
+  parent_size: Size<u32>,
+  step: u32,
+  align: u32,
+) -> GridPartition {
+  let (first_image, second_image) = image.split_horizontally_aligned(align);
   let top_pixel_height = first_image.bounds().size.height;
-  let first_rect =
-    Rect::new(Point::new(0, 0), Size::new(parent_size.width, top_pixel_height.div_ceil(step)));
-  let second_rect = (top_pixel_height % step == 0).then(|| {
-    let bottom_origin_y = top_pixel_height / step;
-    Rect::new(
-      Point::new(0, bottom_origin_y),
-      Size::new(parent_size.width, parent_size.height - bottom_origin_y),
-    )
-  });
+  debug_assert!(
+    top_pixel_height.is_multiple_of(step),
+    "aligned horizontal split height must divide cleanly by pass step"
+  );
+  let bottom_origin_y = top_pixel_height / step;
+  let first_rect = Rect::new(Point::new(0, 0), Size::new(parent_size.width, bottom_origin_y));
+  let second_rect = Rect::new(
+    Point::new(0, bottom_origin_y),
+    Size::new(parent_size.width, parent_size.height - bottom_origin_y),
+  );
   GridPartition { first_image, second_image, first_rect, second_rect }
 }
 

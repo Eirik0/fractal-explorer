@@ -223,6 +223,44 @@ fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_fr
 }
 
 #[test]
+fn cooperative_single_thread_advances_across_both_stages_within_one_slice() {
+  let runtime = WasmRuntime::new(NonZeroU32::MIN, 1);
+  // 4x4 with 1x + 4x (passMask = 96) finishes both Tier 1 and Tier 2 in one generous slice.
+  push_command(
+    &runtime,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":96}}"#,
+  );
+  push_command(&runtime, r#"{"seq":2,"command":{"type":"0","width":4,"height":4}}"#);
+
+  let step = runtime.step_cooperative_slice(100_000, &|| 0);
+  assert_eq!(step, CooperativeStep::PublishedIdle);
+  let (ack_seq, completed, enabled, has_painted) = consume_and_ack_ready_frame(&runtime);
+  assert_eq!(ack_seq, 2);
+  assert_eq!(completed, 96);
+  assert_eq!(enabled, 96);
+  assert!(has_painted);
+
+  // When the slice deadline expires right as Tier 1 completes, Tier 2 waits for the next slice.
+  let budgeted = WasmRuntime::new(NonZeroU32::MIN, 1);
+  let ticks = Cell::new(0_u64);
+  let advancing_clock = || {
+    let current = ticks.get();
+    ticks.set(current + 1_000);
+    current
+  };
+  push_command(
+    &budgeted,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":96}}"#,
+  );
+  push_command(&budgeted, r#"{"seq":2,"command":{"type":"0","width":2,"height":2}}"#);
+  let stage1_only = budgeted.step_cooperative_slice(1_000, &advancing_clock);
+  assert_eq!(stage1_only, CooperativeStep::PublishedRunning);
+  let (_, stage1_completed, stage1_enabled, _) = consume_and_ack_ready_frame(&budgeted);
+  assert_eq!(stage1_completed, 32);
+  assert_eq!(stage1_enabled, 96);
+}
+
+#[test]
 fn publish_frame_and_arm_wake_tracks_active_and_published_states() {
   let runtime = WasmRuntime::new(NonZeroU32::new(2).unwrap(), 1);
 

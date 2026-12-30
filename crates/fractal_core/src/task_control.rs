@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 
 use crate::geometry::Point;
 
@@ -17,7 +17,7 @@ pub enum Interrupt {
 
 #[derive(Debug)]
 pub struct TaskControl {
-  can_split: bool,
+  can_split: AtomicBool,
   interrupt_flag: AtomicU8,
   current_pass: AtomicU8,
   samples_remaining: AtomicU64,
@@ -28,7 +28,7 @@ impl TaskControl {
   #[must_use]
   pub const fn new(samples_remaining: u64, initial_pass: u8, can_split: bool) -> Self {
     Self {
-      can_split,
+      can_split: AtomicBool::new(can_split),
       interrupt_flag: AtomicU8::new(INTERRUPT_NONE),
       current_pass: AtomicU8::new(initial_pass),
       samples_remaining: AtomicU64::new(samples_remaining),
@@ -60,9 +60,16 @@ impl TaskControl {
 
   #[must_use]
   pub fn can_split_above(&self, min_samples: u64) -> bool {
-    self.can_split
+    self.can_split.load(Ordering::Relaxed)
       && self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_NONE
       && self.samples_remaining() > min_samples
+  }
+
+  /// Marks a previously indivisible coarse sub-view eligible to split once it advances to a
+  /// `step == 1` pass with more than one pixel.
+  #[inline]
+  pub fn enable_split(&self) {
+    self.can_split.store(true, Ordering::Relaxed);
   }
 
   #[must_use]

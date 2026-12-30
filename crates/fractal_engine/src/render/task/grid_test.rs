@@ -80,53 +80,47 @@ fn split_active_grid_crops_final_unit_step_pass_and_handles_coarse_step_alignmen
   assert_eq!(cropped_state.unwrap().grid_size(), Size::new(1, 1));
   assert!(second.is_none());
 
-  // Coarse pass 2 (`step == 8`): aligned 32x8 vertical split preserves sliced right state.
+  // Coarse pass 2 (`step == 8`): tile-aligned vertical and horizontal splits always divide cleanly
+  // by `step` and preserve both sliced grid halves without discarding work.
   let coarse_mask = PassMask::try_new((1 << 2) | (1 << 5)).unwrap();
-  let aligned_landscape = Arc::new(SafeImage::new(Size::new(32, 8)));
+  let aligned_landscape = Arc::new(SafeImage::new(Size::new(130, 64)));
   let aligned_landscape_state = StubGridState {
-    grid_size: Size::new(4, 1),
-    pending: 4,
-    active: Rect::new(Point::new(0, 0), Size::new(4, 1)),
+    grid_size: Size::new(17, 8),
+    pending: 136,
+    active: Rect::new(Point::new(0, 0), Size::new(17, 8)),
   };
-  let ((_, aligned_left), aligned_right) =
+  let ((left_view, aligned_left), aligned_right) =
     split_active_grid(aligned_landscape.as_view(), 2, coarse_mask, aligned_landscape_state);
-  assert_eq!(aligned_left.unwrap().grid_size(), Size::new(2, 1));
-  assert_eq!(aligned_right.unwrap().1.unwrap().grid_size(), Size::new(2, 1));
+  let (right_view, right_state) = aligned_right.unwrap();
+  assert_eq!(left_view.bounds(), Rect::new(Point::new(0, 0), Size::new(64, 64)));
+  assert_eq!(right_view.bounds(), Rect::new(Point::new(64, 0), Size::new(66, 64)));
+  assert_eq!(aligned_left.unwrap().grid_size(), Size::new(8, 8));
+  assert_eq!(right_state.unwrap().grid_size(), Size::new(9, 8));
 
-  // Unaligned 20x8 vertical split (left width 10 % 8 != 0) drops right state so it rebuilds
-  // cleanly.
-  let odd_landscape = Arc::new(SafeImage::new(Size::new(20, 8)));
-  let odd_landscape_state = StubGridState {
-    grid_size: Size::new(3, 1),
-    pending: 3,
-    active: Rect::new(Point::new(0, 0), Size::new(3, 1)),
-  };
-  let ((_, left_odd), right_odd) =
-    split_active_grid(odd_landscape.as_view(), 2, coarse_mask, odd_landscape_state);
-  assert_eq!(left_odd.unwrap().grid_size(), Size::new(2, 1));
-  assert!(right_odd.unwrap().1.is_none());
-
-  // Portrait 8x20 horizontal split (top height 10 % 8 != 0) drops bottom state; aligned 8x32 keeps
-  // it.
-  let odd_portrait = Arc::new(SafeImage::new(Size::new(8, 20)));
-  let odd_portrait_state = StubGridState {
-    grid_size: Size::new(1, 3),
-    pending: 3,
-    active: Rect::new(Point::new(0, 0), Size::new(1, 3)),
-  };
-  let ((_, top_odd), bottom_odd) =
-    split_active_grid(odd_portrait.as_view(), 2, coarse_mask, odd_portrait_state);
-  assert_eq!(top_odd.unwrap().grid_size(), Size::new(1, 2));
-  assert!(bottom_odd.unwrap().1.is_none());
-
-  let aligned_portrait = Arc::new(SafeImage::new(Size::new(8, 32)));
+  let aligned_portrait = Arc::new(SafeImage::new(Size::new(64, 130)));
   let aligned_portrait_state = StubGridState {
-    grid_size: Size::new(1, 4),
-    pending: 4,
-    active: Rect::new(Point::new(0, 0), Size::new(1, 4)),
+    grid_size: Size::new(8, 17),
+    pending: 136,
+    active: Rect::new(Point::new(0, 0), Size::new(8, 17)),
   };
-  let ((_, top_aligned), bottom_aligned) =
+  let ((top_view, top_aligned), bottom_aligned) =
     split_active_grid(aligned_portrait.as_view(), 2, coarse_mask, aligned_portrait_state);
-  assert_eq!(top_aligned.unwrap().grid_size(), Size::new(1, 2));
-  assert_eq!(bottom_aligned.unwrap().1.unwrap().grid_size(), Size::new(1, 2));
+  let (bottom_view, bottom_state) = bottom_aligned.unwrap();
+  assert_eq!(top_view.bounds(), Rect::new(Point::new(0, 0), Size::new(64, 64)));
+  assert_eq!(bottom_view.bounds(), Rect::new(Point::new(0, 64), Size::new(64, 66)));
+  assert_eq!(top_aligned.unwrap().grid_size(), Size::new(8, 8));
+  assert_eq!(bottom_state.unwrap().grid_size(), Size::new(8, 9));
+
+  // Regions within a single 64x64 tile remain indivisible while `step > 1`.
+  let single_tile = Arc::new(SafeImage::new(Size::new(64, 64)));
+  let single_tile_state = StubGridState {
+    grid_size: Size::new(8, 8),
+    pending: 64,
+    active: Rect::new(Point::new(0, 0), Size::new(8, 8)),
+  };
+  let ((kept_view, kept_state), none_half) =
+    split_active_grid(single_tile.as_view(), 2, coarse_mask, single_tile_state);
+  assert_eq!(kept_view.bounds(), Rect::new(Point::new(0, 0), Size::new(64, 64)));
+  assert_eq!(kept_state.unwrap().grid_size(), Size::new(8, 8));
+  assert!(none_half.is_none());
 }
