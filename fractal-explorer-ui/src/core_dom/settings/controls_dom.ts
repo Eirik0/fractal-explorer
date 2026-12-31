@@ -49,6 +49,12 @@ export interface CheckboxMaskControl {
   readonly sync: (mask: number) => void;
 }
 
+export interface CheckboxMaskSettingOptions {
+  readonly signal?: AbortSignal | undefined;
+  readonly gridClass?: string | undefined;
+  readonly fullRowBitIndex?: number | undefined;
+}
+
 interface SliderBindingConfig {
   readonly labelText: string;
   readonly valueInput: HTMLInputElement;
@@ -305,10 +311,13 @@ export function createCheckboxMaskSetting(
   options: readonly (readonly [number, string])[],
   initialMask: number,
   onChange: (mask: number) => void,
-  signal?: AbortSignal,
+  settings?: CheckboxMaskSettingOptions,
 ): CheckboxMaskControl {
   assert(initialMask > 0, "Checkbox mask must start with at least one option enabled");
+  const signal = settings?.signal;
+  const fullRowBitIndex = settings?.fullRowBitIndex;
   let currentMask = initialMask;
+  let matchedFullRow = false;
   const boxes: StackedCheckbox[] = [];
 
   const syncDisabled = (): void => {
@@ -319,6 +328,9 @@ export function createCheckboxMaskSetting(
   };
 
   const grid = createDiv("checkbox-grid");
+  if (settings?.gridClass) {
+    grid.classList.add(settings.gridClass);
+  }
   for (const [bitIndex, optionLabel] of options) {
     const checked = (currentMask & (1 << bitIndex)) !== 0;
     const box = createStackedCheckbox(
@@ -334,18 +346,20 @@ export function createCheckboxMaskSetting(
       },
       signal,
     );
+    if (bitIndex === fullRowBitIndex) {
+      box.optionElement.classList.add("checkbox-grid-option-full");
+      matchedFullRow = true;
+    }
     boxes.push(box);
     grid.append(box.optionElement);
   }
 
+  assert(
+    fullRowBitIndex === undefined || matchedFullRow,
+    "Checkbox mask fullRowBitIndex must match a configured option",
+  );
   syncDisabled();
-  const legend = document.createElement("legend");
-  legend.classList.add("setting-label");
-  legend.textContent = labelText;
-
-  const fieldset = document.createElement("fieldset");
-  fieldset.classList.add("setting-fieldset");
-  fieldset.append(legend, grid);
+  const fieldset = createSettingFieldset(labelText, grid);
 
   return {
     element: fieldset,
@@ -582,6 +596,16 @@ function createLabel(text: string, htmlFor: string): HTMLLabelElement {
   label.htmlFor = htmlFor;
   label.textContent = text;
   return label;
+}
+
+function createSettingFieldset(labelText: string, content: Node): HTMLFieldSetElement {
+  const legend = document.createElement("legend");
+  legend.classList.add("setting-label");
+  legend.textContent = labelText;
+  const fieldset = document.createElement("fieldset");
+  fieldset.classList.add("setting-fieldset");
+  fieldset.append(legend, content);
+  return fieldset;
 }
 
 function listenerOptions(signal: AbortSignal | undefined): AddEventListenerOptions | undefined {
