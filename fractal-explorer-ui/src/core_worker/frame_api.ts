@@ -10,3 +10,5 @@ export const NO_CURSOR_COORD = 4294967295;
 export const OVERLAY_RECT_WORDS = 5;
 export const PASS_PROGRESS_WORDS = 3;
 export const TILE_HEADER_WORDS = 4;
+export const TILE_STEP_SHIFT = 29;
+export const TILE_WIDTH_MASK = 536870911;

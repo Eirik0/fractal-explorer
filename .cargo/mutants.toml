@@ -20,16 +20,18 @@ exclude_globs = [
 #   `PermissionDenied`/`AddrInUse` retry/fallback guards, and
 # - mathematically equivalent boundary/fast-path guards whose fallback loops compute identical
 #   results (`CartesianSpace::set_image_size` `max_scale == min_scale`, `FloodFillState` interior
-#   bounds-check hoist, `PackedCellGrid::fill_row_range` word-alignment prologue, and
-#   `PassSampler::sample_row_4` clamped width delta where `width - x > 3 * step >= step`).
+#   bounds-check hoist, `PackedCellGrid::fill_row_range` word-alignment prologue,
+#   `SafeImage::record_tile_step` L1 fast-path skip when `slot == step`, and
+#   `pack_tile_width_step` disjoint bit-field OR/XOR).
 exclude_re = [
   "impl fmt::Display for ",
   "in (write_metadata_atomic|read_metadata|bind_preferred_or_ephemeral)$",
   "replace & with \\| in PackedCellGrid::fill_row_range$",
   "replace (main|run_server) -> ExitCode",
-  "replace - with \\+ in PassSampler<'a>::sample_row_4$",
   "replace < with <= in CartesianSpace::set_image_size$",
+  "replace > with >= in SafeImage::record_tile_step$",
   "replace [<>] with [<>] in FloodFillState::enqueue_neighbors_(clockwise|row_major)$",
+  "replace \\| with \\^ in pack_tile_width_step$",
   "replace linear_slice_byte_offset -> u32",
 ]
 gitignore = true

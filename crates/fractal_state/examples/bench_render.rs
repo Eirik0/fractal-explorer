@@ -70,12 +70,11 @@ fn main() {
   );
   println!("{}", "-".repeat(106));
 
-  let mut frame_buffer = Vec::new();
   for scene in canonical_scenes() {
-    let row = run_scene_benchmark(size, scene, &mut frame_buffer);
+    let row = run_scene_benchmark(size, scene);
     print_row(row);
   }
-  let progressive_row = run_progressive_benchmark(size, &mut frame_buffer);
+  let progressive_row = run_progressive_benchmark(size);
   print_row(progressive_row);
 }
 
@@ -137,7 +136,7 @@ const fn pass_1x() -> PassMask {
   PassMask::try_new(1_u16 << 5).expect("1x pass bit is valid")
 }
 
-fn run_scene_benchmark(size: Size<u32>, scene: SceneSpec, frame_buffer: &mut Vec<u8>) -> BenchRow {
+fn run_scene_benchmark(size: Size<u32>, scene: SceneSpec) -> BenchRow {
   let one_thread = NonZeroU32::new(1).expect("1 is non-zero");
   let mut config = RenderConfig::new(one_thread);
   config.fractal = Fractal::Mandelbrot;
@@ -158,8 +157,7 @@ fn run_scene_benchmark(size: Size<u32>, scene: SceneSpec, frame_buffer: &mut Vec
     assert!(matches!(result, RenderResult::Complete), "single-worker benchmark must complete");
   });
 
-  let (encoded_bytes, encode_seconds) =
-    encode_dirty_frame(&image, space, scene.passes, frame_buffer);
+  let (encoded_bytes, encode_seconds) = encode_dirty_frame(&image, space, scene.passes);
   build_bench_row(
     scene.name,
     scene.strategy_label,
@@ -169,7 +167,7 @@ fn run_scene_benchmark(size: Size<u32>, scene: SceneSpec, frame_buffer: &mut Vec
   )
 }
 
-fn run_progressive_benchmark(size: Size<u32>, frame_buffer: &mut Vec<u8>) -> BenchRow {
+fn run_progressive_benchmark(size: Size<u32>) -> BenchRow {
   let one_thread = NonZeroU32::new(1).expect("1 is non-zero");
   let mut config = RenderConfig::new(one_thread);
   config.max_iterations = 2_000;
@@ -194,7 +192,7 @@ fn run_progressive_benchmark(size: Size<u32>, frame_buffer: &mut Vec<u8>) -> Ben
   frame_state.begin_session();
   let mut cursor = FrameCursor::new();
   let frame = cursor.poll(&mut frame_state, size).expect("completed render produces frame");
-  let (encoded_bytes, encode_seconds) = measure_encode_repeats(&frame, frame_buffer);
+  let (encoded_bytes, encode_seconds) = measure_encode_repeats(&frame);
 
   build_bench_row(
     "progressive_flood",
@@ -237,9 +235,8 @@ fn encode_dirty_frame(
   image: &Arc<SafeImage>,
   space: CartesianSpace,
   passes: PassMask,
-  frame_buffer: &mut Vec<u8>,
 ) -> (u32, f64) {
-  image.mark_all_dirty();
+  image.mark_written_dirty();
   let mut tiles = Vec::new();
   image.drain_dirty_tiles(|tile| tiles.push(tile));
   let enabled_passes = u32::from(passes.bits());
@@ -263,17 +260,19 @@ fn encode_dirty_frame(
     completed: Vec::new(),
     tiles,
   };
-  measure_encode_repeats(&frame, frame_buffer)
+  measure_encode_repeats(&frame)
 }
 
-fn measure_encode_repeats(frame: &FrameUpdate, frame_buffer: &mut Vec<u8>) -> (u32, f64) {
-  fractal_state::frame_codec::encode_frame_into(1, frame, frame_buffer);
+fn measure_encode_repeats(frame: &FrameUpdate) -> (u32, f64) {
+  black_box(fractal_state::frame_codec::encode_frame(1, frame));
   let (bytes_per_frame, total_seconds) = measure_seconds(|| {
+    let mut byte_len = 0_usize;
     for seq in 0..ENCODE_REPEATS {
-      fractal_state::frame_codec::encode_frame_into(seq, black_box(frame), frame_buffer);
-      black_box(frame_buffer.as_slice());
+      let encoded = fractal_state::frame_codec::encode_frame(seq, black_box(frame));
+      byte_len = encoded.len();
+      black_box(encoded.as_slice());
     }
-    u32::try_from(frame_buffer.len()).expect("encoded frame byte length fits in u32")
+    u32::try_from(byte_len).expect("encoded frame byte length fits in u32")
   });
   (bytes_per_frame, total_seconds / f64::from(ENCODE_REPEATS))
 }

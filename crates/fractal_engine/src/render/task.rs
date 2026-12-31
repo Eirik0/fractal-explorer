@@ -11,12 +11,13 @@ use std::sync::Arc;
 use fractal_core::{CartesianSpace, Point, SafeImageView, TaskControl};
 
 pub use self::context::YieldBudget;
-use self::context::{StepOutcome, TaskContext};
+use self::context::{StepOutcome, TaskContext, TaskMode};
 use self::flood_fill::{FloodFillOrder, FloodFillWork};
 use self::mariani_silver::MarianiSilverWork;
 use self::scanline::ScanlineWork;
 use super::config::{RenderConfig, RenderStrategy};
 use super::pass::PassMask;
+use super::wake::FrameWakeLatch;
 
 #[derive(Debug)]
 enum RenderWorkKind {
@@ -116,13 +117,31 @@ impl RenderResult {
 
 impl RenderTask {
   pub fn run(self) -> RenderResult {
-    let context = TaskContext::new(&self.config, self.cartesian_space, &self.control, None);
+    let context =
+      TaskContext::new(&self.config, self.cartesian_space, &self.control, TaskMode::Unbounded);
+    Self::execute(self.work, &context)
+  }
+
+  /// Executes this render task and triggers an armed host [`FrameWakeLatch`] whenever dirty tiles
+  /// are flushed or the active pass advances.
+  pub fn run_with_wake_latch(self, wake_latch: &FrameWakeLatch) -> RenderResult {
+    let context = TaskContext::new(
+      &self.config,
+      self.cartesian_space,
+      &self.control,
+      TaskMode::WakeLatch { latch: wake_latch },
+    );
     Self::execute(self.work, &context)
   }
 
   /// Executes this render task cooperatively, yielding back resumable work once `budget` expires.
   pub fn run_with_budget(self, budget: YieldBudget<'_>) -> RenderResult {
-    let context = TaskContext::new(&self.config, self.cartesian_space, &self.control, Some(budget));
+    let context = TaskContext::new(
+      &self.config,
+      self.cartesian_space,
+      &self.control,
+      TaskMode::Cooperative { budget },
+    );
     Self::execute(self.work, &context)
   }
 

@@ -634,3 +634,64 @@ fn websocket_buffer_constants_match_documented_limits() {
   assert_eq!(WEBSOCKET_WRITE_BUFFER_SIZE, 131_072);
   assert_eq!(MAX_WEBSOCKET_WRITE_BUFFER_SIZE, 142_606_336);
 }
+
+#[tokio::test]
+async fn websocket_keeps_wake_latch_armed_for_mid_pass_streaming() {
+  let (address, app_state, server_task) = spawn_test_server(1).await;
+  let mut stream = connect_websocket(address, app_state.auth()).await;
+  drop(read_server_websocket_frame(&mut stream).await.unwrap());
+
+  // Julia(0, 0) zoomed strictly inside the unit disk (`span = 0.5`) has no cardioid shortcut and
+  // zero fast-escaping exterior pixels: every 64-pixel flush takes ~20-40 ms in debug while the
+  // full 128x128 render takes seconds, guaranteeing `send_frames` enters `FramePoll::Pending` and
+  // relies on `FrameWakeLatch` staying armed.
+  let julia = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":1,"command":{"type":"3","fractal":{"type":"julia","c":{"x":0.0,"y":0.0}}}}"#,
+  );
+  let settings = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":2,"command":{"type":"4","maxIterations":30000,"strategy":"0","passMask":32}}"#,
+  );
+  let resize = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":3,"command":{"type":"0","width":128,"height":128}}"#,
+  );
+  let zoom_interior = encode_masked_client_frame(
+    true,
+    1,
+    br#"{"seq":4,"command":{"type":"2","centerX":0.0,"centerY":0.0,"span":0.5,"rotation":0.0}}"#,
+  );
+  stream.write_all(&julia).await.unwrap();
+  stream.write_all(&settings).await.unwrap();
+  stream.write_all(&resize).await.unwrap();
+  stream.write_all(&zoom_interior).await.unwrap();
+
+  let mut partial_frames = 0_u32;
+  while partial_frames < 2 {
+    let (opcode, frame) =
+      tokio::time::timeout(Duration::from_millis(750), read_server_websocket_frame(&mut stream))
+        .await
+        .expect("mid-pass partial frame must arrive via armed FrameWakeLatch before completion")
+        .unwrap();
+    assert_eq!(opcode, 2);
+    let frame_seq = u32::from_le_bytes(frame[0..4].try_into().unwrap());
+    let ack_seq = u32::from_le_bytes(frame[8..12].try_into().unwrap());
+    let completed_passes = u32::from_le_bytes(frame[16..20].try_into().unwrap());
+    let tile_count = u32::from_le_bytes(frame[44..48].try_into().unwrap());
+    if ack_seq == 4 {
+      assert_eq!(completed_passes, 0, "expected partial frame before render completion");
+      assert!(tile_count > 0, "partial frame must carry dirty tiles");
+      partial_frames += 1;
+    }
+    let ack =
+      encode_masked_client_frame(true, 2, &fractal_state::frame_codec::encode_frame_ack(frame_seq));
+    stream.write_all(&ack).await.unwrap();
+  }
+
+  drop(stream);
+  server_task.abort();
+}

@@ -1,16 +1,24 @@
 import { assert } from "../core_protocol/assert.ts";
 import { type IndicatorSettings } from "../core_protocol/transport_api.ts";
 import { DIRTY_TILE_SIZE, TILE_HEADER_WORDS } from "./frame_api.ts";
-import { type DecodedFrame, type DecodedTile, type FrameTelemetry } from "./frame_decoder.ts";
+import {
+  type DecodedFrame,
+  type DecodedTile,
+  type FrameTelemetry,
+  unpackTileStep,
+  unpackTileWidth,
+} from "./frame_decoder.ts";
 import { OverlayRenderer } from "./overlay/renderer.ts";
 
-const DIRTY_TILE_SHIFT = Math.log2(DIRTY_TILE_SIZE);
+const STRIP_MAX_ROWS = DIRTY_TILE_SIZE;
+const COARSE_SCRATCH_MAX_ROWS = DIRTY_TILE_SIZE;
 
 export interface FramePresenterOptions {
   readonly fractalCanvas: OffscreenCanvas;
   readonly overlayCanvas: OffscreenCanvas;
   readonly pixelRatio: number;
   readonly onFramePainted: (frameSeq: number) => void;
+  readonly createScratchCanvas?: (width: number, height: number) => OffscreenCanvas;
 }
 
 export interface StridedFrameUpdate extends FrameTelemetry {
@@ -29,37 +37,27 @@ export class FramePresenter {
   readonly #fractalContext: OffscreenCanvasRenderingContext2D;
   readonly #overlay: OverlayRenderer;
   readonly #onFramePainted: (frameSeq: number) => void;
+  readonly #createScratchCanvas: (width: number, height: number) => OffscreenCanvas;
+  readonly #pendingTiles: DecodedTile[] = [];
   readonly #pendingTelemetry: FrameTelemetry[] = [];
 
   #targetWidth: number;
   #targetHeight: number;
-  #imageData: ImageData | undefined = undefined;
-  #buffer: Uint32Array | undefined = undefined;
-  #tilesX = 0;
-  #tilesY = 0;
-  #dirtyTileGrid: Uint8Array = new Uint8Array(0);
-  #dirtyTileCount = 0;
-  #dirtyMinX = 0;
-  #dirtyMinY = 0;
-  #dirtyMaxX = 0;
-  #dirtyMaxY = 0;
+  #stripBuffer: StripBuffer | undefined = undefined;
+  #coarseScratch: CoarseScratch | undefined = undefined;
   #pendingAckFrameSeq: number | undefined = undefined;
 
   constructor(options: FramePresenterOptions) {
-    assert(
-      Number.isInteger(DIRTY_TILE_SHIFT) && 1 << DIRTY_TILE_SHIFT === DIRTY_TILE_SIZE,
-      "DIRTY_TILE_SIZE must be a power of two",
-    );
     const fractalContext = options.fractalCanvas.getContext("2d");
     assert(fractalContext, "Failed to get fractal Offscreen 2D context");
     this.#fractalCanvas = options.fractalCanvas;
     this.#fractalContext = fractalContext;
     this.#overlay = new OverlayRenderer(options.overlayCanvas, options.pixelRatio);
     this.#onFramePainted = options.onFramePainted;
+    this.#createScratchCanvas =
+      options.createScratchCanvas ?? ((width, height) => new OffscreenCanvas(width, height));
     this.#targetWidth = options.fractalCanvas.width;
     this.#targetHeight = options.fractalCanvas.height;
-    this.#allocateImageData(this.#targetWidth, this.#targetHeight);
-    this.#resetDirtyGrid(this.#targetWidth, this.#targetHeight);
   }
 
   public applyFrame(frame: DecodedFrame): boolean {
@@ -70,15 +68,9 @@ export class FramePresenter {
       return false;
     }
 
-    if (frame.tiles.length > 0) {
-      this.#ensureImageData(frame.width, frame.height);
-      for (const tile of frame.tiles) {
-        this.#blitTile(tile, frame.width);
-        this.#markDirtyRect(tile.x, tile.y, tile.width, tile.height);
-      }
+    for (const tile of frame.tiles) {
+      this.#pendingTiles.push(tile);
     }
-    // Store only detached FrameTelemetry fields so tile.pixels views do not pin the incoming
-    // WebSocket pixel ArrayBuffer across rAF (or while a tab is hidden).
     this.#enqueueTelemetry(frame);
     return true;
   }
@@ -95,8 +87,12 @@ export class FramePresenter {
       "Strided frame tile metadata truncated",
     );
     if (frame.tileCount > 0) {
-      this.#ensureImageData(frame.width, frame.height);
-      this.#blitStridedTiles(frame);
+      assert(
+        this.#pendingTiles.length === 0,
+        "Strided frames never interleave with queued WebSocket tiles",
+      );
+      this.#resizeCanvasForFlush(frame.width, frame.height);
+      this.#blitStridedTilesDirect(frame);
     }
     this.#enqueueTelemetry(frame);
     return true;
@@ -106,11 +102,11 @@ export class FramePresenter {
     if (this.#targetWidth === width && this.#targetHeight === height) {
       return false;
     }
-    // Defer OffscreenCanvas reallocation until the first matching-size pixel frame arrives so the
-    // previous bitmap stays visible under CSS `object-fit: cover` with zero black flash.
+    // Defer OffscreenCanvas reallocation until the first matching-size pixel frame paints on rAF
+    // so the previous bitmap stays visible under CSS `object-fit: cover` with zero black flash.
     this.#targetWidth = width;
     this.#targetHeight = height;
-    this.#clearPendingDirtyTiles();
+    this.#pendingTiles.length = 0;
     this.#pendingTelemetry.length = 0;
     this.#overlay.clear();
     return true;
@@ -130,7 +126,7 @@ export class FramePresenter {
   }
 
   public paint(now: number): boolean {
-    this.#flushDirtyTiles();
+    this.#flushPendingTiles();
 
     if (this.#pendingAckFrameSeq !== undefined) {
       const ackSeq = this.#pendingAckFrameSeq;
@@ -146,56 +142,6 @@ export class FramePresenter {
     return this.#overlay.render(now, this.#targetWidth, this.#targetHeight);
   }
 
-  #ensureImageData(width: number, height: number): void {
-    if (this.#imageData?.width === width && this.#imageData.height === height) {
-      return;
-    }
-    // Drop old ImageData before allocating its replacement so 256 MiB mobile Wasm hosts do not
-    // spike 2x peak memory across resizes, while keeping the previous OffscreenCanvas bitmap
-    // intact until `#flushDirtyTiles()` commits the first matching-size pixels on rAF.
-    this.#imageData = undefined;
-    this.#buffer = undefined;
-    this.#dirtyTileGrid = new Uint8Array(0);
-    this.#allocateImageData(width, height);
-    this.#resetDirtyGrid(width, height);
-  }
-
-  #clearPendingDirtyTiles(): void {
-    if (this.#dirtyTileCount === 0) {
-      return;
-    }
-    this.#dirtyTileGrid.fill(0);
-    this.#dirtyTileCount = 0;
-  }
-
-  #allocateImageData(width: number, height: number): void {
-    const imageData = this.#fractalContext.createImageData(width, height);
-    this.#imageData = imageData;
-    this.#buffer = new Uint32Array(imageData.data.buffer);
-  }
-
-  #resetDirtyGrid(width: number, height: number): void {
-    this.#tilesX = Math.ceil(width / DIRTY_TILE_SIZE);
-    this.#tilesY = Math.ceil(height / DIRTY_TILE_SIZE);
-    const totalTiles = this.#tilesX * this.#tilesY;
-    this.#dirtyTileGrid = new Uint8Array(totalTiles);
-    this.#dirtyTileCount = 0;
-  }
-
-  #blitTile(tile: DecodedTile, canvasWidth: number): void {
-    const buffer = this.#buffer;
-    assert(buffer, "FramePresenter backing buffer must be allocated");
-    if (tile.width === canvasWidth) {
-      buffer.set(tile.pixels, tile.y * canvasWidth + tile.x);
-      return;
-    }
-    for (let row = 0; row < tile.height; row += 1) {
-      const sourceStart = row * tile.width;
-      const destinationOffset = (tile.y + row) * canvasWidth + tile.x;
-      buffer.set(tile.pixels.subarray(sourceStart, sourceStart + tile.width), destinationOffset);
-    }
-  }
-
   #enqueueTelemetry(frame: FrameTelemetry): void {
     this.#pendingTelemetry.push({
       renderId: frame.renderId,
@@ -205,149 +151,246 @@ export class FramePresenter {
     });
   }
 
-  #blitStridedTiles(frame: StridedFrameUpdate): void {
-    for (let i = 0; i < frame.tileCount; i += 1) {
-      const base = i * TILE_HEADER_WORDS;
-      const tileX = frame.tiles[base] ?? 0;
-      const tileY = frame.tiles[base + 1] ?? 0;
-      const tileWidth = frame.tiles[base + 2] ?? 0;
-      const tileHeight = frame.tiles[base + 3] ?? 0;
-      assert(tileWidth > 0 && tileHeight > 0, "Strided tile dimensions must be positive");
-      assert(
-        tileX + tileWidth <= frame.width && tileY + tileHeight <= frame.height,
-        "Strided tile exceeds frame bounds",
-      );
-      this.#blitStridedRect(frame, tileX, tileY, tileWidth, tileHeight);
-      this.#markDirtyRect(tileX, tileY, tileWidth, tileHeight);
-    }
-  }
-
-  #blitStridedRect(
-    frame: StridedFrameUpdate,
-    tileX: number,
-    tileY: number,
-    tileWidth: number,
-    tileHeight: number,
-  ): void {
-    const buffer = this.#buffer;
-    assert(buffer, "FramePresenter backing buffer must be allocated");
-    const canvasWidth = frame.width;
-    const { pixels, pixelsWordOffset, stridePixels } = frame;
-    if (tileX === 0 && tileWidth === canvasWidth && stridePixels === canvasWidth) {
-      const sourceStart = pixelsWordOffset + tileY * stridePixels;
-      buffer.set(
-        pixels.subarray(sourceStart, sourceStart + tileHeight * canvasWidth),
-        tileY * canvasWidth,
-      );
+  #flushPendingTiles(): void {
+    if (this.#pendingTiles.length === 0) {
       return;
     }
-    for (let row = 0; row < tileHeight; row += 1) {
-      const sourceStart = pixelsWordOffset + (tileY + row) * stridePixels + tileX;
-      const destinationOffset = (tileY + row) * canvasWidth + tileX;
-      buffer.set(pixels.subarray(sourceStart, sourceStart + tileWidth), destinationOffset);
-    }
-  }
-
-  #markDirtyRect(tileX: number, tileY: number, tileWidth: number, tileHeight: number): void {
-    const endX = tileX + tileWidth;
-    const endY = tileY + tileHeight;
-    if (this.#dirtyTileCount === 0) {
-      this.#dirtyMinX = tileX;
-      this.#dirtyMinY = tileY;
-      this.#dirtyMaxX = endX;
-      this.#dirtyMaxY = endY;
-    } else {
-      this.#dirtyMinX = Math.min(this.#dirtyMinX, tileX);
-      this.#dirtyMinY = Math.min(this.#dirtyMinY, tileY);
-      this.#dirtyMaxX = Math.max(this.#dirtyMaxX, endX);
-      this.#dirtyMaxY = Math.max(this.#dirtyMaxY, endY);
-    }
-
-    const columnStart = tileX >>> DIRTY_TILE_SHIFT;
-    const columnEnd = (endX - 1) >>> DIRTY_TILE_SHIFT;
-    const rowStart = tileY >>> DIRTY_TILE_SHIFT;
-    const rowEnd = (endY - 1) >>> DIRTY_TILE_SHIFT;
-    for (let row = rowStart; row <= rowEnd; row += 1) {
-      const rowOffset = row * this.#tilesX;
-      for (let column = columnStart; column <= columnEnd; column += 1) {
-        const index = rowOffset + column;
-        if (this.#dirtyTileGrid[index] === 0) {
-          this.#dirtyTileGrid[index] = 1;
-          this.#dirtyTileCount += 1;
-        }
+    this.#resizeCanvasForFlush(this.#targetWidth, this.#targetHeight);
+    for (const tile of this.#pendingTiles) {
+      if (tile.step === 1) {
+        this.#blitNativeSource(tile, tile.pixels, 0, tile.width);
+      } else {
+        this.#blitCoarseSource(tile, tile.pixels, 0, Math.ceil(tile.width / tile.step), 1);
       }
     }
+    this.#pendingTiles.length = 0;
   }
 
-  #flushDirtyTiles(): void {
-    if (this.#dirtyTileCount === 0) {
-      return;
-    }
-    const imageData = this.#imageData;
-    assert(imageData, "FramePresenter ImageData must be allocated");
-    if (this.#resizeCanvasForFlush(imageData.width, imageData.height)) {
-      this.#fractalContext.putImageData(imageData, 0, 0, 0, 0, imageData.width, imageData.height);
-      this.#dirtyTileGrid.fill(0);
-    } else if (this.#dirtyTileCount * 2 >= this.#dirtyTileGrid.length) {
-      this.#fractalContext.putImageData(
-        imageData,
-        0,
-        0,
-        this.#dirtyMinX,
-        this.#dirtyMinY,
-        this.#dirtyMaxX - this.#dirtyMinX,
-        this.#dirtyMaxY - this.#dirtyMinY,
-      );
-      this.#dirtyTileGrid.fill(0);
-    } else {
-      this.#flushHorizontalDirtyStrips(imageData);
-    }
-    this.#dirtyTileCount = 0;
-  }
-
-  #resizeCanvasForFlush(width: number, height: number): boolean {
-    if (this.#fractalCanvas.width === width && this.#fractalCanvas.height === height) {
-      return false;
-    }
-    // Release the prior OffscreenCanvas backing store immediately before uploading the full
-    // matching-size ImageData on rAF so an intervening resize never leaves a cleared black canvas.
-    this.#fractalCanvas.width = 0;
-    this.#fractalCanvas.height = 0;
-    this.#fractalCanvas.width = width;
-    this.#fractalCanvas.height = height;
-    return true;
-  }
-
-  #flushHorizontalDirtyStrips(imageData: ImageData): void {
-    const canvasWidth = imageData.width;
-    const canvasHeight = imageData.height;
-    for (let tileY = 0; tileY < this.#tilesY; tileY += 1) {
-      const rowOffset = tileY * this.#tilesX;
-      const stripY = tileY << DIRTY_TILE_SHIFT;
-      const stripHeight = Math.min(DIRTY_TILE_SIZE, canvasHeight - stripY);
-      let tileX = 0;
-      while (tileX < this.#tilesX) {
-        if (this.#dirtyTileGrid[rowOffset + tileX] === 0) {
-          tileX += 1;
-          continue;
-        }
-        const runStart = tileX;
-        while (tileX < this.#tilesX && this.#dirtyTileGrid[rowOffset + tileX] !== 0) {
-          this.#dirtyTileGrid[rowOffset + tileX] = 0;
-          tileX += 1;
-        }
-        const stripX = runStart << DIRTY_TILE_SHIFT;
-        const stripEndX = Math.min(canvasWidth, tileX << DIRTY_TILE_SHIFT);
-        this.#fractalContext.putImageData(
-          imageData,
-          0,
-          0,
-          stripX,
-          stripY,
-          stripEndX - stripX,
-          stripHeight,
+  #blitStridedTilesDirect(frame: StridedFrameUpdate): void {
+    for (let i = 0; i < frame.tileCount; i += 1) {
+      const meta = readStridedTileMeta(frame, i);
+      const baseOffset = frame.pixelsWordOffset + meta.y * frame.stridePixels + meta.x;
+      if (meta.step === 1) {
+        this.#blitNativeSource(meta, frame.pixels, baseOffset, frame.stridePixels);
+      } else {
+        this.#blitCoarseSource(
+          meta,
+          frame.pixels,
+          baseOffset,
+          frame.stridePixels * meta.step,
+          meta.step,
         );
       }
     }
   }
+
+  #resizeCanvasForFlush(width: number, height: number): void {
+    if (this.#fractalCanvas.width === width && this.#fractalCanvas.height === height) {
+      return;
+    }
+    // Release the prior OffscreenCanvas backing store immediately before uploading the matching
+    // pixels on rAF so an intervening resize never leaves a cleared black canvas.
+    this.#fractalCanvas.width = 0;
+    this.#fractalCanvas.height = 0;
+    this.#fractalCanvas.width = width;
+    this.#fractalCanvas.height = height;
+  }
+
+  #blitNativeSource(
+    tile: TileRectStep,
+    pixels: Uint32Array,
+    baseOffset: number,
+    rowStride: number,
+  ): void {
+    const strip = this.#ensureStripBuffer(this.#targetWidth, this.#targetHeight);
+    const stripWidth = strip.imageData.width;
+    const stripMaxHeight = strip.imageData.height;
+
+    for (let yOffset = 0; yOffset < tile.height; yOffset += stripMaxHeight) {
+      const chunkHeight = Math.min(stripMaxHeight, tile.height - yOffset);
+      if (tile.width === stripWidth && rowStride === stripWidth) {
+        const sourceStart = baseOffset + yOffset * rowStride;
+        strip.words.set(pixels.subarray(sourceStart, sourceStart + chunkHeight * stripWidth), 0);
+      } else {
+        for (let row = 0; row < chunkHeight; row += 1) {
+          const sourceStart = baseOffset + (yOffset + row) * rowStride;
+          strip.words.set(pixels.subarray(sourceStart, sourceStart + tile.width), row * stripWidth);
+        }
+      }
+      this.#fractalContext.putImageData(
+        strip.imageData,
+        tile.x,
+        tile.y + yOffset,
+        0,
+        0,
+        tile.width,
+        chunkHeight,
+      );
+    }
+  }
+
+  #blitCoarseSource(
+    tile: TileRectStep,
+    pixels: Uint32Array,
+    baseOffset: number,
+    rowStride: number,
+    pixelStep: number,
+  ): void {
+    const scratch = this.#ensureCoarseScratch();
+    const gridWidth = Math.ceil(tile.width / tile.step);
+    const gridHeight = Math.ceil(tile.height / tile.step);
+    const scratchWidth = scratch.imageData.width;
+    const scratchMaxHeight = scratch.imageData.height;
+
+    for (let gridY = 0; gridY < gridHeight; gridY += scratchMaxHeight) {
+      const chunkGridHeight = Math.min(scratchMaxHeight, gridHeight - gridY);
+      const chunkOffset = baseOffset + gridY * rowStride;
+      if (pixelStep === 1 && rowStride === gridWidth) {
+        copyPackedCoarseChunk(scratch, pixels, chunkOffset, gridWidth, chunkGridHeight);
+        this.#drawCoarseChunk(scratch, tile, gridY, gridWidth, chunkGridHeight);
+        continue;
+      }
+      for (let row = 0; row < chunkGridHeight; row += 1) {
+        const rowBase = chunkOffset + row * rowStride;
+        const destinationBase = row * scratchWidth;
+        for (let gx = 0; gx < gridWidth; gx += 1) {
+          scratch.words[destinationBase + gx] = pixels[rowBase + gx * pixelStep] ?? 0;
+        }
+      }
+      this.#drawCoarseChunk(scratch, tile, gridY, gridWidth, chunkGridHeight);
+    }
+  }
+
+  #ensureStripBuffer(width: number, height: number): StripBuffer {
+    const stripHeight = Math.min(height, STRIP_MAX_ROWS);
+    if (
+      this.#stripBuffer?.imageData.width === width
+      && this.#stripBuffer.imageData.height === stripHeight
+    ) {
+      return this.#stripBuffer;
+    }
+    this.#stripBuffer = undefined;
+    const imageData = this.#fractalContext.createImageData(width, stripHeight);
+    const strip: StripBuffer = { imageData, words: new Uint32Array(imageData.data.buffer) };
+    this.#stripBuffer = strip;
+    return strip;
+  }
+
+  #ensureCoarseScratch(): CoarseScratch {
+    const scratchWidth = Math.ceil(this.#targetWidth / 2);
+    const scratchHeight = Math.min(COARSE_SCRATCH_MAX_ROWS, Math.ceil(this.#targetHeight / 2));
+    if (
+      this.#coarseScratch?.canvas.width === scratchWidth
+      && this.#coarseScratch.canvas.height === scratchHeight
+    ) {
+      return this.#coarseScratch;
+    }
+    if (this.#coarseScratch) {
+      this.#coarseScratch.canvas.width = 0;
+      this.#coarseScratch.canvas.height = 0;
+      this.#coarseScratch = undefined;
+    }
+    const canvas = this.#createScratchCanvas(scratchWidth, scratchHeight);
+    const context = canvas.getContext("2d");
+    assert(context, "Failed to get coarse scratch Offscreen 2D context");
+    const imageData = context.createImageData(scratchWidth, scratchHeight);
+    const scratch: CoarseScratch = {
+      canvas,
+      context,
+      imageData,
+      words: new Uint32Array(imageData.data.buffer),
+    };
+    this.#coarseScratch = scratch;
+    return scratch;
+  }
+
+  #drawCoarseChunk(
+    scratch: CoarseScratch,
+    tile: TileRectStep,
+    gridY: number,
+    gridWidth: number,
+    chunkGridHeight: number,
+  ): void {
+    scratch.context.putImageData(scratch.imageData, 0, 0, 0, 0, gridWidth, chunkGridHeight);
+    this.#fractalContext.imageSmoothingEnabled = false;
+    const destinationX = tile.x;
+    const destinationY = tile.y + gridY * tile.step;
+    const destinationWidth = gridWidth * tile.step;
+    const destinationHeight = chunkGridHeight * tile.step;
+    assert(
+      destinationX + destinationWidth <= tile.x + tile.width
+        || tile.x + tile.width === this.#targetWidth,
+      "Interior coarse tile width must divide cleanly by step",
+    );
+    assert(
+      destinationY + destinationHeight <= tile.y + tile.height
+        || tile.y + tile.height === this.#targetHeight,
+      "Interior coarse tile height must divide cleanly by step",
+    );
+    this.#fractalContext.drawImage(
+      scratch.canvas,
+      0,
+      0,
+      gridWidth,
+      chunkGridHeight,
+      destinationX,
+      destinationY,
+      destinationWidth,
+      destinationHeight,
+    );
+  }
+}
+
+interface StripBuffer {
+  readonly imageData: ImageData;
+  readonly words: Uint32Array;
+}
+
+interface CoarseScratch {
+  readonly canvas: OffscreenCanvas;
+  readonly context: OffscreenCanvasRenderingContext2D;
+  readonly imageData: ImageData;
+  readonly words: Uint32Array;
+}
+
+interface TileRectStep {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+  readonly step: number;
+}
+
+function copyPackedCoarseChunk(
+  scratch: CoarseScratch,
+  pixels: Uint32Array,
+  chunkOffset: number,
+  gridWidth: number,
+  chunkGridHeight: number,
+): void {
+  const scratchWidth = scratch.imageData.width;
+  if (gridWidth === scratchWidth) {
+    scratch.words.set(pixels.subarray(chunkOffset, chunkOffset + chunkGridHeight * gridWidth), 0);
+    return;
+  }
+  for (let row = 0; row < chunkGridHeight; row += 1) {
+    const sourceStart = chunkOffset + row * gridWidth;
+    scratch.words.set(pixels.subarray(sourceStart, sourceStart + gridWidth), row * scratchWidth);
+  }
+}
+
+function readStridedTileMeta(frame: StridedFrameUpdate, index: number): TileRectStep {
+  const base = index * TILE_HEADER_WORDS;
+  const x = frame.tiles[base] ?? 0;
+  const y = frame.tiles[base + 1] ?? 0;
+  const packedWidth = frame.tiles[base + 2] ?? 0;
+  const height = frame.tiles[base + 3] ?? 0;
+  const width = unpackTileWidth(packedWidth);
+  const step = unpackTileStep(packedWidth);
+  assert(width > 0 && height > 0, "Strided tile dimensions must be positive");
+  assert(
+    x + width <= frame.width && y + height <= frame.height,
+    "Strided tile exceeds frame bounds",
+  );
+  return { x, y, width, height, step };
 }

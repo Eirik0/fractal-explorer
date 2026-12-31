@@ -12,6 +12,7 @@ import {
   FRAME_POSE_OFFSET_WORDS,
   OVERLAY_RECT_WORDS,
   TILE_HEADER_WORDS,
+  TILE_STEP_SHIFT,
 } from "./frame_api.ts";
 import {
   ACTIVE_WORKER_OFFSET,
@@ -23,6 +24,8 @@ import {
   isFrameSettled,
   readTelemetryWord,
   unpackPassIndex,
+  unpackTileStep,
+  unpackTileWidth,
   unpackWorkerId,
 } from "./frame_decoder.ts";
 
@@ -31,6 +34,7 @@ interface GoldenTile {
   readonly y: number;
   readonly width: number;
   readonly height: number;
+  readonly step?: number;
   readonly pixels: readonly number[];
 }
 
@@ -85,6 +89,22 @@ function writeTestPassProgress(
   }
 }
 
+const TILE_STEP_CODES: ReadonlyMap<number, number> = new Map([
+  [1, 0],
+  [2, 1],
+  [4, 2],
+  [8, 3],
+  [16, 4],
+  [32, 5],
+  [64, 6],
+]);
+
+function packTestTileWidth(width: number, step: number): number {
+  const code = TILE_STEP_CODES.get(step);
+  assert.notEqual(code, undefined);
+  return (width | ((code ?? 0) << TILE_STEP_SHIFT)) >>> 0;
+}
+
 function writeTestTiles(
   words: Uint32Array,
   startOffset: number,
@@ -92,7 +112,7 @@ function writeTestTiles(
 ): void {
   let offset = startOffset;
   for (const tile of tiles) {
-    words.set([tile.x, tile.y, tile.width, tile.height], offset);
+    words.set([tile.x, tile.y, packTestTileWidth(tile.width, tile.step ?? 1), tile.height], offset);
     offset += TILE_HEADER_WORDS;
     words.set(tile.pixels, offset);
     offset += tile.pixels.length;
@@ -232,6 +252,7 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         assert.equal(actualTile.y, expectedTile.y);
         assert.equal(actualTile.width, expectedTile.width);
         assert.equal(actualTile.height, expectedTile.height);
+        assert.equal(actualTile.step, expectedTile.step ?? 1);
         assert.deepEqual([...actualTile.pixels], expectedTile.pixels);
         assert.equal(actualTile.pixels.buffer, raw.buffer);
       }
@@ -360,6 +381,12 @@ void describe("decodeFrame and FrameAck golden contract", () => {
     });
     assert.throws(() => encodeFrameAck(-1));
     assert.throws(() => encodeFrameAck(0x1_0000_0000));
+    assert.throws(() => unpackTileStep(((7 << TILE_STEP_SHIFT) | 64) >>> 0));
+    for (const step of [1, 2, 4, 8, 16, 32, 64]) {
+      const packed = packTestTileWidth(3_840, step);
+      assert.equal(unpackTileWidth(packed), 3_840);
+      assert.equal(unpackTileStep(packed), step);
+    }
   });
 
   void it("exposes canonical ActiveWorker/OverlayRect offsets, checked word reads, and packed worker/pass fields", () => {
@@ -451,18 +478,23 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         { maxLength: 3 },
       ),
       tileCount: fc.integer({ min: 0, max: 3 }),
+      tileStep: fc.constantFrom(1, 2, 4, 8, 16, 32, 64),
     });
 
     fc.assert(
       fc.property(frameArbitrary, spec => {
         const tiles: GoldenTile[] = [];
         for (let t = 0; t < spec.tileCount; t += 1) {
-          const w = Math.min(2, spec.width);
-          const h = Math.min(2, spec.height);
+          const w = Math.min(5, spec.width);
+          const h = Math.min(5, spec.height);
           const x = t % (spec.width - w + 1);
           const y = t % (spec.height - h + 1);
-          const pixels = Array.from({ length: w * h }, (_, i) => (0xff00_0000 | (t * 8 + i)) >>> 0);
-          tiles.push({ x, y, width: w, height: h, pixels });
+          const gridLen = Math.ceil(w / spec.tileStep) * Math.ceil(h / spec.tileStep);
+          const pixels = Array.from(
+            { length: gridLen },
+            (_, i) => (0xff00_0000 | (t * 8 + i)) >>> 0,
+          );
+          tiles.push({ x, y, width: w, height: h, step: spec.tileStep, pixels });
         }
 
         const completedPasses = spec.enabledPasses & ((1 << spec.passIndex) - 1);

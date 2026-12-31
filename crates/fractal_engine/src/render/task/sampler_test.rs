@@ -7,7 +7,7 @@ use proptest::prelude::*;
 use super::*;
 use crate::fractals::{Fractal, Julia, KernelDispatch};
 use crate::render::config::RenderConfig;
-use crate::render::task::context::YieldBudget;
+use crate::render::task::context::{TaskMode, YieldBudget};
 
 #[test]
 fn pass_sampler_escape_time_propagates_split_cancel_and_yield_interrupts() {
@@ -22,14 +22,16 @@ fn pass_sampler_escape_time_propagates_split_cancel_and_yield_interrupts() {
 
   let split_control = TaskControl::new(1, 5, true);
   split_control.request_split();
-  let split_context = TaskContext::new(&config, cartesian_space, &split_control, None);
+  let split_context =
+    TaskContext::new(&config, cartesian_space, &split_control, TaskMode::Unbounded);
   let split_sampler =
     PassSampler::new(&split_context, &view, 5, RenderPass { step: 1, samples: 1 });
   assert_eq!(split_sampler.escape_time(cusp), Err(Interrupt::Split));
 
   let cancel_control = TaskControl::new(1, 5, true);
   cancel_control.request_cancel();
-  let cancel_context = TaskContext::new(&config, cartesian_space, &cancel_control, None);
+  let cancel_context =
+    TaskContext::new(&config, cartesian_space, &cancel_control, TaskMode::Unbounded);
   let cancel_sampler =
     PassSampler::new(&cancel_context, &view, 5, RenderPass { step: 1, samples: 1 });
   assert_eq!(cancel_sampler.escape_time(cusp), Err(Interrupt::Cancel));
@@ -40,7 +42,7 @@ fn pass_sampler_escape_time_propagates_split_cancel_and_yield_interrupts() {
     &config,
     cartesian_space,
     &yield_control,
-    Some(YieldBudget::new(10_000, &expired_clock)),
+    TaskMode::Cooperative { budget: YieldBudget::new(10_000, &expired_clock) },
   );
   let yield_sampler =
     PassSampler::new(&yield_context, &view, 5, RenderPass { step: 1, samples: 1 });
@@ -67,7 +69,7 @@ fn supersample_rounds_power_of_two_channel_averages() {
 
   let control = TaskControl::new(4, 6, false);
   {
-    let context = TaskContext::new(&config, cartesian_space, &control, None);
+    let context = TaskContext::new(&config, cartesian_space, &control, TaskMode::Unbounded);
     let sampler = PassSampler::new(&context, &view, 6, RenderPass { step: 1, samples: 2 });
     let row = sampler.prepare_row(0);
     assert_eq!(sampler.sample_row_pixel(Point::new(0, 0), row), Ok(true));
@@ -85,7 +87,7 @@ fn supersample_rounds_power_of_two_channel_averages() {
     CartesianSpace::new(size, Rect::new(Point::new(-0.5, 1.5), Size::new(1.0, 1.0)));
   let vertical_control = TaskControl::new(4, 6, false);
   {
-    let context = TaskContext::new(&config, vertical_space, &vertical_control, None);
+    let context = TaskContext::new(&config, vertical_space, &vertical_control, TaskMode::Unbounded);
     let sampler = PassSampler::new(&context, &vertical_view, 6, RenderPass { step: 1, samples: 2 });
     let row = sampler.prepare_row(0);
     assert_eq!(sampler.sample_row_pixel(Point::new(0, 0), row), Ok(true));
@@ -106,7 +108,7 @@ fn supersample_8x8_matches_unbatched_reference_grid() {
   let pass = RenderPass { step: 1, samples: 8 };
   let control = TaskControl::new(16 * 64, 8, false);
   {
-    let context = TaskContext::new(&config, space, &control, None);
+    let context = TaskContext::new(&config, space, &control, TaskMode::Unbounded);
     let sampler = PassSampler::new(&context, &view, 8, pass);
     for py in 0..size.height {
       let row = sampler.prepare_row(py);
@@ -153,8 +155,8 @@ fn pass_sampler_centers_progress_indicators_and_ignores_zero_skipped_cells() {
   // Split a 32x32 image horizontally then vertically to get a non-zero-origin sub-view at (16, 16)
   // with size 16x16.
   let image = Arc::new(SafeImage::new(Size::new(32, 32)));
-  let (_, right_half) = image.as_view().split_longest_axis();
-  let (_, bottom_right) = right_half.split_longest_axis();
+  let (_, right_half) = image.as_view().split_longest_axis(1);
+  let (_, bottom_right) = right_half.split_longest_axis(1);
   assert_eq!(bottom_right.bounds(), Rect::new(Point::new(16, 16), Size::new(16, 16)));
 
   let space =
@@ -163,7 +165,7 @@ fn pass_sampler_centers_progress_indicators_and_ignores_zero_skipped_cells() {
   config.max_iterations = 8;
 
   let control = TaskControl::new(256, 3, false);
-  let context = TaskContext::new(&config, space, &control, None);
+  let context = TaskContext::new(&config, space, &control, TaskMode::Unbounded);
   let sampler = PassSampler::new(&context, &bottom_right, 3, RenderPass { step: 4, samples: 1 });
 
   let interior_row = sampler.prepare_row(4);
@@ -191,7 +193,7 @@ fn pass_sampler_centers_progress_indicators_and_ignores_zero_skipped_cells() {
   let flush_image = Arc::new(SafeImage::new(Size::new(8, 8)));
   let flush_view = flush_image.as_view();
   let flush_control = TaskControl::new(100, 5, false);
-  let flush_context = TaskContext::new(&config, space, &flush_control, None);
+  let flush_context = TaskContext::new(&config, space, &flush_control, TaskMode::Unbounded);
   let flush_sampler =
     PassSampler::new(&flush_context, &flush_view, 5, RenderPass { step: 1, samples: 1 });
   flush_sampler.fill_trapped_cell(Point::new(0, 0));
@@ -249,8 +251,12 @@ fn rotated_supersample_polls_cooperative_yield_budget_at_8x8() {
 
   let control = TaskControl::new(64, 8, true);
   let expired_clock = || 10_000_u64;
-  let context =
-    TaskContext::new(&config, space, &control, Some(YieldBudget::new(10_000, &expired_clock)));
+  let context = TaskContext::new(
+    &config,
+    space,
+    &control,
+    TaskMode::Cooperative { budget: YieldBudget::new(10_000, &expired_clock) },
+  );
   assert!(!context.record_samples(1, 1));
   let sampler = PassSampler::new(&context, &view, 8, RenderPass { step: 1, samples: 8 });
   let row = sampler.prepare_row(0);
@@ -266,7 +272,7 @@ fn render_whole_pass(
   let image = Arc::new(SafeImage::new(size));
   let view = image.as_view();
   let control = TaskControl::new(100_000, 5, false);
-  let context = TaskContext::new(config, space, &control, None);
+  let context = TaskContext::new(config, space, &control, TaskMode::Unbounded);
   let sampler = PassSampler::new(&context, &view, 5, pass);
   for py in 0..size.height {
     let row = sampler.prepare_row(py);
@@ -290,13 +296,13 @@ fn render_quad_split_pass(
   pass: RenderPass,
 ) -> Vec<u32> {
   let image = Arc::new(SafeImage::new(size));
-  let (left, right) = image.as_view().split_vertically();
-  let (top_left, bottom_left) = left.split_horizontally();
-  let (top_right, bottom_right) = right.split_horizontally();
+  let (left, right) = image.as_view().split_vertically(1);
+  let (top_left, bottom_left) = left.split_horizontally(1);
+  let (top_right, bottom_right) = right.split_horizontally(1);
   for sub_view in [top_left, bottom_left, top_right, bottom_right] {
     let sub_bounds = sub_view.bounds();
     let control = TaskControl::new(100_000, 5, false);
-    let context = TaskContext::new(config, space, &control, None);
+    let context = TaskContext::new(config, space, &control, TaskMode::Unbounded);
     let sampler = PassSampler::new(&context, &sub_view, 5, pass);
     for vy in 0..sub_bounds.size.height {
       let row = sampler.prepare_row(vy);
@@ -347,6 +353,38 @@ fn render_scalar_oracle(
   expected
 }
 
+#[test]
+fn pass_sampler_triggers_wake_latch_on_pass_change_and_drop() {
+  use std::sync::atomic::{AtomicUsize, Ordering};
+
+  use super::super::super::wake::FrameWakeLatch;
+
+  let wakes = Arc::new(AtomicUsize::new(0));
+  let latch = FrameWakeLatch::new({
+    let wakes = Arc::clone(&wakes);
+    move || {
+      wakes.fetch_add(1, Ordering::Relaxed);
+    }
+  });
+  let size = Size::new(4, 4);
+  let image = Arc::new(SafeImage::new(size));
+  let view = image.as_view();
+  let space = CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
+  let config = RenderConfig::new(NonZeroU32::MIN);
+  let control = TaskControl::new(16, 4, false);
+  let context = TaskContext::new(&config, space, &control, TaskMode::WakeLatch { latch: &latch });
+
+  latch.arm();
+  let sampler = PassSampler::new(&context, &view, 5, RenderPass { step: 1, samples: 1 });
+  assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+  latch.arm();
+  let row = sampler.prepare_row(0);
+  sampler.sample_row_pixel(Point::new(0, 0), row).unwrap();
+  drop(sampler);
+  assert_eq!(wakes.load(Ordering::Relaxed), 2);
+}
+
 proptest! {
   #![proptest_config(ProptestConfig::with_cases(32))]
 
@@ -363,7 +401,7 @@ proptest! {
     let space = CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
     let config = RenderConfig::new(NonZeroU32::MIN);
     let control = TaskControl::new(u64::from(total), 6, false);
-    let context = TaskContext::new(&config, space, &control, None);
+    let context = TaskContext::new(&config, space, &control, TaskMode::Unbounded);
     let sampler = PassSampler::new(&context, &view, 6, RenderPass { step: 1, samples });
 
     prop_assert_eq!(sampler.sample_shift, 2 * k);

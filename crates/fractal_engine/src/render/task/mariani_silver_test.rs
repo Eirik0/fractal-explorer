@@ -7,14 +7,14 @@ use fractal_core::{CartesianSpace, Rgb, SafeImage, TaskControl};
 use super::*;
 use crate::render::config::RenderConfig;
 use crate::render::pass::PASSES;
-use crate::render::task::context::YieldBudget;
+use crate::render::task::context::{TaskMode, YieldBudget};
 
 fn mariani_silver_complete(size: Size<u32>, bounds: Rect<f64>, config: &RenderConfig) -> Vec<u32> {
   let image = Arc::new(SafeImage::new(size));
   let space = CartesianSpace::new(size, bounds);
   let work = MarianiSilverWork::new(image.as_view(), config.passes.first_pass());
   let control = TaskControl::new(work.count_remaining_samples(config.passes), 0, false);
-  let context = TaskContext::new(config, space, &control, None);
+  let context = TaskContext::new(config, space, &control, TaskMode::Unbounded);
   assert!(matches!(work.run(&context), StepOutcome::Complete));
   drop(context);
   assert_eq!(control.samples_remaining(), 0);
@@ -34,7 +34,7 @@ fn mariani_silver_fills_trapped_cardioid_interior_and_subdivides_escaping_bounda
   let view = image.as_view();
   let control = TaskControl::new(256, 5, false);
   {
-    let context = TaskContext::new(&config, space, &control, None);
+    let context = TaskContext::new(&config, space, &control, TaskMode::Unbounded);
     let sampler = PassSampler::new(&context, &view, 5, PASSES[5]);
     let mut state = MarianiSilverState::new(size);
     let root = state.rectangles.pop().unwrap();
@@ -55,7 +55,7 @@ fn mariani_silver_fills_trapped_cardioid_interior_and_subdivides_escaping_bounda
   let mixed_probe_control =
     TaskControl::new(u64::from(mixed_size.width * mixed_size.height), 5, false);
   {
-    let context = TaskContext::new(&config, mixed_space, &mixed_probe_control, None);
+    let context = TaskContext::new(&config, mixed_space, &mixed_probe_control, TaskMode::Unbounded);
     let sampler = PassSampler::new(&context, &mixed_probe_view, 5, PASSES[5]);
     let mut state = MarianiSilverState::new(mixed_size);
     let root = state.rectangles.pop().unwrap();
@@ -84,7 +84,7 @@ fn mariani_silver_handles_cancel_split_and_yield_resumption() {
   let cancel_image = Arc::new(SafeImage::new(size));
   let cancel_control = TaskControl::new(192, 5, false);
   cancel_control.request_cancel();
-  let cancel_context = TaskContext::new(&config, space, &cancel_control, None);
+  let cancel_context = TaskContext::new(&config, space, &cancel_control, TaskMode::Unbounded);
   assert!(matches!(
     MarianiSilverWork::new(cancel_image.as_view(), 5).run(&cancel_context),
     StepOutcome::Cancelled
@@ -101,22 +101,26 @@ fn mariani_silver_handles_cancel_split_and_yield_resumption() {
   };
   let seed_work = MarianiSilverWork::new(split_image.as_view(), 5);
   let seed_control = TaskControl::new(seed_work.count_remaining_samples(config.passes), 5, false);
-  let seed_context =
-    TaskContext::new(&config, space, &seed_control, Some(YieldBudget::new(1, &seed_clock)));
+  let seed_context = TaskContext::new(
+    &config,
+    space,
+    &seed_control,
+    TaskMode::Cooperative { budget: YieldBudget::new(1, &seed_clock) },
+  );
   let StepOutcome::Yield { work: seeded } = seed_work.run(&seed_context) else {
     panic!("expected cooperative yield while seeding split state");
   };
 
   let split_control = TaskControl::new(seeded.count_remaining_samples(config.passes), 5, true);
   split_control.request_split();
-  let split_context = TaskContext::new(&config, space, &split_control, None);
+  let split_context = TaskContext::new(&config, space, &split_control, TaskMode::Unbounded);
   let StepOutcome::Split { left, right } = seeded.run(&split_context) else {
     panic!("expected split outcome");
   };
   let right = right.unwrap();
   for part in [left, right] {
     let part_control = TaskControl::new(part.count_remaining_samples(config.passes), 5, false);
-    let part_context = TaskContext::new(&config, space, &part_control, None);
+    let part_context = TaskContext::new(&config, space, &part_control, TaskMode::Unbounded);
     assert!(matches!(part.run(&part_context), StepOutcome::Complete));
   }
   assert_eq!(split_image.pixels().collect::<Vec<_>>(), expected);
@@ -132,8 +136,12 @@ fn mariani_silver_handles_cancel_split_and_yield_resumption() {
     next
   };
   let yield_control = TaskControl::new(initial_remaining, 5, false);
-  let yield_context =
-    TaskContext::new(&config, space, &yield_control, Some(YieldBudget::new(1, &clock)));
+  let yield_context = TaskContext::new(
+    &config,
+    space,
+    &yield_control,
+    TaskMode::Cooperative { budget: YieldBudget::new(1, &clock) },
+  );
   let StepOutcome::Yield { work: yielded } = work.run(&yield_context) else {
     panic!("expected cooperative yield");
   };
@@ -141,7 +149,7 @@ fn mariani_silver_handles_cancel_split_and_yield_resumption() {
   work = yielded;
 
   let finish_control = TaskControl::new(work.count_remaining_samples(config.passes), 5, false);
-  let finish_context = TaskContext::new(&config, space, &finish_control, None);
+  let finish_context = TaskContext::new(&config, space, &finish_control, TaskMode::Unbounded);
   assert!(matches!(work.run(&finish_context), StepOutcome::Complete));
   assert_eq!(yield_image.pixels().collect::<Vec<_>>(), expected);
 }

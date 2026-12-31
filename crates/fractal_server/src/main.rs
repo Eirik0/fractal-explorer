@@ -55,7 +55,6 @@ use self::server::{
 
 const DEFAULT_MAX_THREADS: u32 = 8;
 const MAX_THREADS_CAP: u32 = 128;
-const ACTIVE_PROGRESS_INTERVAL: Duration = Duration::from_millis(8);
 const MAX_WEBSOCKET_FRAME_SIZE: usize = 256 * 1024;
 const MAX_WEBSOCKET_MESSAGE_SIZE: usize = 256 * 1024;
 const WEBSOCKET_WRITE_BUFFER_SIZE: usize = 128 * 1024;
@@ -377,13 +376,7 @@ async fn send_frames(
           return StreamExit::Closed;
         }
       }
-      FramePoll::Pending { render_active: true } => {
-        tokio::select! {
-          () = frame_notified => {},
-          () = tokio::time::sleep(ACTIVE_PROGRESS_INTERVAL) => {},
-        }
-      }
-      FramePoll::Pending { render_active: false } => {
+      FramePoll::Pending => {
         frame_notified.await;
       }
       FramePoll::Stale => return StreamExit::Superseded,

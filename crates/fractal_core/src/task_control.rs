@@ -3,10 +3,12 @@ use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use crate::geometry::Point;
 
 const NO_PIXEL: u64 = u64::MAX;
-const INTERRUPT_NONE: u8 = 0;
-const INTERRUPT_SPLIT: u8 = 1;
-const INTERRUPT_CANCEL: u8 = 2;
-const INTERRUPT_YIELD: u8 = 3;
+const RUNNING_COARSE_LOCKED: u8 = 0;
+const RUNNING_FINE_READY: u8 = 1;
+const RUNNING_SPLIT_WHEN_FINE: u8 = 2;
+const INTERRUPT_SPLIT: u8 = 3;
+const INTERRUPT_CANCEL: u8 = 4;
+const INTERRUPT_YIELD: u8 = 5;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Interrupt {
@@ -15,10 +17,17 @@ pub enum Interrupt {
   Yield,
 }
 
+/// Single-load split classification ordered so ready tasks (`Ready`) outrank coarse-locked tasks
+/// (`CoarseLocked`) awaiting `step == 1`.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum SplitEligibility {
+  CoarseLocked,
+  Ready,
+}
+
 #[derive(Debug)]
 pub struct TaskControl {
-  can_split: bool,
-  interrupt_flag: AtomicU8,
+  state: AtomicU8,
   current_pass: AtomicU8,
   samples_remaining: AtomicU64,
   current_pixel: AtomicU64,
@@ -27,9 +36,9 @@ pub struct TaskControl {
 impl TaskControl {
   #[must_use]
   pub const fn new(samples_remaining: u64, initial_pass: u8, can_split: bool) -> Self {
+    let initial_state = if can_split { RUNNING_FINE_READY } else { RUNNING_COARSE_LOCKED };
     Self {
-      can_split,
-      interrupt_flag: AtomicU8::new(INTERRUPT_NONE),
+      state: AtomicU8::new(initial_state),
       current_pass: AtomicU8::new(initial_pass),
       samples_remaining: AtomicU64::new(samples_remaining),
       current_pixel: AtomicU64::new(NO_PIXEL),
@@ -39,7 +48,7 @@ impl TaskControl {
   #[must_use]
   #[inline]
   pub fn is_interrupted(&self) -> bool {
-    self.interrupt_flag.load(Ordering::Relaxed) != INTERRUPT_NONE
+    self.state.load(Ordering::Relaxed) >= INTERRUPT_SPLIT
   }
 
   /// Checks whether this task has been interrupted.
@@ -49,20 +58,70 @@ impl TaskControl {
   /// Returns the active [`Interrupt`] reason when split, cancel, or yield has been requested.
   #[inline]
   pub fn check_interrupt(&self) -> Result<(), Interrupt> {
-    match self.interrupt_flag.load(Ordering::Relaxed) {
-      INTERRUPT_NONE => Ok(()),
-      INTERRUPT_CANCEL => Err(Interrupt::Cancel),
+    match self.state.load(Ordering::Relaxed) {
+      RUNNING_COARSE_LOCKED | RUNNING_FINE_READY | RUNNING_SPLIT_WHEN_FINE => Ok(()),
       INTERRUPT_SPLIT => Err(Interrupt::Split),
+      INTERRUPT_CANCEL => Err(Interrupt::Cancel),
       INTERRUPT_YIELD => Err(Interrupt::Yield),
-      _ => unreachable!("interrupt flag only stores known variants"),
+      _ => unreachable!("task control state only stores known variants"),
     }
   }
 
+  /// Classifies a non-interrupted, non-splitting task above `min_samples` in a single atomic load
+  /// so concurrent `enable_split()` transitions cannot fall between separate ready and coarse
+  /// scans.
+  ///
+  /// `proof-ref: concurrency_01#deferred-split-when-fine-handoff`
   #[must_use]
-  pub fn can_split_above(&self, min_samples: u64) -> bool {
-    self.can_split
-      && self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_NONE
-      && self.samples_remaining() > min_samples
+  pub fn split_eligibility(&self, min_samples: u64) -> Option<SplitEligibility> {
+    let eligibility = match self.state.load(Ordering::Relaxed) {
+      RUNNING_FINE_READY => SplitEligibility::Ready,
+      RUNNING_COARSE_LOCKED => SplitEligibility::CoarseLocked,
+      _ => return None,
+    };
+    (self.samples_remaining() > min_samples).then_some(eligibility)
+  }
+
+  /// Arms a deferred split on a coarse-locked task so it interrupts itself with
+  /// [`Interrupt::Split`] immediately upon entering `step == 1` (`enable_split`), or promotes
+  /// directly to [`Interrupt::Split`] if the worker already reached `step == 1`.
+  ///
+  /// `proof-ref: concurrency_01#deferred-split-when-fine-handoff`
+  pub fn arm_split_when_fine(&self) {
+    let mut current = self.state.load(Ordering::Relaxed);
+    loop {
+      let next = match current {
+        RUNNING_COARSE_LOCKED => RUNNING_SPLIT_WHEN_FINE,
+        RUNNING_FINE_READY => INTERRUPT_SPLIT,
+        _ => return,
+      };
+      match self.state.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+        Ok(_) => return,
+        Err(observed) => current = observed,
+      }
+    }
+  }
+
+  /// Marks a previously indivisible coarse sub-view eligible to split once it advances to a
+  /// `step == 1` pass with more than one pixel, promoting a deferred `SplitWhenFine` reservation
+  /// directly to [`Interrupt::Split`] in one atomic transition without overriding
+  /// [`Interrupt::Cancel`].
+  ///
+  /// `proof-ref: concurrency_01#deferred-split-when-fine-handoff`
+  #[inline]
+  pub fn enable_split(&self) {
+    let mut current = self.state.load(Ordering::Relaxed);
+    loop {
+      let next = match current {
+        RUNNING_COARSE_LOCKED => RUNNING_FINE_READY,
+        RUNNING_SPLIT_WHEN_FINE => INTERRUPT_SPLIT,
+        _ => return,
+      };
+      match self.state.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+        Ok(_) => return,
+        Err(observed) => current = observed,
+      }
+    }
   }
 
   #[must_use]
@@ -87,30 +146,59 @@ impl TaskControl {
     self.current_pass.store(pass_index, Ordering::Release);
   }
 
+  /// Returns `true` when either an immediate split or a deferred `SplitWhenFine` reservation holds
+  /// an idle worker slot for this task.
+  ///
+  /// `proof-ref: concurrency_01#deferred-split-when-fine-handoff`
   #[must_use]
-  pub fn is_splitting(&self) -> bool {
-    self.interrupt_flag.load(Ordering::Relaxed) == INTERRUPT_SPLIT
+  pub fn has_pending_split(&self) -> bool {
+    matches!(self.state.load(Ordering::Relaxed), RUNNING_SPLIT_WHEN_FINE | INTERRUPT_SPLIT)
   }
 
   pub fn request_split(&self) {
-    self.interrupt_flag.store(INTERRUPT_SPLIT, Ordering::Relaxed);
+    let mut current = self.state.load(Ordering::Relaxed);
+    loop {
+      if current == INTERRUPT_CANCEL {
+        return;
+      }
+      match self.state.compare_exchange_weak(
+        current,
+        INTERRUPT_SPLIT,
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+      ) {
+        Ok(_) => return,
+        Err(observed) => current = observed,
+      }
+    }
   }
 
   pub fn request_cancel(&self) {
-    self.interrupt_flag.store(INTERRUPT_CANCEL, Ordering::Relaxed);
+    self.state.store(INTERRUPT_CANCEL, Ordering::Relaxed);
   }
 
-  /// Requests a cooperative time-slice yield without overriding a pending split or cancel.
+  /// Requests a cooperative time-slice yield across any non-interrupted running state without
+  /// overriding [`Interrupt::Split`] or [`Interrupt::Cancel`], guaranteeing `is_interrupted()` on
+  /// return.
   ///
   /// `proof-ref: concurrency_01#cooperative-time-slice-monotonic-progress`
   #[inline]
   pub fn request_yield(&self) {
-    let _previous = self.interrupt_flag.compare_exchange(
-      INTERRUPT_NONE,
-      INTERRUPT_YIELD,
-      Ordering::Relaxed,
-      Ordering::Relaxed,
-    );
+    let mut current = self.state.load(Ordering::Relaxed);
+    loop {
+      if current >= INTERRUPT_SPLIT {
+        return;
+      }
+      match self.state.compare_exchange_weak(
+        current,
+        INTERRUPT_YIELD,
+        Ordering::Relaxed,
+        Ordering::Relaxed,
+      ) {
+        Ok(_) => return,
+        Err(observed) => current = observed,
+      }
+    }
   }
 
   #[inline]
@@ -130,6 +218,7 @@ impl TaskControl {
 const _: () = {
   const fn assert_send_sync<T: Send + Sync>() {}
   assert_send_sync::<Interrupt>();
+  assert_send_sync::<SplitEligibility>();
   assert_send_sync::<TaskControl>();
 };
 

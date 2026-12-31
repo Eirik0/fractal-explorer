@@ -15,7 +15,7 @@ use crate::render::{FrameReader, RenderHandle};
 
 #[derive(Debug)]
 pub(crate) enum FramePoll {
-  Pending { render_active: bool },
+  Pending,
   Ready { frame: Box<FrameUpdate> },
   Stale,
 }
@@ -123,15 +123,15 @@ impl AppState {
         return FramePoll::Stale;
       }
       let Some(expected_size) = session.expected_size else {
-        return FramePoll::Pending { render_active: false };
+        return FramePoll::Pending;
       };
       drop(session);
       expected_size
     };
-    let (frame, render_active) = self.frame_reader.poll_frame(client_id, expected_size, cursor);
-    frame.map_or(FramePoll::Pending { render_active }, |frame| FramePoll::Ready {
-      frame: Box::new(frame),
-    })
+    self
+      .frame_reader
+      .poll_frame(client_id, expected_size, cursor)
+      .map_or(FramePoll::Pending, |frame| FramePoll::Ready { frame: Box::new(frame) })
   }
 
   pub(crate) fn try_touch_activity(&self) -> bool {

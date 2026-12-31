@@ -28,14 +28,9 @@ fn renderer_drains_queued_channel_bursts_and_shuts_down_cleanly() {
   let two = NonZeroU32::new(2).unwrap();
   let (sender, receiver) = mpsc::channel();
   let frame_state = Arc::new(Mutex::new(SharedFrameState::new()));
-  let frame_notify = Arc::new(Notify::new());
-  let mut renderer = Renderer::new(
-    RenderConfig::new(two),
-    Arc::clone(&frame_state),
-    frame_notify,
-    &sender,
-    receiver,
-  );
+  let signal = FrameSignal::new();
+  let mut renderer =
+    Renderer::new(RenderConfig::new(two), Arc::clone(&frame_state), signal, &sender, receiver);
   let size = Size::new(8, 8);
 
   let mut updated_config = RenderConfig::new(two);

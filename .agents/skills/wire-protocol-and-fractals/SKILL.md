@@ -154,39 +154,49 @@ frame words stay aligned.
      `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`),
      `FRAME_PASS_PROGRESS_OFFSET_WORDS` (`20`, byte offset `80`), `PASS_PROGRESS_WORDS` (`3`),
      `ACTIVE_WORKER_WORDS` (`8`), `OVERLAY_RECT_WORDS` (`5`), `NO_CURSOR_COORD` (`4_294_967_295`),
-     `TILE_HEADER_WORDS` (`4`), and `FRAME_ACK_WORDS` (`1`) as `pub const` in
-     `fractal_state::frame_codec` (emitted to `src/core_worker/frame_api.ts`), packing
-     `(pass_index << 16) | worker_id` via `pack_worker_pass` and the shared 23-word header via
-     `encode_frame_header_words` across both `encode_frame_into` and `SharedFrameSlot::publish`.
+     `TILE_HEADER_WORDS` (`4`), `TILE_STEP_SHIFT` (`29`), `TILE_WIDTH_MASK` (`536_870_911`), and
+     `FRAME_ACK_WORDS` (`1`) as `pub const` in `fractal_state::frame_codec` (emitted to
+     `src/core_worker/frame_api.ts`), packing `(pass_index << 16) | worker_id` via
+     `pack_worker_pass`, `(step_code << 29) | width` via `pack_tile_width_step` (geometric
+     `log2(step)` code `0..=6` -> `1..=64`, code `7` reserved), and the shared 23-word header via
+     `encode_frame_header_words` across both `encode_frame` and `SharedFrameSlot::publish`.
    - Pack the 92-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
      `pass_index`, `completed_passes`, `enabled_passes`, `width`, `height`, `worker_count`,
      `split_count`, `completed_count`, `tile_count` followed by `f64[4]`
      `[center_x, center_y, scale_inv, rotation]` and `u32[3]` packed 12-pass sample-coverage bytes
      computed off the pixel hot path in single-pass `FrameCursor::poll` hoisted behind the
-     coarse-pass gate), variable uncapped overlay telemetry (`...workers`, `...splits`,
-     `...completed`), and modified `64x64` dirty tiles (`[x, y, width, height]` + row-major RGBA
-     `u32` words whose `<= 1 KiB` bitmask is drained under `Mutex<SharedFrameState>` via
-     `FrameCursor::poll` and whose pixels are streamed lock-free outside the mutex in a single pass
-     via `SafeImage::copy_rect_le_bytes`) using `encode_frame` / `encode_frame_into`, paired with
-     4-byte binary `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
+     coarse-pass gate across two-tier `1/4096..1x` and `4x..4096x` stages), variable uncapped
+     overlay telemetry (`...workers`, `...splits`, `...completed`), and 2D-merged same-step `64x64`
+     `DirtyTile`s (`[x, y, packed_width_step, height]` + `ceil(w/step) * ceil(h/step)` row-major
+     RGBA `u32` words whose `<= 1 KiB` bitmask and `~2 KiB` `AtomicU8` `tile_steps` are drained
+     under `Mutex<SharedFrameState>` via `FrameCursor::poll_with_wake` + `FrameWakeLatch` and whose
+     pixels are streamed lock-free outside the mutex in a single pass via
+     `SafeImage::append_rect_strided_le_bytes`) using `encode_frame`, paired with 4-byte binary
+     `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
    - Update `crates/fractal_state/src/binary-frames.golden.json` and unit tests in
      `crates/fractal_state/src/frame_codec_test.rs` (plus `.github/ci.toml` `check-tests-ui` `paths`
      if golden fixture paths change).
 2. **Client unpacking & `rAF` dirty-rect presentation
    (`fractal-explorer-ui/src/core_worker/{frame_decoder,frame_presenter}.ts`):**
-   - Import word-stride constants from `./frame_api.ts` and preserve fail-fast `assert(...)` layout
-     and tile-bounds invariants in shared `decodeFrameHeader` and `decodeFrame` (`workers`,
-     `splits`, and `completed` reuse `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when
-     non-empty; each dirty tile's `pixels` uses zero-copy `.subarray(...)`), paired with
-     `encodeFrameAck(frameSeq)`.
+   - Import word-stride and tile-step constants from `./frame_api.ts` and preserve fail-fast
+     `assert(...)` layout, valid geometric `log2(step)` code (`0..=6`, rejecting `7`), and
+     tile-bounds invariants in shared `decodeFrameHeader`, `decodeFrame`, `unpackTileWidth`, and
+     `unpackTileStep` (`workers`, `splits`, and `completed` reuse `EMPTY_WORDS` when count is `0`
+     and copy via `.slice(...)` when non-empty; each dirty tile's `pixels` uses zero-copy
+     `.subarray(...)`), paired with `encodeFrameAck(frameSeq)`.
    - Keep `FramePresenter` (`src/core_worker/frame_presenter.ts`) as a direct single-surface
-     presenter (`BYTES_PER_GOVERNED_PIXEL = 32`, zero extra backing canvases) merging sparse dirty
-     tiles into horizontal `putImageData` strips (falling back to a single bounding-box upload at
-     `>= 50%` dirty tiles), deferring `resizeFractal` `ImageData` drop until the first matching-size
-     pixel frame arrives and deferring `OffscreenCanvas` zero-dimension reallocation to
-     `#flushDirtyTiles()` immediately before `putImageData` (clearing stale dirty/overlay state
-     immediately while continuing to acknowledge discarded stale-size frames so `FrameAckGate` never
-     deadlocks), stamping queued overlay telemetry on the unified `rAF` clock, and keeping
+     presenter (`BYTES_PER_GOVERNED_PIXEL = 32`, zero full-resolution CPU `ImageData` shadow buffer)
+     unifying native and coarse tile uploads across `#blitNativeSource` (`<= 64`-row strips,
+     `<= 960 KiB` at 4K) and `#blitCoarseSource` (lazily allocated `<= 64`-row scratch
+     `OffscreenCanvas`, `<= 480 KiB` at 4K, `imageSmoothingEnabled = false`, `gridSize * step`
+     sizing for `0.0 px` edge alignment), deferring `OffscreenCanvas` zero-dimension reallocation
+     until the first matching-size pixel frame commits (`#flushPendingTiles()` on `rAF` for
+     WebSocket and direct `#resizeCanvasForFlush` + `#blitStridedTilesDirect` on `applyStridedFrame`
+     with zero detached staging copies, discarding stale queued tiles on resize and continuing to
+     acknowledge discarded stale-size frames so `FrameAckGate` never deadlocks), stamping queued
+     overlay telemetry on the unified `rAF` clock, coalescing `WORKER_RENDER_STATUS` frame updates
+     onto `#onAnimationFrame` in both `src/server/workers/client.ts` and
+     `src/web/workers/presenter.ts`, and keeping
      `if (!(event.data instanceof ArrayBuffer)) { throw new TypeError(...); }` in
      `src/server/workers/client.ts`.
    - Update `node:test` unit tests in `src/core_worker/frame_decoder_test.ts` (verifying

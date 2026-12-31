@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use fractal_core::Rgb;
 
 use super::*;
@@ -59,9 +61,9 @@ fn cropped_regions_partitions_outer_minus_inner_without_overlap() {
 }
 
 fn assert_first_pixel(image: &SafeImage, expected: Rgb) {
-  let mut pixel = [[0_u8; 4]; 1];
-  image.copy_rect_le_bytes(Rect::new(Point::new(0, 0), Size::new(1, 1)), &mut pixel);
-  assert_eq!(pixel[0], expected.to_u32().to_le_bytes());
+  let mut pixel = Vec::with_capacity(4);
+  image.append_rect_strided_le_bytes(Rect::new(Point::new(0, 0), Size::new(1, 1)), 1, &mut pixel);
+  assert_eq!(pixel.as_slice(), expected.to_u32().to_le_bytes());
 }
 
 fn entry(
@@ -79,7 +81,13 @@ fn render_start(
   passes: PassMask,
   viewport_pose: ViewportPose,
 ) -> RenderStart {
-  RenderStart { image: Arc::clone(image), acknowledged_seq, passes, viewport_pose }
+  RenderStart {
+    image: Arc::clone(image),
+    acknowledged_seq,
+    passes,
+    stage_passes: passes.first_stage(),
+    viewport_pose,
+  }
 }
 
 #[test]
@@ -91,7 +99,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   let mut cursor = FrameCursor::default();
 
   assert!(cursor.poll(&mut state, size).is_none());
-  assert!(!state.has_active_render());
+  assert!(!state.can_publish_live_updates(size));
 
   let left = Rect::new(Point::new(0, 0), Size::new(8, 16));
   let right = Rect::new(Point::new(8, 0), Size::new(8, 16));
@@ -100,20 +108,15 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   let fast_worker = Arc::new(TaskControl::new(500, 5, true));
   let slow_worker = Arc::new(TaskControl::new(1_000, 2, true));
   state.start_render(
-    RenderStart {
-      image: Arc::clone(&image),
-      acknowledged_seq: 11,
-      passes: PassMask::DEFAULT,
-      viewport_pose: pose,
-    },
+    render_start(&image, 11, PassMask::DEFAULT, pose),
     [entry(0, 1, left, &fast_worker), entry(1, 2, right, &slow_worker)],
     vec![split_left, split_right],
   );
-  assert!(state.has_active_render());
+  assert!(state.can_publish_live_updates(size));
   assert!(cursor.poll(&mut state, Size::new(8, 8)).is_none());
 
   let view = image.as_view();
-  let batch = view.dirty_batch();
+  let batch = view.dirty_batch(1);
   view.set_pixel(Point::new(0, 0), Rgb::new(12, 34, 56), &batch);
   drop(batch);
 
@@ -133,7 +136,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
   );
   assert_eq!(update.splits, [split_left, split_right]);
   assert_eq!(update.completed, []);
-  assert_eq!(update.tiles, [Rect::new(Point::new(0, 0), size)]);
+  assert_eq!(update.tiles, [DirtyTile::new(Rect::new(Point::new(0, 0), size), 1)]);
   assert_first_pixel(&update.image, Rgb::new(12, 34, 56));
   assert!(cursor.poll(&mut state, size).is_none());
 
@@ -157,7 +160,7 @@ fn frame_state_and_cursor_lifecycle_dirty_tiles_and_min_pass() {
 
   let completed_right = OverlayRect::new(1, 8, right);
   state.complete_task([], completed_right);
-  assert!(!state.has_active_render());
+  assert!(!state.can_publish_live_updates(size));
   let update = cursor.poll(&mut state, size).expect("final idle frame");
   assert_eq!(update.render_id, 1);
   assert_eq!(update.pass_index, 8);
@@ -171,16 +174,14 @@ fn frame_state_begin_session_clears_unpolled_overlays_mid_render() {
   let size = Size::new(16, 16);
   let left = Rect::new(Point::new(0, 0), Size::new(8, 16));
   let image = Arc::new(SafeImage::new(size));
+  let view = image.as_view();
+  view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &view.dirty_batch(1));
+  drop(view);
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
-  let worker = Arc::new(TaskControl::new(500, 5, true));
+  let worker = Arc::new(TaskControl::new(128, 5, true));
   let mut state = FrameState::new();
   state.start_render(
-    RenderStart {
-      image,
-      acknowledged_seq: 11,
-      passes: PassMask::try_new(1 << 5).unwrap(),
-      viewport_pose: pose,
-    },
+    render_start(&image, 11, PassMask::try_new(1 << 5).unwrap(), pose),
     [entry(0, 1, left, &worker)],
     vec![OverlayRect::new(0, 5, left)],
   );
@@ -197,7 +198,7 @@ fn frame_state_begin_session_clears_unpolled_overlays_mid_render() {
   assert_eq!(update.splits, []);
   assert_eq!(update.completed, []);
   assert_eq!(update.workers.len(), 1);
-  assert_eq!(update.tiles, [Rect::new(Point::new(0, 0), size)]);
+  assert_eq!(update.tiles, [DirtyTile::new(Rect::new(Point::new(0, 0), size), 1)]);
 }
 
 #[test]
@@ -207,17 +208,12 @@ fn frame_watermark_invalidates_when_active_worker_bounds_change_without_dirty_ti
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
-  let worker = Arc::new(TaskControl::new(500, 5, true));
+  let worker = Arc::new(TaskControl::new(128, 5, true));
   let initial_bounds = Rect::new(Point::new(0, 0), size);
   let shrunk_bounds = Rect::new(Point::new(0, 4), Size::new(16, 12));
 
   state.start_render(
-    RenderStart {
-      image,
-      acknowledged_seq: 1,
-      passes: PassMask::try_new(1 << 5).unwrap(),
-      viewport_pose: pose,
-    },
+    render_start(&image, 1, PassMask::try_new(1 << 5).unwrap(), pose),
     [entry(0, 1, initial_bounds, &worker)],
     Vec::new(),
   );
@@ -232,29 +228,54 @@ fn frame_watermark_invalidates_when_active_worker_bounds_change_without_dirty_ti
 }
 
 #[test]
+fn frame_cursor_suppresses_empty_initial_active_frame_without_progress() {
+  let size = Size::new(16, 16);
+  let bounds = Rect::new(Point::new(0, 0), size);
+  let image = Arc::new(SafeImage::new(size));
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
+  let single_pass = PassMask::try_new(1 << 5).unwrap();
+  let mut state = FrameState::new();
+  let mut cursor = FrameCursor::new();
+  let worker = Arc::new(TaskControl::new(256, 5, true));
+
+  state.start_render(
+    render_start(&image, 1, single_pass, pose),
+    [entry(0, 1, bounds, &worker)],
+    Vec::new(),
+  );
+  // Setting only the live cursor without any flushed tiles or completed sample progress must not
+  // burn the 1-in-flight FrameAck credit on an empty initial frame.
+  worker.set_current_pixel(Point::new(0, 0));
+  assert!(cursor.poll(&mut state, size).is_none());
+
+  // Flushing even one dirty pixel unlocks active streaming immediately.
+  let view = image.as_view();
+  let batch = view.dirty_batch(1);
+  view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &batch);
+  drop(batch);
+  let active_update = cursor.poll(&mut state, size).expect("first dirty tile unlocks streaming");
+  assert_eq!(active_update.tiles, [DirtyTile::new(bounds, 1)]);
+}
+
+#[test]
 fn frame_state_idle_ack_reconnect_refresh_and_abort() {
   let size = Size::new(16, 16);
   let image = Arc::new(SafeImage::new(size));
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
-  let worker = Arc::new(TaskControl::new(500, 5, true));
+  let worker = Arc::new(TaskControl::new(128, 5, true));
   let bounds = Rect::new(Point::new(0, 0), size);
   let completed_rect = OverlayRect::new(0, 5, bounds);
   let single_pass = PassMask::try_new(1 << 5).unwrap();
 
   state.start_render(
-    RenderStart {
-      image: Arc::clone(&image),
-      acknowledged_seq: 11,
-      passes: single_pass,
-      viewport_pose: pose,
-    },
+    render_start(&image, 11, single_pass, pose),
     [entry(0, 1, bounds, &worker)],
     Vec::new(),
   );
   let view = image.as_view();
-  let batch = view.dirty_batch();
+  let batch = view.dirty_batch(1);
   view.set_pixel(Point::new(0, 0), Rgb::new(12, 34, 56), &batch);
   drop(batch);
   state.complete_task([], completed_rect);
@@ -280,17 +301,12 @@ fn frame_state_idle_ack_reconnect_refresh_and_abort() {
   assert_eq!(update.acknowledged_seq, 0);
   assert_eq!(update.splits, []);
   assert_eq!(update.completed, []);
-  assert_eq!(update.tiles, [bounds]);
+  assert_eq!(update.tiles, [DirtyTile::new(bounds, 1)]);
   assert_first_pixel(&update.image, Rgb::new(12, 34, 56));
   assert!(reconnect_cursor.poll(&mut state, size).is_none());
 
   state.start_render(
-    RenderStart {
-      image: Arc::clone(&image),
-      acknowledged_seq: 13,
-      passes: single_pass,
-      viewport_pose: pose,
-    },
+    render_start(&image, 13, single_pass, pose),
     [entry(0, 2, bounds, &worker)],
     Vec::new(),
   );
@@ -320,13 +336,13 @@ fn frame_cursor_holds_partial_coarse_first_pass_until_full_coverage_and_streams_
     Vec::new(),
   );
   let view = image.as_view();
-  view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &view.dirty_batch());
+  view.set_pixel(Point::new(0, 0), Rgb::new(10, 20, 30), &view.dirty_batch(1));
 
   assert!(cursor.poll(&mut state, size).is_none());
   slow_worker.set_current_pass(1);
   let update = cursor.poll(&mut state, size).expect("coherent coarse frame after pass 0 completes");
   assert_eq!(update.completed_passes, 1);
-  assert_eq!(update.tiles, [bounds]);
+  assert_eq!(update.tiles, [DirtyTile::new(bounds, 1)]);
 
   // Narrowest coarse pass (step=2, pass index 4) also holds until pass 4 finishes.
   let quarter_worker = Arc::new(TaskControl::new(500, 4, true));
@@ -363,12 +379,12 @@ fn frame_cursor_holds_partial_coarse_first_pass_until_full_coverage_and_streams_
     [entry(0, 5, bounds, &fine_worker)],
     Vec::new(),
   );
-  let fine_batch = view.dirty_batch();
+  let fine_batch = view.dirty_batch(1);
   view.set_pixel(Point::new(1, 1), Rgb::new(40, 50, 60), &fine_batch);
   drop(fine_batch);
   let fine_update = cursor.poll(&mut state, size).expect("1x-only render streams immediately");
   assert_eq!(fine_update.completed_passes, 0);
-  assert_eq!(fine_update.tiles, [bounds]);
+  assert_eq!(fine_update.tiles, [DirtyTile::new(bounds, 1)]);
 }
 
 #[test]
@@ -378,46 +394,118 @@ fn frame_cursor_computes_per_pass_sample_progress_across_concurrent_workers_and_
   let right = Rect::new(Point::new(8, 0), Size::new(8, 16));
   let image = Arc::new(SafeImage::new(size));
   let pose = ViewportPose::new(Point::new(0.0, 0.0), 0.25, 0.0);
-  let passes = PassMask::try_new((1 << 5) | (1 << 6)).unwrap();
+  let passes = PassMask::try_new((1 << 5) | (1 << 6) | (1 << 7)).unwrap();
   let mut state = FrameState::new();
   let mut cursor = FrameCursor::new();
 
-  // Left half (128 px) is halfway through 4x (pass 6: 512 total samples -> 256 remaining).
-  // Right half (128 px) is 25% through 1x (pass 5: 128 total -> 96 remaining) + full 4x (512).
-  let fast_worker = Arc::new(TaskControl::new(256, 6, true));
-  let slow_worker = Arc::new(TaskControl::new(96 + 512, 5, true));
+  // Stage 1 (1x only): left half is done (removed), right half has 96 of 128 samples remaining
+  // (total 256 -> 160 done -> floor(160 * 255 / 256) = 159), while future AA passes stay at 0.
+  let slow_worker = Arc::new(TaskControl::new(96, 5, true));
   state.start_render(
-    RenderStart { image, acknowledged_seq: 1, passes, viewport_pose: pose },
-    [entry(0, 1, left, &fast_worker), entry(1, 2, right, &slow_worker)],
+    render_start(&image, 1, passes, pose),
+    [entry(1, 2, right, &slow_worker)],
     Vec::new(),
   );
 
-  let update = cursor.poll(&mut state, size).expect("active multi-tier progress frame");
-  // Pass 5 (1x): 256 total, 96 remaining -> 160 done -> floor(160 * 255 / 256) = 159.
-  // Pass 6 (4x): 1024 total, 256 + 512 = 768 remaining -> 256 done -> floor(256 * 255 / 1024) = 63.
-  let mut expected = [0_u8; PASS_COUNT];
-  expected[5] = 159;
-  expected[6] = 63;
-  assert_eq!(update.pass_progress, expected);
+  let stage1 = cursor.poll(&mut state, size).expect("stage 1 active progress frame");
+  let mut expected_stage1 = [0_u8; PASS_COUNT];
+  expected_stage1[5] = 159;
+  assert_eq!(stage1.pass_progress, expected_stage1);
+  assert_eq!(stage1.completed_passes, 0);
   assert!(cursor.poll(&mut state, size).is_none());
 
-  // Advancing samples_remaining without moving cursor or dirty tiles invalidates the watermark.
-  fast_worker.set_samples_remaining(1);
-  let near_done = cursor.poll(&mut state, size).expect("progress update emits frame");
-  // Pass 6: 1024 total, 513 remaining -> 511 done -> floor(511 * 255 / 1024) = 127.
-  assert_eq!(near_done.pass_progress[5], 159);
-  assert_eq!(near_done.pass_progress[6], 127);
-
   // Even 1 remaining sample on pass 5 must stay strictly below 255 (never prematurely 100%).
-  slow_worker.set_samples_remaining(1 + 512);
+  slow_worker.set_samples_remaining(1);
   let almost_pass5 = cursor.poll(&mut state, size).expect("single remaining sample stays < 255");
   assert_eq!(almost_pass5.pass_progress[5], 254);
 
+  // Stage 2 (4x + 16x): prior stage pass 5 reports 255 while Stage 2 computes live 4x/16x progress.
+  // Left half (128 px) is halfway through 4x (256 remaining) + full 16x (2,048).
+  // Right half (128 px) is at start of 4x (512 remaining) + full 16x (2,048).
+  let aa_stage = passes.next_stage(passes.first_stage()).expect("AA stage follows 1x");
+  let fast_aa = Arc::new(TaskControl::new(256 + 2_048, 6, true));
+  let slow_aa = Arc::new(TaskControl::new(512 + 2_048, 6, true));
+  state.advance_stage(aa_stage, [entry(0, 3, left, &fast_aa), entry(1, 4, right, &slow_aa)]);
+
+  let stage2 = cursor.poll(&mut state, size).expect("stage 2 active progress frame");
+  // Pass 5 (completed in Stage 1): 255.
+  // Pass 6 (4x): 1024 total, 768 remaining -> 256 done -> floor(256 * 255 / 1024) = 63.
+  // Pass 7 (16x): 4096 total, 4096 remaining -> 0.
+  let mut expected_stage2 = [0_u8; PASS_COUNT];
+  expected_stage2[5] = u8::MAX;
+  expected_stage2[6] = 63;
+  assert_eq!(stage2.pass_progress, expected_stage2);
+  assert_eq!(stage2.completed_passes, 1 << 5);
+  assert!(cursor.poll(&mut state, size).is_none());
+
+  // Advancing samples_remaining without moving cursor or dirty tiles invalidates the watermark.
+  fast_aa.set_samples_remaining(1 + 2_048);
+  let near_done = cursor.poll(&mut state, size).expect("progress update emits frame");
+  // Pass 6: 1024 total, 513 remaining -> 511 done -> floor(511 * 255 / 1024) = 127.
+  assert_eq!(near_done.pass_progress[5], u8::MAX);
+  assert_eq!(near_done.pass_progress[6], 127);
+
   // Once all workers complete, every enabled pass reports 255 while disabled passes remain 0.
-  state.complete_task([], OverlayRect::new(0, 6, left));
+  state.complete_task([], OverlayRect::new(0, 7, left));
   let idle = cursor.poll(&mut state, size).expect("idle frame sets enabled passes to 255");
   let mut expected_idle = [0_u8; PASS_COUNT];
   expected_idle[5] = u8::MAX;
   expected_idle[6] = u8::MAX;
+  expected_idle[7] = u8::MAX;
   assert_eq!(idle.pass_progress, expected_idle);
+}
+
+#[test]
+fn poll_with_wake_arms_only_for_live_matching_size_and_disarms_stale_or_published_polls() {
+  let wakes = Arc::new(AtomicUsize::new(0));
+  let latch = FrameWakeLatch::new({
+    let wakes = Arc::clone(&wakes);
+    move || {
+      wakes.fetch_add(1, Ordering::Relaxed);
+    }
+  });
+  let size = Size::new(16, 16);
+  let passes = PassMask::try_new(1 << 5).expect("1x pass mask");
+  let pose = ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0);
+  let mut state = FrameState::new();
+  let mut cursor = FrameCursor::new();
+
+  // Idle state without an image never arms the latch.
+  assert!(cursor.poll_with_wake(&mut state, size, &latch).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 0);
+
+  let image = Arc::new(SafeImage::new(size));
+  let control = Arc::new(TaskControl::new(256, 5, false));
+  state.start_render(
+    render_start(&image, 1, passes, pose),
+    [ActiveWorkerEntry {
+      worker_id: 0,
+      task_id: 1,
+      bounds: Rect::new(Point::new(0, 0), size),
+      control: Arc::clone(&control),
+    }],
+    Vec::new(),
+  );
+
+  // Stale expected_size must disarm instead of arming on a non-matching viewport.
+  assert!(cursor.poll_with_wake(&mut state, Size::new(32, 32), &latch).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 0);
+
+  // Active render with matching size and 0 dirty tiles suppresses publication and leaves latch
+  // armed.
+  assert!(cursor.poll_with_wake(&mut state, size, &latch).is_none());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+  // Publishing a dirty frame disarms the latch so triggers do not wake while a frame is in flight.
+  {
+    let view = image.as_view();
+    let batch = view.dirty_batch(1);
+    view.set_pixel(Point::new(0, 0), Rgb::new(1, 2, 3), &batch);
+  }
+  assert!(cursor.poll_with_wake(&mut state, size, &latch).is_some());
+  latch.trigger();
+  assert_eq!(wakes.load(Ordering::Relaxed), 1);
 }

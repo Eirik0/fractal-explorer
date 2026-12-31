@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
-use fractal_core::{Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
+use fractal_core::{DirtyTile, Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
 
 use super::pass::{PASS_COUNT, PASSES, PassMask};
+use super::wake::FrameWakeLatch;
 
 /// Snapshot of one currently executing worker's attribution, task generation, region, and cursor.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -44,7 +45,7 @@ pub struct FrameUpdate {
   pub workers: Vec<ActiveWorker>,
   pub splits: Vec<OverlayRect>,
   pub completed: Vec<OverlayRect>,
-  pub tiles: Vec<Rect<u32>>,
+  pub tiles: Vec<DirtyTile>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -108,6 +109,32 @@ impl FrameCursor {
     Self { watermark: FrameWatermark::new() }
   }
 
+  /// Arms `wake_latch` strictly before polling when `state` is actively streaming live updates for
+  /// `expected_size`, and disarms `wake_latch` whenever a frame is returned or live updates cannot
+  /// currently publish (idle or mismatched viewport size).
+  ///
+  /// Callers must register their host waiter (`Notify::notified().enable()` or futex sequence
+  /// load) strictly before calling `poll_with_wake`.
+  ///
+  /// `proof-ref: concurrency_01#edge-triggered-frame-wake-latch-dekker-ordering`
+  #[must_use]
+  pub fn poll_with_wake(
+    &mut self,
+    state: &mut FrameState,
+    expected_size: Size<u32>,
+    wake_latch: &FrameWakeLatch,
+  ) -> Option<FrameUpdate> {
+    let can_publish_live = state.can_publish_live_updates(expected_size);
+    if can_publish_live {
+      wake_latch.arm();
+    }
+    let frame = self.poll(state, expected_size);
+    if frame.is_some() || !can_publish_live {
+      wake_latch.disarm();
+    }
+    frame
+  }
+
   /// Drains `SafeImage`'s compact dirty-tile bitmask (`<= 1 KiB`) and ephemeral overlay events
   /// (`splits`, `completed`) and captures frame metadata + `Arc<SafeImage>` without reading pixel
   /// payloads, keeping multi-megabyte pixel copies lock-free outside the producer mutex.
@@ -130,16 +157,19 @@ impl FrameCursor {
         // Hold initial publication while any worker is still on a coarse first pass (`step > 1`)
         // so dirty tiles and initial splits stay accumulated and we skip lock-held worker/progress
         // work until 100% of the viewport reflects the new pose coherently.
-        if state.passes.starts_with_coarse_pass()
-          && state
-            .active_workers
-            .iter()
-            .any(|entry| usize::from(entry.control.current_pass()) == state.passes.first_pass())
+        if state.stage_passes.starts_with_coarse_pass()
+          && state.active_workers.iter().any(|entry| {
+            usize::from(entry.control.current_pass()) == state.stage_passes.first_pass()
+          })
         {
           return None;
         }
-        let (active_pass, progress, workers) =
-          snapshot_active_state(state.passes, expected_size, &state.active_workers);
+        let (active_pass, progress, workers) = snapshot_active_state(
+          state.passes,
+          state.stage_passes,
+          expected_size,
+          &state.active_workers,
+        );
         let completed = enabled_passes & ((1_u32 << active_pass) - 1);
         let watermark = ActiveWatermark {
           render_id: state.render_id,
@@ -150,7 +180,16 @@ impl FrameCursor {
       };
 
     let mut tiles = Vec::new();
-    image.drain_dirty_tiles(|rect| tiles.push(rect));
+    image.drain_dirty_tiles(|tile| tiles.push(tile));
+
+    if active_watermark.is_some()
+      && tiles.is_empty()
+      && state.completed.is_empty()
+      && completed_passes == 0
+      && pass_progress.iter().all(|&byte| byte == 0)
+    {
+      return None;
+    }
 
     if let Some(active) = active_watermark
       && tiles.is_empty()
@@ -204,6 +243,7 @@ pub(super) struct RenderStart {
   pub(super) image: Arc<SafeImage>,
   pub(super) acknowledged_seq: u32,
   pub(super) passes: PassMask,
+  pub(super) stage_passes: PassMask,
   pub(super) viewport_pose: ViewportPose,
 }
 
@@ -214,6 +254,7 @@ pub struct FrameState {
   render_id: u32,
   acknowledged_seq: u32,
   passes: PassMask,
+  stage_passes: PassMask,
   viewport_pose: ViewportPose,
   active_workers: Vec<ActiveWorkerEntry>,
   splits: Vec<OverlayRect>,
@@ -234,16 +275,12 @@ impl FrameState {
       render_id: 0,
       acknowledged_seq: 0,
       passes: PassMask::DEFAULT,
+      stage_passes: PassMask::DEFAULT.first_stage(),
       viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
       active_workers: Vec::new(),
       splits: Vec::new(),
       completed: Vec::new(),
     }
-  }
-
-  #[must_use]
-  pub const fn has_active_render(&self) -> bool {
-    !self.active_workers.is_empty()
   }
 
   /// Resets `acknowledged_seq` to `0`, clears historical ephemeral overlay events, and marks any
@@ -253,7 +290,7 @@ impl FrameState {
     self.splits.clear();
     self.completed.clear();
     if let Some(image) = &self.image {
-      image.mark_all_dirty();
+      image.mark_written_dirty();
     }
   }
 
@@ -282,11 +319,21 @@ impl FrameState {
     self.render_id = self.render_id.wrapping_add(1);
     self.acknowledged_seq = start.acknowledged_seq;
     self.passes = start.passes;
+    self.stage_passes = start.stage_passes;
     self.viewport_pose = start.viewport_pose;
     self.refresh_workers(workers);
     assert!(!self.active_workers.is_empty(), "render must start with at least one active task");
     self.splits = initial_splits;
     self.completed.clear();
+  }
+
+  pub(super) fn advance_stage<I>(&mut self, next_stage: PassMask, workers: I)
+  where
+    I: IntoIterator<Item = ActiveWorkerEntry>,
+  {
+    self.stage_passes = next_stage;
+    self.refresh_workers(workers);
+    assert!(!self.active_workers.is_empty(), "next render stage must start with active tasks");
   }
 
   pub(super) fn record_split<I>(
@@ -325,6 +372,11 @@ impl FrameState {
     self.active_workers.clear();
     self.splits.clear();
     self.completed.clear();
+  }
+
+  fn can_publish_live_updates(&self, expected_size: Size<u32>) -> bool {
+    self.image.as_ref().is_some_and(|image| image.size() == expected_size)
+      && !self.active_workers.is_empty()
   }
 }
 
@@ -410,6 +462,7 @@ fn compute_idle_pass_progress(passes: PassMask) -> [u8; PASS_COUNT] {
 
 fn snapshot_active_state(
   passes: PassMask,
+  stage_passes: PassMask,
   image_size: Size<u32>,
   active_workers: &[ActiveWorkerEntry],
 ) -> (u32, [u8; PASS_COUNT], Vec<ActiveWorker>) {
@@ -437,7 +490,7 @@ fn snapshot_active_state(
     });
 
     let mut future_samples = 0_u64;
-    for (future_pass, pass) in passes.iter_after(current_pass) {
+    for (future_pass, pass) in stage_passes.iter_after(current_pass) {
       let pass_samples = pass.total_samples(entry.bounds.size);
       remaining[future_pass] = remaining[future_pass].saturating_add(pass_samples);
       future_samples = future_samples.saturating_add(pass_samples);
@@ -447,10 +500,18 @@ fn snapshot_active_state(
     remaining[current_pass] = remaining[current_pass].saturating_add(current_remaining);
   }
 
+  let stage_first = stage_passes.first_pass();
+  let stage_last = stage_passes.last_pass();
   let mut progress = [0_u8; PASS_COUNT];
   for (pass_index, pass) in passes.iter_from(0) {
-    let total = pass.total_samples(image_size);
-    progress[pass_index] = encode_progress_byte(total, remaining[pass_index]);
+    progress[pass_index] = if pass_index < stage_first {
+      u8::MAX
+    } else if pass_index > stage_last {
+      0
+    } else {
+      let total = pass.total_samples(image_size);
+      encode_progress_byte(total, remaining[pass_index])
+    };
   }
   (u32::from(min_pass), progress, workers)
 }

@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use fractal_engine::render::{
   BeginCommand,
   FrameState,
+  FrameWakeLatch,
   PendingBatch,
   RenderCommand,
   RenderConfig,
@@ -16,11 +17,18 @@ use tokio::sync::Notify;
 
 use crate::thread_worker::{CompletionHandler, Task, ThreadWorker};
 
-impl Task for RenderTask {
-  type Output = RenderResult;
+#[derive(Clone, Debug)]
+pub(super) struct FrameSignal {
+  pub(super) notify: Arc<Notify>,
+  pub(super) latch: Arc<FrameWakeLatch>,
+}
 
-  fn run(self) -> Self::Output {
-    Self::run(self)
+impl FrameSignal {
+  pub(super) fn new() -> Self {
+    let notify = Arc::new(Notify::new());
+    let wake_notify = Arc::clone(&notify);
+    let latch = Arc::new(FrameWakeLatch::new(move || wake_notify.notify_waiters()));
+    Self { notify, latch }
   }
 }
 
@@ -49,9 +57,9 @@ pub(super) enum Message {
 pub(super) struct Renderer {
   coordinator: RenderCoordinator,
   frame_state: Arc<Mutex<SharedFrameState>>,
-  frame_notify: Arc<Notify>,
+  signal: FrameSignal,
   // RFC-1857 drop order: join `workers` before dropping `receiver`.
-  workers: Box<[ThreadWorker<RenderTask>]>,
+  workers: Box<[ThreadWorker<ServerRenderTask>]>,
   receiver: mpsc::Receiver<Message>,
 }
 
@@ -59,7 +67,7 @@ impl Renderer {
   pub(super) fn new(
     config: RenderConfig,
     frame_state: Arc<Mutex<SharedFrameState>>,
-    frame_notify: Arc<Notify>,
+    signal: FrameSignal,
     sender: &mpsc::Sender<Message>,
     receiver: mpsc::Receiver<Message>,
   ) -> Self {
@@ -72,13 +80,7 @@ impl Renderer {
       .collect::<Vec<_>>()
       .into_boxed_slice();
 
-    Self {
-      coordinator: RenderCoordinator::new(config),
-      frame_state,
-      frame_notify,
-      workers,
-      receiver,
-    }
+    Self { coordinator: RenderCoordinator::new(config), frame_state, signal, workers, receiver }
   }
 
   pub(super) fn run(&mut self) {
@@ -111,7 +113,7 @@ impl Renderer {
       let mut shared = self.frame_state.lock().expect("failed to lock frame state");
       self.coordinator.complete_worker(worker_id, result, &mut shared.frame_state)
     };
-    self.frame_notify.notify_waiters();
+    self.signal.notify.notify_waiters();
     self.dispatch_assignments(assignments);
   }
 
@@ -122,7 +124,7 @@ impl Renderer {
           let mut shared = self.frame_state.lock().expect("failed to lock frame state");
           shared.frame_state.acknowledge_seq(seq);
         }
-        self.frame_notify.notify_waiters();
+        self.signal.notify.notify_waiters();
         ControlFlow::Continue(())
       }
       BeginCommand::Drain { batch } => self.drain_and_finish(batch),
@@ -157,7 +159,7 @@ impl Renderer {
       let mut shared = self.frame_state.lock().expect("failed to lock frame state");
       self.coordinator.finish_batch(batch, &mut shared.frame_state)
     };
-    self.frame_notify.notify_waiters();
+    self.signal.notify.notify_waiters();
     self.dispatch_assignments(assignments);
     ControlFlow::Continue(())
   }
@@ -190,8 +192,24 @@ impl Renderer {
 
   fn dispatch_assignments(&self, assignments: Vec<WorkerAssignment>) {
     for assignment in assignments {
-      self.workers[assignment.worker_id].work_on(assignment.task).expect("failed to work on task");
+      let task =
+        ServerRenderTask { task: assignment.task, wake_latch: Arc::clone(&self.signal.latch) };
+      self.workers[assignment.worker_id].work_on(task).expect("failed to work on task");
     }
+  }
+}
+
+#[derive(Debug)]
+struct ServerRenderTask {
+  task: RenderTask,
+  wake_latch: Arc<FrameWakeLatch>,
+}
+
+impl Task for ServerRenderTask {
+  type Output = RenderResult;
+
+  fn run(self) -> Self::Output {
+    self.task.run_with_wake_latch(&self.wake_latch)
   }
 }
 
@@ -200,7 +218,7 @@ struct WorkerCompletionHandler {
   sender: mpsc::Sender<Message>,
 }
 
-impl CompletionHandler<RenderTask> for WorkerCompletionHandler {
+impl CompletionHandler<ServerRenderTask> for WorkerCompletionHandler {
   fn on_complete(&self, worker_id: usize, result: RenderResult) {
     self
       .sender

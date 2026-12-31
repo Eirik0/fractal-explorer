@@ -150,6 +150,12 @@ interface ScheduledTimer {
   canceled: boolean;
 }
 
+function tickRaf(rafQueue: ((now: number) => void)[], now: number): void {
+  const callback = rafQueue.shift();
+  assert.ok(callback);
+  callback(now);
+}
+
 function createHarness() {
   const posted: ServerWorkerOutgoingMessage[] = [];
   const sockets: FakeSocket[] = [];
@@ -330,8 +336,8 @@ void describe("FractalClientSession reconnect and preemption", () => {
     assert.equal(second.sent.length, sentBeforeRaf);
   });
 
-  void it("tracks throttled render status across commands, pass progress, completion, and disconnect", () => {
-    const { session, posted, sockets } = createHarness();
+  void it("coalesces frame render status updates onto rAF across commands, progress, completion, and disconnect", () => {
+    const { session, posted, sockets, rafQueue } = createHarness();
     const socket = sockets[0];
     assert.ok(socket);
     socket.emitText(JSON.stringify(SAMPLE_INIT));
@@ -350,20 +356,33 @@ void describe("FractalClientSession reconnect and preemption", () => {
     assert.equal(initialStatus.progress.active, true);
     assert.equal(initialStatus.viewport, undefined);
 
-    // Partial pass frame (completedPasses 16 is a strict subset of enabledPasses 48) stays active,
-    // enters live progress, and emits one status update; an identical repeat frame is throttled.
+    // Sub-millisecond progressive bursts before rAF coalesce into a single rAF status post
+    // (preventing main-thread DOM churn on fast coarse-pass transitions).
+    const earlyFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
+    earlyFrame.set([1, 1, 1, 4, 16, 48, 1, 1, 0, 0, 0, 1], 0);
+    new DataView(earlyFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
+    earlyFrame.set([0, (64 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    earlyFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
+    socket.emitBinary(earlyFrame.buffer);
+
     const partialFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
-    partialFrame.set([1, 1, 1, 4, 16, 48, 1, 1, 0, 0, 0, 1], 0);
+    partialFrame.set([2, 1, 1, 4, 16, 48, 1, 1, 0, 0, 0, 1], 0);
     new DataView(partialFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
     partialFrame.set([0, (128 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     partialFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     socket.emitBinary(partialFrame.buffer);
+    assert.equal(statusMessages().length, 1);
+
+    tickRaf(rafQueue, 16);
     assert.equal(statusMessages().length, 2);
     const partialStatus = statusMessages()[1];
     assert.ok(partialStatus?.progress.phase === "progress");
     assert.equal(partialStatus.progress.active, true);
     assert.equal(partialStatus.progress.passProgress[5], 128);
+
+    // Identical repeat frame on the next rAF is throttled.
     socket.emitBinary(partialFrame.buffer);
+    tickRaf(rafQueue, 32);
     assert.equal(statusMessages().length, 2);
 
     // Interrupting mid-pass with a resize preserves live active progress without resetting to
@@ -376,16 +395,17 @@ void describe("FractalClientSession reconnect and preemption", () => {
     assert.equal(statusMessages().length, 2);
 
     const staleSizeFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
-    staleSizeFrame.set([2, 1, 1, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
+    staleSizeFrame.set([3, 1, 1, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
     new DataView(staleSizeFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 2, true);
     staleSizeFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     staleSizeFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     socket.emitBinary(staleSizeFrame.buffer);
+    tickRaf(rafQueue, 48);
     assert.equal(statusMessages().length, 2);
 
-    // Final completed frame matching seq=2 and size=2x2 clears render activity.
+    // Final completed frame matching seq=2 and size=2x2 clears render activity on rAF.
     const completeFrame = new Uint32Array(FRAME_HEADER_WORDS + 8);
-    completeFrame.set([3, 2, 2, 5, 48, 48, 2, 2, 0, 0, 0, 1], 0);
+    completeFrame.set([4, 2, 2, 5, 48, 48, 2, 2, 0, 0, 0, 1], 0);
     new DataView(completeFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
     completeFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     completeFrame.set(
@@ -393,6 +413,8 @@ void describe("FractalClientSession reconnect and preemption", () => {
       FRAME_HEADER_WORDS,
     );
     socket.emitBinary(completeFrame.buffer);
+    assert.equal(statusMessages().length, 2);
+    tickRaf(rafQueue, 64);
     assert.equal(statusMessages().length, 3);
     const completeStatus = statusMessages()[2];
     assert.ok(completeStatus?.progress.phase === "progress");

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use fractal_core::{CartesianSpace, Point, Rect, SafeImage, Size, TaskControl};
@@ -14,9 +15,14 @@ fn worker_pool_executes_tasks_wakes_doorbell_and_shuts_down_cleanly() {
   let pool = WorkerPool::new(max_threads);
   assert_eq!(pool.len(), 2);
   let doorbell = FutexWord::new(0);
+  let wake_count = Arc::new(AtomicUsize::new(0));
+  let wake_counter = Arc::clone(&wake_count);
+  let wake_latch = FrameWakeLatch::new(move || {
+    wake_counter.fetch_add(1, Ordering::Relaxed);
+  });
 
   // Out-of-bounds FFI worker IDs no-op gracefully without panicking.
-  pool.run_worker_loop(99, &doorbell);
+  pool.run_worker_loop(99, &doorbell, &wake_latch);
 
   let size = Size::new(4, 4);
   let image = Arc::new(SafeImage::new(size));
@@ -30,9 +36,10 @@ fn worker_pool_executes_tasks_wakes_doorbell_and_shuts_down_cleanly() {
   let task = RenderTask { config, work, cartesian_space: space, control };
 
   thread::scope(|scope| {
-    let w0 = scope.spawn(|| pool.run_worker_loop(0, &doorbell));
-    let w1 = scope.spawn(|| pool.run_worker_loop(1, &doorbell));
+    let w0 = scope.spawn(|| pool.run_worker_loop(0, &doorbell, &wake_latch));
+    let w1 = scope.spawn(|| pool.run_worker_loop(1, &doorbell, &wake_latch));
 
+    wake_latch.arm();
     pool.dispatch(WorkerAssignment { worker_id: 0, task });
 
     loop {
@@ -49,5 +56,6 @@ fn worker_pool_executes_tasks_wakes_doorbell_and_shuts_down_cleanly() {
     w1.join().unwrap();
   });
 
+  assert_eq!(wake_count.load(Ordering::Relaxed), 1);
   assert!(image.pixels().all(|px| px != 0));
 }

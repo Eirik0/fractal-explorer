@@ -1,6 +1,15 @@
 use std::sync::Arc;
 
-use fractal_core::{CartesianSpace, Rect, Size, TaskControl, ViewTransform, ViewportView};
+use fractal_core::{
+  CartesianSpace,
+  DIRTY_TILE_SIZE,
+  Rect,
+  Size,
+  SplitEligibility,
+  TaskControl,
+  ViewTransform,
+  ViewportView,
+};
 
 use super::config::RenderConfig;
 use super::frame::{
@@ -11,9 +20,9 @@ use super::frame::{
   cropped_regions,
   union_adjacent_rects,
 };
-use super::pass::PASSES;
+use super::pass::{PASSES, PassMask};
 use super::task::{RenderResult, RenderTask, RenderWork};
-use super::viewport::{ViewportState, partition_viewport};
+use super::viewport::{PartitionMode, ViewportState, partition_viewport};
 
 #[derive(Clone, Debug)]
 pub enum RenderCommand {
@@ -84,6 +93,7 @@ struct ActiveTask {
 #[derive(Debug)]
 pub struct RenderCoordinator {
   config: RenderConfig,
+  active_stage: PassMask,
   viewport: Option<ViewportState>,
   has_valid_render: bool,
   active_count: usize,
@@ -95,9 +105,11 @@ impl RenderCoordinator {
   #[must_use]
   pub fn new(config: RenderConfig) -> Self {
     let max_threads = usize::try_from(config.max_threads().get()).expect("u32 fits in usize");
+    let active_stage = config.passes.first_stage();
     let active_tasks = (0..max_threads).map(|_| None).collect::<Vec<_>>().into_boxed_slice();
     Self {
       config,
+      active_stage,
       viewport: None,
       has_valid_render: false,
       active_count: 0,
@@ -242,10 +254,15 @@ impl RenderCoordinator {
           None => (None, left_bounds),
         };
 
-        let last_pass =
-          u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
-        let cropped = cropped_regions(previous_bounds, remaining_bounds)
-          .map(|rect| rect.map(|bounds| OverlayRect::new(worker_id_u32, last_pass, bounds)));
+        let is_final_stage = self.config.passes.next_stage(self.active_stage).is_none();
+        let cropped = if is_final_stage {
+          let last_pass =
+            u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
+          cropped_regions(previous_bounds, remaining_bounds)
+            .map(|rect| rect.map(|bounds| OverlayRect::new(worker_id_u32, last_pass, bounds)))
+        } else {
+          [None; 4]
+        };
         self.schedule_splits();
         frame_state.record_split(self.active_worker_entries(), split_pair, cropped);
         assignments
@@ -254,6 +271,14 @@ impl RenderCoordinator {
         let completed_bounds =
           self.active_tasks[worker_id].take().expect("completed worker must be active").bounds;
         self.active_count -= 1;
+        if let Some(next_stage) = self.config.passes.next_stage(self.active_stage) {
+          if self.is_all_workers_available() {
+            return self.launch_next_stage(next_stage, frame_state);
+          }
+          self.schedule_splits();
+          frame_state.refresh_workers(self.active_worker_entries());
+          return Vec::new();
+        }
         if !self.is_all_workers_available() {
           self.schedule_splits();
         }
@@ -281,30 +306,6 @@ impl RenderCoordinator {
   #[must_use]
   pub const fn is_all_workers_available(&self) -> bool {
     self.active_count == 0
-  }
-
-  fn schedule_splits(&self) {
-    let min_split_samples = PASSES[self.config.passes.last_pass()].samples_per_pixel();
-    let mut splits_in_flight =
-      self.active_tasks.iter().flatten().filter(|task| task.control.is_splitting()).count();
-
-    let target_threads =
-      usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
-    while self.active_count + splits_in_flight < target_threads {
-      let Some(slowest_task) = self
-        .active_tasks
-        .iter()
-        .flatten()
-        .filter(|task| task.control.can_split_above(min_split_samples))
-        .max_by_key(|task| task.control.samples_remaining())
-      else {
-        break;
-      };
-      // Recreating `TaskControl` on worker assignment makes racing against natural task completion
-      // harmless.
-      slowest_task.control.request_split();
-      splits_in_flight += 1;
-    }
   }
 
   fn sync_viewport_space_size(&mut self, size: Size<u32>) {
@@ -353,21 +354,26 @@ impl RenderCoordinator {
     frame_state: &mut FrameState,
   ) -> Vec<WorkerAssignment> {
     frame_state.release_image();
+    let stage = self.config.passes.first_stage();
+    self.active_stage = stage;
     let viewport = self.viewport.as_mut().expect("render requires initialized viewport");
     let pose = viewport.cartesian_space().pose();
-    let image = viewport.acquire_writable_image();
-    image.clear_dirty_tiles();
-    let sub_images = partition_viewport(&image, self.config.thread_count());
+    let image = viewport.acquire_writable_image(!stage.includes_full_tile_coarse());
+    let partition_mode = if stage.starts_with_coarse_pass() {
+      PartitionMode::CoarseTileAligned
+    } else {
+      PartitionMode::CoarseAlignedWithPixelFallback
+    };
+    let sub_images = partition_viewport(&image, self.config.thread_count(), partition_mode);
     let mut assignments = Vec::with_capacity(sub_images.len());
-    let initial_pass =
-      u32::try_from(self.config.passes.first_pass()).expect("pass index fits in u32");
+    let initial_pass = u32::try_from(stage.first_pass()).expect("pass index fits in u32");
     let record_initial_splits = sub_images.len() > 1;
     let mut initial_splits =
       Vec::with_capacity(if record_initial_splits { sub_images.len() } else { 0 });
 
     for sub_image in sub_images {
       let bounds = sub_image.bounds();
-      let work = RenderWork::new(sub_image, self.config.strategy, self.config.passes);
+      let work = RenderWork::new(sub_image, self.config.strategy, stage);
       let assignment = self.assign_new_worker(work);
       if record_initial_splits {
         let worker_id = u32::try_from(assignment.worker_id).expect("worker_id fits in u32");
@@ -377,11 +383,80 @@ impl RenderCoordinator {
     }
 
     self.has_valid_render = true;
+    self.schedule_splits();
     frame_state.start_render(
-      RenderStart { image, acknowledged_seq, passes: self.config.passes, viewport_pose: pose },
+      RenderStart {
+        image,
+        acknowledged_seq,
+        passes: self.config.passes,
+        stage_passes: stage,
+        viewport_pose: pose,
+      },
       self.active_worker_entries(),
       initial_splits,
     );
+    assignments
+  }
+
+  fn schedule_splits(&self) {
+    let min_split_samples = PASSES[self.active_stage.last_pass()].samples_per_pixel();
+    let stage_reaches_unit_step = PASSES[self.active_stage.last_pass()].step == 1;
+    let mut splits_in_flight =
+      self.active_tasks.iter().flatten().filter(|task| task.control.has_pending_split()).count();
+
+    let target_threads =
+      usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
+    while self.active_count + splits_in_flight < target_threads {
+      let Some((task, eligibility)) = self
+        .active_tasks
+        .iter()
+        .flatten()
+        .filter_map(|task| {
+          let eligibility = task.control.split_eligibility(min_split_samples)?;
+          if eligibility == SplitEligibility::CoarseLocked
+            && (!stage_reaches_unit_step || task.bounds.size.area() <= 1)
+          {
+            return None;
+          }
+          Some((task, eligibility))
+        })
+        .max_by_key(|(task, eligibility)| (*eligibility, task.control.samples_remaining()))
+      else {
+        break;
+      };
+      // Recreating `TaskControl` on worker assignment makes racing against natural task completion
+      // harmless; `arm_split_when_fine` promotes a concurrent `enable_split` directly to split.
+      match eligibility {
+        SplitEligibility::Ready => task.control.request_split(),
+        SplitEligibility::CoarseLocked => task.control.arm_split_when_fine(),
+      }
+      splits_in_flight += 1;
+    }
+  }
+
+  fn launch_next_stage(
+    &mut self,
+    next_stage: PassMask,
+    frame_state: &mut FrameState,
+  ) -> Vec<WorkerAssignment> {
+    debug_assert!(
+      self.is_all_workers_available(),
+      "all workers must finish current stage before launching next stage"
+    );
+    self.active_stage = next_stage;
+    let image =
+      self.viewport.as_ref().expect("next stage requires initialized viewport").current_image();
+    let sub_images = partition_viewport(
+      &image,
+      self.config.thread_count(),
+      PartitionMode::CoarseAlignedWithPixelFallback,
+    );
+    let mut assignments = Vec::with_capacity(sub_images.len());
+    for sub_image in sub_images {
+      let work = RenderWork::new(sub_image, self.config.strategy, next_stage);
+      assignments.push(self.assign_new_worker(work));
+    }
+    frame_state.advance_stage(next_stage, self.active_worker_entries());
     assignments
   }
 
@@ -421,18 +496,18 @@ impl RenderCoordinator {
     let cartesian_space =
       self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space();
     let bounds = work.image().bounds();
-    let can_split = bounds.size.area() > 1;
+    let current_pass = work.current_pass();
+    let align = if PASSES[usize::from(current_pass)].step > 1 { DIRTY_TILE_SIZE } else { 1 };
+    let can_split = work.image().can_split(align);
     let control = Arc::new(TaskControl::new(
-      work.count_remaining_samples(self.config.passes),
-      work.current_pass(),
+      work.count_remaining_samples(self.active_stage),
+      current_pass,
       can_split,
     ));
-    let task = RenderTask {
-      config: self.config.clone(),
-      work,
-      cartesian_space,
-      control: Arc::clone(&control),
-    };
+    let mut task_config = self.config.clone();
+    task_config.passes = self.active_stage;
+    let task =
+      RenderTask { config: task_config, work, cartesian_space, control: Arc::clone(&control) };
     self.active_tasks[worker_id] = Some(ActiveTask { control, bounds, task_id });
     WorkerAssignment { worker_id, task }
   }
@@ -445,5 +520,8 @@ impl RenderCoordinator {
 }
 
 #[cfg(test)]
-#[path = "coordinator_test.rs"]
-mod tests;
+#[path = "coordinator_test/lifecycle_test.rs"]
+mod lifecycle_test;
+#[cfg(test)]
+#[path = "coordinator_test/trace_test.rs"]
+mod trace_test;

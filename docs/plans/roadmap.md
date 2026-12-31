@@ -69,6 +69,12 @@ integer `Phase N` merges all sub-phases into `1` `[x]` line under `## Completed 
       so bare `document`/`window` reads fail statically across untested branches as well as pure
       Node tests.
 
+- [ ] **Enforce `*_test.rs` suffix on Rust `tests/it/` submodules:** Narrow `is_rust_it_test_file`
+      in `tools/tarski/crates/tarski_core/src/topology/test_layout.rs` so only Cargo's required
+      `tests/it/main.rs` entrypoint is exempt (requiring `*_test.rs` or `testing/` for all sibling
+      `tests/it/` submodules) and rename `crates/fractal_engine/tests/it/deep_oracles.rs` to
+      `deep_oracles_test.rs`.
+
 ---
 
 ## Phase 4 — Rotational Camera, Rich Navigation, HUD/Status Bars, & Cost Stealing
@@ -139,19 +145,37 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `4 px`, adaptive `Text Shadow 0–100%` default `80%`, `Border 0–100%` default `20%`,
       translucent `--color-active-bg`), and `Overlay` tab reorganization (`Live Workers` ->
       `Motion & Events` -> `Style` with `By Thread` default and descriptive labels).
-- [ ] **Immediate 2-layer 2D reprojection, uniform progressive streaming, & 4K `FramePresenter`
-      optimization (`4d`):** Replace the coarse-pass publication hold (`starts_with_coarse_pass()`
-      in `FrameCursor::poll`) with a two-layer `FramePresenter` (`#committed` + `committedPose`
+- [x] **Two-tier `1/4096..1x` & `4x..4096x` scheduling, `FrameWakeLatch`, per-tile `tile_step`
+      subsampling, & direct `FramePresenter` (`4d-1`):** Replaced active poll timers with an
+      edge-triggered `SeqCst` Dekker `FrameWakeLatch` across `fractal_server` and `fractal_wasm`;
+      added pure 2D horizontal+vertical same-step `DirtyRectMerger`, per-`64x64`-tile `AtomicU8`
+      `tile_steps` (`<= 7` monotonic `fetch_min` updates per tile across power-of-two `1..=64`, zero
+      per-pixel atomics), zero-clear `reset_tile_metadata()` when `1/4096` overwrites every tile
+      (falling back to `SafeImage::clear()` otherwise) paired with `mark_written_dirty()` reconnect
+      safety; split scheduling into a barrier-free `1/4096..1x` base stage and a `4x..4096x` AA
+      stage on a single `SafeImage` with `64 px`-aligned coarse partitions/splits, single-byte
+      `TaskControl` deferred `SplitWhenFine -> INTERRUPT_SPLIT` handoff on entering `step == 1`,
+      unified Tier-1/Tier-2 split overlays, final-stage-only completions, and 2-stage cooperative
+      `YieldBudget` slices; packed the 3-bit geometric `log2(step)` code (`0..=6`, code `7`
+      reserved) into tile header word 2 (`TILE_STEP_SHIFT = 29`, `TILE_WIDTH_MASK`) with zero
+      wire/ABI growth and streaming `append_rect_strided_le_bytes`; deleted `FramePresenter`'s
+      full-res CPU `#imageData` shadow buffer in favor of unified direct `<= 960 KiB` strip and
+      lazily allocated `<= 480 KiB` coarse scratch blits (`0.0 px` edge alignment, zero-staging
+      deferred zero-black resizes); and coalesced WebSocket `WORKER_RENDER_STATUS` updates onto
+      `rAF` in `FractalClientSession`.
+- [ ] **Add `1/1024` (`step = 32`) progressive pass (`4d-1b`):** Insert `step = 32` (`1/1024`) into
+      `PASSES` (`PASS_COUNT = 13`, `BASE_STAGE_PASS_COUNT = 7`, `DEFAULT_PASS_COUNT = 10`, reusing
+      `log2(32) = 5` in the existing 3-bit tile header), bump `PASS_PROGRESS_WORDS` (`3 -> 4`,
+      zero-padded trailing bytes), `FRAME_HEADER_WORDS` (`23 -> 24`), and `FRAME_SLOT_HEADER_WORDS`
+      (`28 -> 29`), add the 13th color stop in `overlay/palette.ts`, and sync `PASS_SPECS`, golden
+      binary frames, and Rust/TS tests cleanly ahead of `4d-2`.
+- [ ] **Immediate 2-layer 2D reprojection, partial-frame streaming, & single-`rAF` worker gesture
+      coalescing (`4d-2`):** Replace the remaining `starts_with_coarse_pass()` initial-pass hold in
+      `FrameCursor::poll` with a two-layer `FramePresenter` (`#committed` + `committedPose`
       affine-reprojected to `#targetPose` at 120–240 Hz underneath an `alpha = 0` `#progressive`
-      surface receiving opaque newly computed tiles, promoted on full-pass coverage) paired with
-      parallel `alpha = 0` `SafeImage` strip clearing on new renders (eliminating stale-pose
-      `FloodFill` interior bleed and drag-cancellation livelock even when `1/4096`–`1/64` are
-      disabled) and pass/tile `frame_notify` wake-ups (eliminating `8 ms` `ACTIVE_PROGRESS_INTERVAL`
-      slack); profile 4K and mobile Native-DPI rendering/streaming end-to-end and land server
-      `encode_frame_into` buffer reuse, `#blitTile` zero-subarray cleanup, profile-led
-      resolution-matched coarse-pass rendering (`64x64..2x2`), and empirical `putImageData` /
-      `drawImage` optimizations while profiling fast-pan `strong_count > 1` contention before adding
-      any bounded 2-slot `SafeImage` pool.
+      surface receiving direct strip/coarse-scratch blits and promoted on full-pass coverage), wire
+      single-`rAF` worker gesture coalescing, and verify drag reprojection and `alpha = 0` seam
+      freedom end-to-end in headless browser E2E tests.
 - [x] **Deterministic headless browser E2E smoke suite (`4e`):** Added a Tier-2 `playwright-core`
       (root `devDependencies` only, zero `S1` deps) + `node --test` headless browser smoke suite
       under `fractal-explorer-ui/tests/e2e_browser/` (`ui-e2e` `S2` target, isolated
@@ -169,10 +193,12 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `cache-warm.yaml`).
 - [ ] **Palette ergonomics, `1x` interior mask reuse, & `u64` summed-area cost-aware work stealing
       (`4f`):**
-  - Add gradient-bar stop selection/reordering and cyclic phase offset/animation (enforcing
-    `prefers-reduced-motion` and a `<= 3 Hz` photosensitive flash-rate cap), reuse `1x` interior
-    masks to skip interior allocation/traversal on `4x`–`4096x`, and guide `Renderer` work stealing
-    and ETA (upgrading `4c-2`'s multi-tier status bar overall `%` from sample-weighted to
+  - Add gradient-bar stop selection/reordering, cyclic phase offset/animation (enforcing
+    `prefers-reduced-motion` and a `<= 3 Hz` photosensitive flash-rate cap), and a client-only
+    `"Progress Bar"` toggle under `General -> Display` (hiding `.status-bar-meter` only while
+    preserving `.status-bar-alerts` and ARIA live announcements), reuse `1x` interior masks to skip
+    interior allocation/traversal on `4x`–`4096x`, and guide `Renderer` work stealing and ETA
+    (upgrading `4c-2`'s multi-tier status bar overall `%` from sample-weighted to
     iteration-cost-weighted) with a **`u64` summed-area table** (`128 x 64 = 64 KiB`, immune to
     `u32` overflow past `262k` iterations) tracking actual executed loop steps (excluding 0-step
     cardioid/bulb shortcuts) plus parent-to-child exponentially weighted moving-average rate

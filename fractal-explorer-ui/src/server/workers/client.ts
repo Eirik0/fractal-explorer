@@ -79,6 +79,7 @@ export class FractalClientSession {
   #lastViewportSize: ViewportDimensions | undefined = undefined;
   #retryTimer: number | undefined = undefined;
   #rafScheduled = false;
+  #renderActive = false;
   #lastSubmittedSeq = 0;
   #visible = true;
   #superseded = false;
@@ -148,6 +149,7 @@ export class FractalClientSession {
     });
     this.#lastViewportSize = undefined;
     this.#statusTracker.reset();
+    this.#renderActive = false;
     this.#lastSubmittedSeq = 0;
     this.#superseded = false;
     this.#retryAttempt = 0;
@@ -235,7 +237,7 @@ export class FractalClientSession {
     this.#pendingAckSocket = socket;
     if (this.#presenter.applyFrame(frame)) {
       this.#statusTracker.recordHeader(frame);
-      this.#syncRenderStatus(!isFrameSettled(frame, this.#lastSubmittedSeq));
+      this.#renderActive = !isFrameSettled(frame, this.#lastSubmittedSeq);
     }
     this.#ensureRaf();
   }
@@ -268,7 +270,8 @@ export class FractalClientSession {
     }
     assert(this.#presenter, "handleSocketClose called before initialization");
     this.#teardownSocket();
-    this.#syncRenderStatus(false);
+    this.#renderActive = false;
+    this.#syncRenderStatus();
     this.#presenter.clearOverlay();
     this.#ensureRaf();
 
@@ -327,7 +330,9 @@ export class FractalClientSession {
 
   #onAnimationFrame(now: number): void {
     this.#rafScheduled = false;
-    if (this.#presenter?.paint(now)) {
+    const keepAnimating = this.#presenter?.paint(now) ?? false;
+    this.#syncRenderStatus();
+    if (keepAnimating) {
       this.#ensureRaf();
     }
   }
@@ -352,13 +357,14 @@ export class FractalClientSession {
     const socket = this.#socket;
     if (socket?.readyState === WebSocket.OPEN) {
       this.#lastSubmittedSeq = envelope.seq;
-      this.#syncRenderStatus(true);
+      this.#renderActive = true;
+      this.#syncRenderStatus();
       socket.send(JSON.stringify(envelope));
     }
   }
 
-  #syncRenderStatus(active: boolean): void {
-    const next = this.#statusTracker.nextUpdate(active, this.#lastSubmittedSeq);
+  #syncRenderStatus(): void {
+    const next = this.#statusTracker.nextUpdate(this.#renderActive, this.#lastSubmittedSeq);
     if (next) {
       this.#deps.postMessage(next);
     }
