@@ -29,9 +29,10 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `pass_progress`/`passProgress`, `viewport_pose`/`centerX`/`centerY`/`scaleInv`/`rotation`,
   `TransformView` (`pan?`/`anchored?`)/ `SetView`, `max_iterations`/`maxIterations`,
   `pass_mask`/`passMask`, `render_id`/`renderId`, `workers`, `splits`, `completed`, `tiles`,
-  `presets`, `PresetDescriptor`/`PresetView`, `FRAME_HEADER_WORDS` (`23`),
-  `FRAME_PASS_PROGRESS_OFFSET_WORDS` (`20`), `PASS_PROGRESS_WORDS` (`3`), `FRAME_SLOT_HEADER_WORDS`
-  (`28`), `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`/`TILE_STEP_SHIFT`/
+  `presets`, `PresetDescriptor`/`PresetView`, `FRAME_HEADER_WORDS` (`24`),
+  `FRAME_PASS_PROGRESS_OFFSET_WORDS` (`20`), `PASS_PROGRESS_WORDS` (`4`, zero-padded trailing 3
+  bytes verified at compile time in Rust and fail-fast asserted in TS), `FRAME_SLOT_HEADER_WORDS`
+  (`29`), `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`/`TILE_STEP_SHIFT`/
   `TILE_WIDTH_MASK`, `WORKER_RENDER_STATUS` (`4`), and `PASS_SPECS` Rust `PASSES` parity) across
   `wire.rs`, `presets.rs`, `frame_codec.rs`, `crates/fractal_wasm/src/abi.rs`, `render/config.rs`,
   `*_api.ts`, `worker_transport.ts`,
@@ -57,7 +58,7 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `SplitWhenFine -> INTERRUPT_SPLIT` handoff on entering `step == 1`, `RenderWork::split`,
   `YieldBudget` / `StepOutcome::Yield`, `RenderPass::samples_remaining`,
   `fractal_state/src/frame_codec.rs` (`encode_frame_header_words`, `pack_tile_width_step`) <->
-  `core_worker/{frame_decoder,frame_presenter}.ts` 92-byte rotational pose + 12-pass progress
+  `core_worker/{frame_decoder,frame_presenter}.ts` 96-byte rotational pose + 13-pass progress
   header, `64x64` same-step 2D-merged `DirtyTile` word strides, `FrameCursor::poll_with_wake` +
   edge-triggered `SeqCst` Dekker `FrameWakeLatch` + single-pass `Acquire`/`Release`
   `samples_remaining`-before-`current_pass` snapshot hoisted behind the coarse-pass gate with
@@ -79,7 +80,7 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   compute-worker spawning (`WEB_SPAWN_COMPUTE_WORKERS`) in `src/web/`, dual-host `fractal_wasm`
   shared-memory `WasmCommandRing`, `SharedFrameSlot` (`READY -> READING -> EMPTY`, shared
   `decodeFrameHeader`, uncapped growable `Vec<AtomicU32>` telemetry slices via
-  `FRAME_SLOT_HEADER_WORDS = 28` dynamic linear-memory byte offsets,
+  `FRAME_SLOT_HEADER_WORDS = 29` dynamic linear-memory byte offsets,
   `FramePresenter.applyStridedFrame` direct `<= 960 KiB` strip and lazily allocated `<= 480 KiB`
   coarse-scratch blits (`#blitNativeSource`/`#blitCoarseSource`, zero full-res CPU `ImageData`
   shadow buffer and zero detached resize staging copies, `0.0 px` edge-aligned nearest-neighbor
@@ -163,20 +164,21 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `Fractal` (two-section `#fractal-settings` + `#fractal-parameters` hidden on Mandelbrot, centered
   `Mandelbrot c-map` title), `Render` (using `MAX_ITERATIONS = 10_000_000`, a decoupled `1,000`
   log-slider floor while preserving wire/input `MIN_ITERATIONS = 1`, and a native
-  `<fieldset>`/`<legend>` `Sampling:` group), `Overlay` (`Live Workers` -> `Motion & Events` ->
-  `Style`, defaulting `Color Mode` to `By Thread`), and `Colors` (`role="group"` swatch list with
-  `aria-pressed` states) tabs layout-stable with `settings/tabs_dom.ts` (`aria-controls`-driven
-  WAI-ARIA `tablist`/`tab`/`tabpanel` roving `tabindex`, `ArrowLeft`/`ArrowRight`/`Home`/`End`
-  navigation, pinned horizontally scrollable `.tabs-header`, and scroll-isolated `.tab-content`
-  owning per-tab `saveActiveScroll`/`restoreActiveScroll`) when adding/removing palette stops or
-  switching Mandelbrot/Julia parameters (routing fractal switches through
-  `ExplorerCommands.setFractalKind` so `CLIENT_FRACTAL_SETTINGS` precedes `CLIENT_RESET_VIEW` while
-  live `cx`/`cy` updates preserve the Julia camera pose; keeping zero TS escape-time math by backing
-  `settings/julia_map/` with a static Rust-rendered RGB `Palette::default()` `mandelbrot_map.png`
-  loaded via `toSafeUrl()` + `setAttribute("src", ...)`, CSS `--reticle-*` crosshair, rAF-coalesced
-  `<= 1` `store.setJuliaParams` per frame, 1-axis `Arrow`/`Shift+Arrow` fine nudging, and compact
-  decimal `cx`/`cy` inputs in `settings/coordinate_input_dom.ts` with zero 1D range sliders),
-  keeping client-only theme/overlay toggles out of `fractal_state` wire messages and isolating
+  `<fieldset>`/`<legend>` `Sampling:` group laid out as a Sampling-scoped 3-column `6–1–6` grid with
+  centered full-row `1x`), `Overlay` (`Live Workers` -> `Motion & Events` -> `Style`, defaulting
+  `Color Mode` to `By Thread`), and `Colors` (`role="group"` swatch list with `aria-pressed` states)
+  tabs layout-stable with `settings/tabs_dom.ts` (`aria-controls`-driven WAI-ARIA
+  `tablist`/`tab`/`tabpanel` roving `tabindex`, `ArrowLeft`/`ArrowRight`/`Home`/`End` navigation,
+  pinned horizontally scrollable `.tabs-header`, and scroll-isolated `.tab-content` owning per-tab
+  `saveActiveScroll`/`restoreActiveScroll`) when adding/removing palette stops or switching
+  Mandelbrot/Julia parameters (routing fractal switches through `ExplorerCommands.setFractalKind` so
+  `CLIENT_FRACTAL_SETTINGS` precedes `CLIENT_RESET_VIEW` while live `cx`/`cy` updates preserve the
+  Julia camera pose; keeping zero TS escape-time math by backing `settings/julia_map/` with a static
+  Rust-rendered RGB `Palette::default()` `mandelbrot_map.png` loaded via `toSafeUrl()` +
+  `setAttribute("src", ...)`, CSS `--reticle-*` crosshair, rAF-coalesced `<= 1`
+  `store.setJuliaParams` per frame, 1-axis `Arrow`/`Shift+Arrow` fine nudging, and compact decimal
+  `cx`/`cy` inputs in `settings/coordinate_input_dom.ts` with zero 1D range sliders), keeping
+  client-only theme/overlay toggles out of `fractal_state` wire messages and isolating
   `fractal-explorer-ui/src/core_worker/`, `fractal-explorer-ui/src/server/workers/**`, and
   `fractal-explorer-ui/src/web/{runtime/**,workers/**}` from DOM globals while keeping
   `prefers-reduced-motion` `fadeDurationMs: 0` overlay defaults, live contextual reconnect notices

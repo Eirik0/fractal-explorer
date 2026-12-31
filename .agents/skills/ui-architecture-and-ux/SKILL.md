@@ -136,7 +136,8 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   1D range sliders, no Apply button).
 - **Render** (`core_dom/settings/render.ts`): server-owned Render Strategy, Max Iterations
   (`1`–`10M` numeric input paired with a `1,000`–`10M` logarithmic slider via `sliderMin: 1_000`),
-  Threads (with dynamic `maxThreads` bounds), and 12-pass Sampling ladder (`4x3` checkbox grid
+  Threads (with dynamic `maxThreads` bounds), and 13-pass Sampling ladder (Sampling-scoped 3-column
+  `6–1–6` checkbox grid with centered full-row `1x` driven by `NATIVE_RESOLUTION_PASS_INDEX`,
   wrapped in a semantic `<fieldset class="setting-fieldset">`/`<legend>`).
 - **Overlay** (`core_dom/settings/overlay.ts`): client-only three-group self-discovery layout in
   `index.html`—**Live Workers** (`#overlay-live-settings`: `Worker Cursors`, `Active Regions`),
@@ -173,13 +174,13 @@ Keep client-only preferences strictly off the WebSocket wire protocol and server
   (`--mobile-sheet-height`) bottom peek-sheet on `<= 640px` viewports while lifting bottom-center
   `.status-bar` just above the sheet under `body.hud-panel-open` as a slim `18px` auto-hiding
   progress strip (preserving stacked notices and toasts), keep multi-toggle grids balanced (e.g.,
-  `4x3` sampling checkboxes and `3`-column Diagnostics pass grid), centralize stacking layers and
-  glass tokens (`--color-bg-opacity: 50%`, `--panel-blur: 4px`, `--panel-text-shadow-opacity: 80%`,
-  `--panel-border-opacity: 20%`, `--color-border`, translucent `--color-active-bg`, adaptive
-  `--panel-text-shadow`, `--z-overlay`, `--z-marquee`, `--z-status`, `--z-hud` with
-  `isolation: isolate` on `body`; use `hud` naming consistently with zero `chrome` identifiers) on
-  `:root`, and place rules in their owning partial under `src/core_dom/styles/` following Recess
-  property order (`css-property-order`) without `!important`.
+  `3`-column `6–1–6` sampling checkboxes and `3`-column Diagnostics pass grid), centralize stacking
+  layers and glass tokens (`--color-bg-opacity: 50%`, `--panel-blur: 4px`,
+  `--panel-text-shadow-opacity: 80%`, `--panel-border-opacity: 20%`, `--color-border`, translucent
+  `--color-active-bg`, adaptive `--panel-text-shadow`, `--z-overlay`, `--z-marquee`, `--z-status`,
+  `--z-hud` with `isolation: isolate` on `body`; use `hud` naming consistently with zero `chrome`
+  identifiers) on `:root`, and place rules in their owning partial under `src/core_dom/styles/`
+  following Recess property order (`css-property-order`) without `!important`.
 
 ## Unidirectional State, DOM Builders, `#private` Classes, & Teardown
 
