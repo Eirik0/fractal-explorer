@@ -3,6 +3,7 @@ use std::num::NonZeroU32;
 
 use fractal_core::{Point, ViewportPose};
 
+use super::super::testing::pass_masks::{pass_mask, union_masks};
 use super::*;
 use crate::fractals::{Fractal, Julia};
 use crate::render::task::SplitWork;
@@ -115,7 +116,8 @@ fn schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
 #[test]
 fn schedule_splits_arms_coarse_stragglers_after_ready_tasks_and_skips_indivisible_cases() {
   let mut coordinator = test_coordinator(4, 3);
-  let ready_small = Arc::new(TaskControl::new(200, 5, true));
+  let pass_1x_index = u8::try_from(pass_mask(1, 1).first_pass()).unwrap();
+  let ready_small = Arc::new(TaskControl::new(200, pass_1x_index, true));
   let coarse_big = Arc::new(TaskControl::new(10_000, 0, false));
   insert_active_task(&mut coordinator, 0, Arc::clone(&ready_small));
   insert_active_task(&mut coordinator, 1, Arc::clone(&coarse_big));
@@ -128,8 +130,11 @@ fn schedule_splits_arms_coarse_stragglers_after_ready_tasks_and_skips_indivisibl
   // tasks are skipped.
   let mut coord = test_coordinator(4, 4);
   let single_pixel = Arc::new(TaskControl::new(10_000, 0, false));
-  let final_pixel =
-    Arc::new(TaskControl::new(PASSES[coord.active_stage.last_pass()].samples_per_pixel(), 5, true));
+  let final_pixel = Arc::new(TaskControl::new(
+    PASSES[coord.active_stage.last_pass()].samples_per_pixel(),
+    pass_1x_index,
+    true,
+  ));
   let coarse_small = Arc::new(TaskControl::new(500, 0, false));
   insert_active_task_with_size(&mut coord, 0, Size::new(1, 1), Arc::clone(&single_pixel));
   insert_active_task(&mut coord, 1, Arc::clone(&final_pixel));
@@ -257,7 +262,7 @@ fn single_tile_coarse_start_arms_deferred_split_skips_clear_and_fine_start_clear
   );
   drop(reused);
   let mut fine_config = coord.config.clone();
-  fine_config.passes = PassMask::try_new(1 << 5).unwrap();
+  fine_config.passes = pass_mask(1, 1);
   let fine =
     exec_command(&mut coord, &mut frame_state, 3, RenderCommand::SetConfig { config: fine_config });
   assert_eq!(fine.len(), 2);
@@ -303,7 +308,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
   let stage2_update = cursor.poll(&mut frame_state, size).expect("tier 2 transition frame");
   assert_eq!(stage2_update.splits, []);
   assert_eq!(stage2_update.completed, []);
-  assert_eq!(stage2_update.completed_passes, (1 << 6) - 1);
+  assert_eq!(stage2_update.completed_passes, u32::from(PassMask::DEFAULT.first_stage().bits()));
   for assignment in stage2_assignments {
     let follow_up =
       coordinator.complete_worker(assignment.worker_id, RenderResult::Complete, &mut frame_state);
@@ -531,7 +536,9 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
 fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() {
   let mut coordinator = test_coordinator(4, 4);
   coordinator.config.max_iterations = 16;
-  coordinator.config.passes = PassMask::try_new((1 << 5) | (1 << 6)).unwrap();
+  let pass_1x = pass_mask(1, 1);
+  let pass_4x = pass_mask(1, 2);
+  coordinator.config.passes = union_masks(pass_1x, pass_4x);
   coordinator.active_stage = coordinator.config.passes.first_stage();
   let size = Size::new(10, 10);
   let mut viewport = ViewportState::new_space_only(size, Fractal::Mandelbrot.default_view());
@@ -542,7 +549,7 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
 
   let worker_id = 0;
   let initial_task_id = coordinator.allocate_task_id();
-  let control = Arc::new(TaskControl::new(100, 5, true));
+  let control = Arc::new(TaskControl::new(100, u8::try_from(pass_1x.first_pass()).unwrap(), true));
   coordinator.active_count = 1;
   coordinator.active_tasks[worker_id] = Some(ActiveTask {
     control: Arc::clone(&control),

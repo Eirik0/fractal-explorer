@@ -10,10 +10,10 @@ import {
 import { resolveOverlayStyle } from "./palette.ts";
 
 void describe("overlay/palette", () => {
-  void it("resolves monochrome, distinct golden-angle thread colors, and all 12 pass colors", () => {
+  void it("resolves monochrome, distinct golden-angle thread colors, and all 13 pass colors", () => {
     const packed0 = (0 << 16) | 0;
-    const packed1 = (5 << 16) | 1;
-    const packedHighWorker = (11 << 16) | 96;
+    const packed1 = (6 << 16) | 1;
+    const packedHighWorker = (12 << 16) | 96;
 
     assert.equal(resolveOverlayStyle(packed0, OVERLAY_COLOR_MONOCHROME), "rgb(255 255 255)");
     assert.equal(resolveOverlayStyle(packed1, OVERLAY_COLOR_MONOCHROME), "rgb(255 255 255)");

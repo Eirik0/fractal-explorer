@@ -174,7 +174,7 @@ async fn websocket_enforces_frame_ack_back_pressure() {
   let fast_render = encode_masked_client_frame(
     true,
     1,
-    br#"{"seq":1,"command":{"type":"4","maxIterations":32,"strategy":"0","passMask":32}}"#,
+    br#"{"seq":1,"command":{"type":"4","maxIterations":32,"strategy":"0","passMask":64}}"#,
   );
   stream.write_all(&fast_render).await.unwrap();
 
@@ -248,7 +248,7 @@ async fn websocket_session_handoff_evicts_back_pressured_client_and_resets_seque
   let fast_render = encode_masked_client_frame(
     true,
     1,
-    br#"{"seq":1,"command":{"type":"4","maxIterations":32,"strategy":"0","passMask":32}}"#,
+    br#"{"seq":1,"command":{"type":"4","maxIterations":32,"strategy":"0","passMask":64}}"#,
   );
   stream.write_all(&fast_render).await.unwrap();
   let resize = encode_masked_client_frame(
@@ -653,7 +653,7 @@ async fn websocket_keeps_wake_latch_armed_for_mid_pass_streaming() {
   let settings = encode_masked_client_frame(
     true,
     1,
-    br#"{"seq":2,"command":{"type":"4","maxIterations":30000,"strategy":"0","passMask":32}}"#,
+    br#"{"seq":2,"command":{"type":"4","maxIterations":30000,"strategy":"0","passMask":64}}"#,
   );
   let resize = encode_masked_client_frame(
     true,

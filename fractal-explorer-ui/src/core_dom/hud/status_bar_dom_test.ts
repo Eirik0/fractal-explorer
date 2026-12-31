@@ -230,15 +230,15 @@ void describe("status_bar_dom", () => {
       assert.equal(notice.classList.has("hidden"), true);
       assert.equal(liveRegion.textContent, "");
 
-      const enabledPasses = (1 << 4) | (1 << 5) | (1 << 6);
+      const enabledPasses = (1 << 5) | (1 << 6) | (1 << 7);
       bar.setRenderStatus(
         formatRenderProgress({
           phase: "progress",
           active: true,
-          passIndex: 5,
-          completedPasses: 1 << 4,
+          passIndex: 6,
+          completedPasses: 1 << 5,
           enabledPasses,
-          passProgress: [0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
+          passProgress: [0, 0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
         }),
       );
       assert.equal(liveRegion.textContent, "");
@@ -263,17 +263,17 @@ void describe("status_bar_dom", () => {
         ["4", "70", "144"],
       );
 
-      // Advancing only pass 5 writes --tier-progress only to tier 1 and skips unchanged ARIA attrs.
+      // Advancing only pass 6 writes --tier-progress only to tier 1 and skips unchanged ARIA attrs.
       const beforeTierWrites = tiers.map(tier => tier.setPropertyCalls);
       const beforeMeterAttributes = meter.setAttributeCalls;
       bar.setRenderStatus(
         formatRenderProgress({
           phase: "progress",
           active: true,
-          passIndex: 5,
-          completedPasses: 1 << 4,
+          passIndex: 6,
+          completedPasses: 1 << 5,
           enabledPasses,
-          passProgress: [0, 0, 0, 0, 255, 130, 0, 0, 0, 0, 0, 0],
+          passProgress: [0, 0, 0, 0, 0, 255, 130, 0, 0, 0, 0, 0, 0],
         }),
       );
       assert.deepEqual(
@@ -314,17 +314,17 @@ void describe("status_bar_dom", () => {
       const liveRegion = requireNode(root, ".sr-only");
       const meter = requireNode(root, ".status-bar-meter");
       const percent = requireNode(root, ".status-bar-percent");
-      const enabledPasses = (1 << 4) | (1 << 5) | (1 << 6);
+      const enabledPasses = (1 << 5) | (1 << 6) | (1 << 7);
 
       // Active render shows immediately with no auto-hide timer armed.
       bar.setRenderStatus(
         formatRenderProgress({
           phase: "progress",
           active: true,
-          passIndex: 5,
-          completedPasses: 1 << 4,
+          passIndex: 6,
+          completedPasses: 1 << 5,
           enabledPasses,
-          passProgress: [0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
+          passProgress: [0, 0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
         }),
       );
       assert.equal(timers.length, 0);
@@ -335,10 +335,10 @@ void describe("status_bar_dom", () => {
         formatRenderProgress({
           phase: "progress",
           active: false,
-          passIndex: 5,
-          completedPasses: 1 << 4,
+          passIndex: 6,
+          completedPasses: 1 << 5,
           enabledPasses,
-          passProgress: [0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
+          passProgress: [0, 0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
         }),
       );
       assert.equal(timers.length, 0);
@@ -350,19 +350,19 @@ void describe("status_bar_dom", () => {
         formatRenderProgress({
           phase: "progress",
           active: true,
-          passIndex: 6,
-          completedPasses: (1 << 4) | (1 << 5),
+          passIndex: 7,
+          completedPasses: (1 << 5) | (1 << 6),
           enabledPasses,
-          passProgress: [0, 0, 0, 0, 255, 255, 128, 0, 0, 0, 0, 0],
+          passProgress: [0, 0, 0, 0, 0, 255, 255, 128, 0, 0, 0, 0, 0],
         }),
       );
       const settledStatus = formatRenderProgress({
         phase: "progress",
         active: false,
-        passIndex: 6,
+        passIndex: 7,
         completedPasses: enabledPasses,
         enabledPasses,
-        passProgress: [0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0],
+        passProgress: [0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0],
       });
       bar.setRenderStatus(settledStatus);
       assert.equal(liveRegion.textContent, "Ready at 4x");

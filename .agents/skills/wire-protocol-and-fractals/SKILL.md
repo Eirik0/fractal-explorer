@@ -142,7 +142,7 @@ frame words stay aligned.
      zero-staging `FramePresenter.applyStridedFrame` dirty-tile blits
      (`FRAME_SLOT_READY -> FRAME_SLOT_READING -> FRAME_SLOT_EMPTY`, reusing `decodeFrameHeader` from
      `core_worker/frame_decoder.ts`) paired with uncapped reusable `Vec<AtomicU32>` telemetry slices
-     exposed via `FRAME_SLOT_HEADER_WORDS` (`28`) dynamic byte offsets
+     exposed via `FRAME_SLOT_HEADER_WORDS` (`29`) dynamic byte offsets
      (`FRAME_SLOT_{WORKERS,SPLITS,COMPLETED}_BYTE_OFFSET_WORD`), and Vite-emitted root `./sw.js`
      (`src/web/workers/sw.ts`).
 
@@ -150,27 +150,28 @@ frame words stay aligned.
 
 1. **Server packing, dirty tiles, & word-stride constants (`crates/fractal_core/src/safe_image.rs`,
    `crates/fractal_state/src/frame_codec.rs`, & `crates/fractal_engine/src/render/frame.rs`):**
-   - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`23`),
+   - Keep `DIRTY_TILE_SIZE` (`64`) in `fractal_core::safe_image` and `FRAME_HEADER_WORDS` (`24`),
      `FRAME_POSE_OFFSET_WORDS` (`12`, 8-byte-aligned byte offset `48`),
-     `FRAME_PASS_PROGRESS_OFFSET_WORDS` (`20`, byte offset `80`), `PASS_PROGRESS_WORDS` (`3`),
+     `FRAME_PASS_PROGRESS_OFFSET_WORDS` (`20`, byte offset `80`), `PASS_PROGRESS_WORDS` (`4`),
      `ACTIVE_WORKER_WORDS` (`8`), `OVERLAY_RECT_WORDS` (`5`), `NO_CURSOR_COORD` (`4_294_967_295`),
      `TILE_HEADER_WORDS` (`4`), `TILE_STEP_SHIFT` (`29`), `TILE_WIDTH_MASK` (`536_870_911`), and
      `FRAME_ACK_WORDS` (`1`) as `pub const` in `fractal_state::frame_codec` (emitted to
      `src/core_worker/frame_api.ts`), packing `(pass_index << 16) | worker_id` via
      `pack_worker_pass`, `(step_code << 29) | width` via `pack_tile_width_step` (geometric
-     `log2(step)` code `0..=6` -> `1..=64`, code `7` reserved), and the shared 23-word header via
+     `log2(step)` code `0..=6` -> `1..=64`, code `7` reserved), and the shared 24-word header via
      `encode_frame_header_words` across both `encode_frame` and `SharedFrameSlot::publish`.
-   - Pack the 92-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
+   - Pack the 96-byte little-endian header (`frame_seq`, `render_id`, `acknowledged_seq`,
      `pass_index`, `completed_passes`, `enabled_passes`, `width`, `height`, `worker_count`,
      `split_count`, `completed_count`, `tile_count` followed by `f64[4]`
-     `[center_x, center_y, scale_inv, rotation]` and `u32[3]` packed 12-pass sample-coverage bytes
-     computed off the pixel hot path in single-pass `FrameCursor::poll` hoisted behind the
-     coarse-pass gate across two-tier `1/4096..1x` and `4x..4096x` stages), variable uncapped
-     overlay telemetry (`...workers`, `...splits`, `...completed`), and 2D-merged same-step `64x64`
-     `DirtyTile`s (`[x, y, packed_width_step, height]` + `ceil(w/step) * ceil(h/step)` row-major
-     RGBA `u32` words whose `<= 1 KiB` bitmask and `~2 KiB` `AtomicU8` `tile_steps` are drained
-     under `Mutex<SharedFrameState>` via `FrameCursor::poll_with_wake` + `FrameWakeLatch` and whose
-     pixels are streamed lock-free outside the mutex in a single pass via
+     `[center_x, center_y, scale_inv, rotation]` and `u32[4]` packed 13-pass sample-coverage bytes
+     with the 3 trailing unused padding bytes in word 3 guaranteed zero at compile time, computed
+     off the pixel hot path in single-pass `FrameCursor::poll` hoisted behind the coarse-pass gate
+     across two-tier `1/4096..1x` and `4x..4096x` stages), variable uncapped overlay telemetry
+     (`...workers`, `...splits`, `...completed`), and 2D-merged same-step `64x64` `DirtyTile`s
+     (`[x, y, packed_width_step, height]` + `ceil(w/step) * ceil(h/step)` row-major RGBA `u32` words
+     whose `<= 1 KiB` bitmask and `~2 KiB` `AtomicU8` `tile_steps` are drained under
+     `Mutex<SharedFrameState>` via `FrameCursor::poll_with_wake` + `FrameWakeLatch` and whose pixels
+     are streamed lock-free outside the mutex in a single pass via
      `SafeImage::append_rect_strided_le_bytes`) using `encode_frame`, paired with 4-byte binary
      `FrameAck` (`encode_frame_ack` / `decode_frame_ack`).
    - Update `crates/fractal_state/src/binary-frames.golden.json` and unit tests in
@@ -179,11 +180,11 @@ frame words stay aligned.
 2. **Client unpacking & `rAF` dirty-rect presentation
    (`fractal-explorer-ui/src/core_worker/{frame_decoder,frame_presenter}.ts`):**
    - Import word-stride and tile-step constants from `./frame_api.ts` and preserve fail-fast
-     `assert(...)` layout, valid geometric `log2(step)` code (`0..=6`, rejecting `7`), and
-     tile-bounds invariants in shared `decodeFrameHeader`, `decodeFrame`, `unpackTileWidth`, and
-     `unpackTileStep` (`workers`, `splits`, and `completed` reuse `EMPTY_WORDS` when count is `0`
-     and copy via `.slice(...)` when non-empty; each dirty tile's `pixels` uses zero-copy
-     `.subarray(...)`), paired with `encodeFrameAck(frameSeq)`.
+     `assert(...)` layout, zero trailing `passProgress` padding bytes, valid geometric `log2(step)`
+     code (`0..=6`, rejecting `7`), and tile-bounds invariants in shared `decodeFrameHeader`,
+     `decodeFrame`, `unpackTileWidth`, and `unpackTileStep` (`workers`, `splits`, and `completed`
+     reuse `EMPTY_WORDS` when count is `0` and copy via `.slice(...)` when non-empty; each dirty
+     tile's `pixels` uses zero-copy `.subarray(...)`), paired with `encodeFrameAck(frameSeq)`.
    - Keep `FramePresenter` (`src/core_worker/frame_presenter.ts`) as a direct single-surface
      presenter (`BYTES_PER_GOVERNED_PIXEL = 32`, zero full-resolution CPU `ImageData` shadow buffer)
      unifying native and coarse tile uploads across `#blitNativeSource` (`<= 64`-row strips,

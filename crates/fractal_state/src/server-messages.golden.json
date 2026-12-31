@@ -5,7 +5,7 @@
     "fractal": { "fractal": "1" },
     "maxIterations": 100000,
     "strategy": "1",
-    "passMask": 511,
+    "passMask": 1023,
     "palette": [{ "r": 0, "g": 7, "b": 100, "steps": 32 }],
     "presets": [
       {

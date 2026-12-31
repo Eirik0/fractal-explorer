@@ -113,7 +113,7 @@ void describe("Emitted protocol_api golden wire contract", () => {
         fractal: { fractal: FRACTAL_MANDELBROT },
         maxIterations: 100_000,
         strategy: RENDER_STRATEGY_FLOOD_FILL_BREADTH_FIRST,
-        passMask: 511,
+        passMask: 1023,
         palette: [{ r: 0, g: 7, b: 100, steps: 32 }],
         presets: [
           {

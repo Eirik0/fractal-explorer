@@ -32,7 +32,7 @@ void describe("render_status pure formatting", () => {
       height: 1_000,
     };
     const formattedStatus = formatRenderStatus({
-      progress: { phase: "restarting", active: true, enabledPasses: 0x1ff },
+      progress: { phase: "restarting", active: true, enabledPasses: 0x3ff },
       viewport: statusViewport,
     });
     assert.equal(formattedStatus.progress.active, true);
@@ -43,9 +43,9 @@ void describe("render_status pure formatting", () => {
     const idleToActiveRestart = formatRenderProgress({
       phase: "restarting",
       active: true,
-      enabledPasses: 0x1ff,
+      enabledPasses: 0x3ff,
     });
-    assert.equal(idleToActiveRestart.tiers.length, 9);
+    assert.equal(idleToActiveRestart.tiers.length, 10);
     assert.equal(idleToActiveRestart.overallPercent, 0);
     assert.equal(idleToActiveRestart.centerLabel, "0%");
     assert.equal(idleToActiveRestart.ariaValueText, "Rendering");
@@ -59,10 +59,10 @@ void describe("render_status pure formatting", () => {
     const pausedRestart = formatRenderProgress({
       phase: "restarting",
       active: false,
-      enabledPasses: 0x1ff,
+      enabledPasses: 0x3ff,
     });
     assert.equal(pausedRestart.active, false);
-    assert.equal(pausedRestart.tiers.length, 9);
+    assert.equal(pausedRestart.tiers.length, 10);
     assert.equal(pausedRestart.overallPercent, 0);
     assert.equal(pausedRestart.centerLabel, "Paused (0%)");
     assert.equal(pausedRestart.ariaValueText, "Paused at 0%");
@@ -73,10 +73,10 @@ void describe("render_status pure formatting", () => {
     const pipelinedNoSupersampling = formatRenderProgress({
       phase: "progress",
       active: true,
-      passIndex: 5,
-      completedPasses: 0b11_1111,
-      enabledPasses: 0b11_1111,
-      passProgress: [255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0],
+      passIndex: 6,
+      completedPasses: 0b111_1111,
+      enabledPasses: 0b111_1111,
+      passProgress: [255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0],
     });
     assert.equal(pipelinedNoSupersampling.overallPercent, 99);
     assert.equal(pipelinedNoSupersampling.ariaValueText, "99% — Rendering 1x");
@@ -85,14 +85,14 @@ void describe("render_status pure formatting", () => {
     const refiningCoarseToNative = formatRenderProgress({
       phase: "progress",
       active: true,
-      passIndex: 5,
-      completedPasses: 0b1_1111,
-      enabledPasses: 0b111_1111,
-      passProgress: [255, 255, 255, 255, 255, 128, 64, 0, 0, 0, 0, 0],
+      passIndex: 6,
+      completedPasses: 0b11_1111,
+      enabledPasses: 0b1111_1111,
+      passProgress: [255, 255, 255, 255, 255, 255, 128, 64, 0, 0, 0, 0, 0],
     });
-    assert.equal(refiningCoarseToNative.tiers.length, 7);
-    const nativeTier = refiningCoarseToNative.tiers[5];
-    const supersampleTier = refiningCoarseToNative.tiers[6];
+    assert.equal(refiningCoarseToNative.tiers.length, 8);
+    const nativeTier = refiningCoarseToNative.tiers[6];
+    const supersampleTier = refiningCoarseToNative.tiers[7];
     assert.ok(nativeTier && supersampleTier);
     assert.equal(nativeTier.label, "1x");
     assert.equal(nativeTier.percent, 50);
@@ -105,10 +105,10 @@ void describe("render_status pure formatting", () => {
     const refiningSupersample = formatRenderProgress({
       phase: "progress",
       active: true,
-      passIndex: 7,
-      completedPasses: 0b111_1111,
-      enabledPasses: 0b1111_1111,
-      passProgress: [255, 255, 255, 255, 255, 255, 255, 254, 0, 0, 0, 0],
+      passIndex: 8,
+      completedPasses: 0b1111_1111,
+      enabledPasses: 0b1_1111_1111,
+      passProgress: [255, 255, 255, 255, 255, 255, 255, 255, 254, 0, 0, 0, 0],
     });
     assert.equal(refiningSupersample.overallPercent, 99);
     assert.equal(refiningSupersample.centerLabel, "99%");
@@ -118,10 +118,10 @@ void describe("render_status pure formatting", () => {
     const paused = formatRenderProgress({
       phase: "progress",
       active: false,
-      passIndex: 7,
-      completedPasses: 0b111_1111,
-      enabledPasses: 0b1111_1111,
-      passProgress: [255, 255, 255, 255, 255, 255, 255, 128, 0, 0, 0, 0],
+      passIndex: 8,
+      completedPasses: 0b1111_1111,
+      enabledPasses: 0b1_1111_1111,
+      passProgress: [255, 255, 255, 255, 255, 255, 255, 255, 128, 0, 0, 0, 0],
     });
     assert.equal(paused.settled, false);
     assert.match(paused.centerLabel, /^Paused \(\d+%\)$/u);
@@ -130,10 +130,10 @@ void describe("render_status pure formatting", () => {
     const settled = formatRenderProgress({
       phase: "progress",
       active: false,
-      passIndex: 8,
-      completedPasses: 0x1ff,
-      enabledPasses: 0x1ff,
-      passProgress: [255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0],
+      passIndex: 9,
+      completedPasses: 0x3ff,
+      enabledPasses: 0x3ff,
+      passProgress: [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0],
     });
     assert.equal(settled.settled, true);
     assert.equal(settled.overallPercent, 100);
@@ -289,7 +289,7 @@ void describe("render_status pure formatting", () => {
       fc.property(
         fc.record({
           active: fc.boolean(),
-          enabledPasses: fc.integer({ min: 1, max: 0x0fff }),
+          enabledPasses: fc.integer({ min: 1, max: (1 << PASS_COUNT) - 1 }),
           passProgress: fc.array(fc.integer({ min: 0, max: 255 }), {
             minLength: PASS_COUNT,
             maxLength: PASS_COUNT,

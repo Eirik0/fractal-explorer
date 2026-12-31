@@ -1,5 +1,6 @@
 use proptest::prelude::*;
 
+use super::super::testing::pass_masks::{pass_mask, union_masks};
 use super::*;
 
 #[test]
@@ -61,22 +62,36 @@ fn all_passes_samples_remaining_matches_visited_loop_steps() {
 #[test]
 fn pass_mask_navigation_and_iteration() {
   assert_eq!(PassMask::DEFAULT.first_pass(), 0);
-  assert_eq!(PassMask::DEFAULT.last_pass(), 8);
-  assert_eq!(PassMask::DEFAULT.bits(), 0b001_1111_1111);
+  assert_eq!(PassMask::DEFAULT.last_pass(), 9);
+  assert_eq!(PassMask::DEFAULT.bits(), 0b0011_1111_1111);
   assert_eq!(PASSES[PassMask::DEFAULT.last_pass()], RenderPass { step: 1, samples: 8 });
+  assert_eq!(PASSES[1], RenderPass { step: 32, samples: 1 });
 
-  let sparse = PassMask::try_new((1 << 2) | (1 << 5) | (1 << 11)).unwrap();
-  assert_eq!(sparse.first_pass(), 2);
-  assert_eq!(sparse.last_pass(), 11);
-  assert_eq!(sparse.next_pass(2), Some(5));
-  assert_eq!(sparse.next_pass(5), Some(11));
-  assert_eq!(sparse.next_pass(11), None);
-  assert_eq!(sparse.iter_from(2).map(|(index, _)| index).collect::<Vec<_>>(), vec![2, 5, 11]);
-  assert_eq!(sparse.iter_after(2).map(|(index, _)| index).collect::<Vec<_>>(), vec![5, 11]);
-  assert_eq!(sparse.iter_after(11).count(), 0);
-  assert_eq!(PASSES[2], RenderPass { step: 8, samples: 1 });
-  assert_eq!(PASSES[10], RenderPass { step: 1, samples: 32 });
-  assert_eq!(PASSES[11], RenderPass { step: 1, samples: 64 });
+  let sparse = PassMask::try_new((1 << 3) | (1 << 6) | (1 << 12)).unwrap();
+  assert_eq!(sparse.first_pass(), 3);
+  assert_eq!(sparse.last_pass(), 12);
+  assert_eq!(sparse.next_pass(3), Some(6));
+  assert_eq!(sparse.next_pass(6), Some(12));
+  assert_eq!(sparse.next_pass(12), None);
+  assert_eq!(sparse.iter_from(3).map(|(index, _)| index).collect::<Vec<_>>(), vec![3, 6, 12]);
+  assert_eq!(sparse.iter_after(3).map(|(index, _)| index).collect::<Vec<_>>(), vec![6, 12]);
+  assert_eq!(sparse.iter_after(12).count(), 0);
+  assert_eq!(PASSES[3], RenderPass { step: 8, samples: 1 });
+  assert_eq!(PASSES[11], RenderPass { step: 1, samples: 32 });
+  assert_eq!(PASSES[12], RenderPass { step: 1, samples: 64 });
+}
+
+#[test]
+fn pass_mask_test_helpers_match_configured_passes() {
+  for (index, pass) in PASSES.iter().enumerate() {
+    let expected = PassMask::try_new(1_u16 << index).unwrap();
+    assert_eq!(pass_mask(pass.step, pass.samples), expected);
+  }
+
+  let p32 = pass_mask(32, 1);
+  let p1x = pass_mask(1, 1);
+  assert_eq!(union_masks(p32, p32), p32);
+  assert_eq!(union_masks(p32, p1x).bits(), (1 << 1) | (1 << 6));
 }
 
 #[test]
@@ -91,29 +106,29 @@ fn pass_mask_try_new_bounds() {
 #[test]
 fn pass_mask_two_tier_stage_decomposition() {
   assert!(PassMask::DEFAULT.includes_full_tile_coarse());
-  assert!(PassMask::try_new(1).unwrap().includes_full_tile_coarse());
-  assert!(!PassMask::try_new(1 << 1).unwrap().includes_full_tile_coarse());
-  assert!(!PassMask::try_new(1 << 5).unwrap().includes_full_tile_coarse());
+  assert!(pass_mask(64, 1).includes_full_tile_coarse());
+  assert!(!pass_mask(32, 1).includes_full_tile_coarse());
+  assert!(!pass_mask(1, 1).includes_full_tile_coarse());
 
   let stage1 = PassMask::DEFAULT.first_stage();
   assert_eq!(stage1.bits(), BASE_STAGE_BITS);
   let stage2 = PassMask::DEFAULT.next_stage(stage1).expect("AA stage follows base stage");
-  assert_eq!(stage2.bits(), (1 << 6) | (1 << 7) | (1 << 8));
+  assert_eq!(stage2.bits(), (1 << 7) | (1 << 8) | (1 << 9));
   assert_eq!(PassMask::DEFAULT.next_stage(stage2), None);
 
-  let base_only = PassMask::try_new((1 << 4) | (1 << 5)).unwrap();
+  let base_only = union_masks(pass_mask(2, 1), pass_mask(1, 1));
   assert_eq!(base_only.first_stage(), base_only);
   assert_eq!(base_only.next_stage(base_only), None);
 
-  let aa_only = PassMask::try_new((1 << 6) | (1 << 11)).unwrap();
+  let aa_only = union_masks(pass_mask(1, 2), pass_mask(1, 64));
   assert_eq!(aa_only.first_stage(), aa_only);
   assert_eq!(aa_only.next_stage(aa_only), None);
 
-  let coarse_plus_aa = PassMask::try_new((1 << 3) | (1 << 7)).unwrap();
+  let coarse_plus_aa = union_masks(pass_mask(4, 1), pass_mask(1, 4));
   let coarse_stage = coarse_plus_aa.first_stage();
-  assert_eq!(coarse_stage.bits(), 1 << 3);
+  assert_eq!(coarse_stage, pass_mask(4, 1));
   let aa_stage = coarse_plus_aa.next_stage(coarse_stage).expect("AA stage follows coarse stage");
-  assert_eq!(aa_stage.bits(), 1 << 7);
+  assert_eq!(aa_stage, pass_mask(1, 4));
   assert_eq!(coarse_plus_aa.next_stage(aa_stage), None);
 }
 

@@ -46,7 +46,7 @@ fn deep_release_oracle_high_iteration_strategies_match_bit_exact() {
   config.max_iterations = 25_000;
   // Verify 1x (4-wide SIMD scanline vs scalar-FMA flood-fill/mariani-silver) and 4x supersampling
   // separately.
-  let pass_masks = [PassMask::try_new(1 << 5).unwrap(), PassMask::try_new(1 << 6).unwrap()];
+  let pass_masks = [PassMask::try_new(1 << 6).unwrap(), PassMask::try_new(1 << 7).unwrap()];
 
   let scenes = [
     // Seahorse valley boundary + interior bulbs.
@@ -237,7 +237,7 @@ proptest! {
     } else {
       Fractal::Mandelbrot
     };
-    config.passes = PassMask::try_new(if supersample { 1 << 6 } else { 1 << 5 }).unwrap();
+    config.passes = PassMask::try_new(if supersample { 1 << 7 } else { 1 << 6 }).unwrap();
 
     let black = fractal_core::Rgb::BLACK.to_u32();
     let scanline = render_complete(size, bounds, &config, RenderStrategy::Scanline);
@@ -286,7 +286,7 @@ proptest! {
     let bounds = Rect::new(Point::new(origin_x, origin_y), Size::new(extent, extent));
     let mut config = RenderConfig::new(NonZeroU32::MIN);
     config.max_iterations = 64;
-    config.passes = PassMask::try_new(1 << 5).unwrap();
+    config.passes = PassMask::try_new(1 << 6).unwrap();
 
     let expected = render_complete(size, bounds, &config, strategy);
     let yielded = render_via_cooperative_yields(size, bounds, &config, strategy);

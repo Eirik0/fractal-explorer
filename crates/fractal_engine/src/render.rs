@@ -20,3 +20,6 @@ pub use self::frame::{ActiveWorker, FrameCursor, FrameState, FrameUpdate, Overla
 pub use self::pass::{PASS_COUNT, PassMask};
 pub use self::task::{RenderResult, RenderTask, RenderWork, SplitWork, YieldBudget};
 pub use self::wake::FrameWakeLatch;
+
+#[cfg(test)]
+mod testing;

@@ -163,12 +163,15 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       lazily allocated `<= 480 KiB` coarse scratch blits (`0.0 px` edge alignment, zero-staging
       deferred zero-black resizes); and coalesced WebSocket `WORKER_RENDER_STATUS` updates onto
       `rAF` in `FractalClientSession`.
-- [ ] **Add `1/1024` (`step = 32`) progressive pass (`4d-1b`):** Insert `step = 32` (`1/1024`) into
-      `PASSES` (`PASS_COUNT = 13`, `BASE_STAGE_PASS_COUNT = 7`, `DEFAULT_PASS_COUNT = 10`, reusing
-      `log2(32) = 5` in the existing 3-bit tile header), bump `PASS_PROGRESS_WORDS` (`3 -> 4`,
-      zero-padded trailing bytes), `FRAME_HEADER_WORDS` (`23 -> 24`), and `FRAME_SLOT_HEADER_WORDS`
-      (`28 -> 29`), add the 13th color stop in `overlay/palette.ts`, and sync `PASS_SPECS`, golden
-      binary frames, and Rust/TS tests cleanly ahead of `4d-2`.
+- [x] **Add `1/1024` (`step = 32`) progressive pass (`4d-1b`):** Inserted `step = 32` (`1/1024`)
+      into `PASSES` (`PASS_COUNT = 13`, `BASE_STAGE_PASS_COUNT = 7`, `DEFAULT_PASS_COUNT = 10`,
+      reusing `log2(32) = 5` in the 3-bit tile header with zero `fractal_core` changes), bumped
+      `PASS_PROGRESS_WORDS` (`3 -> 4` with compile-time Rust zero-padding proof and fail-fast TS
+      zero-padding validation), `FRAME_HEADER_WORDS` (`23 -> 24`, 96 bytes), and
+      `FRAME_SLOT_HEADER_WORDS` (`28 -> 29`), prepended the 13th cool ramp stop in
+      `overlay/palette.ts`, laid out `Settings -> Render` Sampling checkboxes as a Sampling-scoped
+      3-column `6–1–6` grid with centered `1x`, and synced `PASS_SPECS`, golden binary frames
+      (`step = 32` tile and pass-12 word-3 cases), and Rust/TS/E2E tests ahead of `4d-2`.
 - [ ] **Immediate 2-layer 2D reprojection, partial-frame streaming, & single-`rAF` worker gesture
       coalescing (`4d-2`):** Replace the remaining `starts_with_coarse_pass()` initial-pass hold in
       `FrameCursor::poll` with a two-layer `FramePresenter` (`#committed` + `committedPose`
@@ -516,7 +519,7 @@ host without WebSocket VRAM round-trips, `128 MiB` overflows, or TDR driver rese
     `GPUTexture` without browser `128 MiB` storage-buffer caps) alongside headless CLI,
     multi-gigapixel exports, and `just check-deep` shader parity CI tests.
   - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (extending
-    `4d`'s 2D `OffscreenCanvas` reprojection to a GPU blit shader consuming the 92-byte frame
+    `4d`'s 2D `OffscreenCanvas` reprojection to a GPU blit shader consuming the 96-byte frame
     header's `ack_seq` + `ViewportPose` `3x3` affine matrix for 120–240 Hz gestures and 32-bit
     integer **2D storage textures** for 120 FPS `1x` re-shading, exempt from `128 MiB`
     storage-buffer caps), swapping dedicated 2D / WebGPU `<canvas>` elements inside

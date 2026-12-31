@@ -4,8 +4,9 @@ use std::num::NonZeroU32;
 use fractal_core::{Point, SafeImage};
 use proptest::prelude::*;
 
+use super::super::testing::pass_masks::{pass_mask, union_masks};
 use super::*;
-use crate::render::{FrameCursor, FrameUpdate, PassMask, RenderStrategy};
+use crate::render::{FrameCursor, FrameUpdate, RenderStrategy};
 
 fn non_zero(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
@@ -112,8 +113,9 @@ proptest! {
     let mut base_config = RenderConfig::new(non_zero(max_threads));
     base_config.max_iterations = 8;
     base_config.strategy = RenderStrategy::Scanline;
+    let pass_1x = pass_mask(1, 1);
     base_config.passes =
-      PassMask::try_new(if two_tier { (1 << 4) | (1 << 5) | (1 << 6) } else { 1 << 5 }).unwrap();
+      if two_tier { union_masks(union_masks(pass_mask(2, 1), pass_1x), pass_mask(1, 2)) } else { pass_1x };
 
     let mut coordinator = RenderCoordinator::new(base_config);
     let mut frame_state = FrameState::new();

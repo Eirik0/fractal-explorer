@@ -112,8 +112,8 @@ void describe("control_math helpers", () => {
 
     fc.assert(
       fc.property(
-        fc.integer({ min: 0, max: 0x0fff }),
-        fc.integer({ min: 0, max: 11 }),
+        fc.integer({ min: 0, max: 0x1fff }),
+        fc.integer({ min: 0, max: 12 }),
         (mask, bit) => {
           const setMask = toggleBitMask(mask, bit, true);
           assert.notEqual(setMask & (1 << bit), 0);

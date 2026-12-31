@@ -305,12 +305,13 @@ void describe("controls_dom builders", () => {
         "Sampling:",
         [
           [0, "1/4096"],
-          [1, "1/256"],
+          [1, "1/1024"],
         ],
         0b11,
         next => {
           masks.push(next);
         },
+        { gridClass: "checkbox-grid-sampling", fullRowBitIndex: 1 },
       );
       const maskElement = maskControl.element as unknown as FakeControlElement;
       assert.equal(maskElement.tagName, "FIELDSET");
@@ -318,6 +319,19 @@ void describe("controls_dom builders", () => {
       const maskLegend = maskElement.findAllByTag("legend")[0];
       assert.ok(maskLegend);
       assert.equal(maskLegend.textContent, "Sampling:");
+      const maskGrid = maskElement.findAllByTag("div")[0];
+      assert.ok(maskGrid);
+      assert.equal(maskGrid.classList.has("checkbox-grid"), true);
+      assert.equal(maskGrid.classList.has("checkbox-grid-sampling"), true);
+      const maskOptions = maskElement.findAllByTag("label");
+      assert.equal(maskOptions.length, 2);
+      assert.equal(maskOptions[0]?.classList.has("checkbox-grid-option-full"), false);
+      assert.equal(maskOptions[1]?.classList.has("checkbox-grid-option-full"), true);
+      assert.throws(() =>
+        createCheckboxMaskSetting("Sampling:", [[0, "1/4096"]], 0b1, () => {}, {
+          fullRowBitIndex: 5,
+        }),
+      );
       const [firstBox, secondBox] = maskElement.findAllByTag("input");
       assert.ok(firstBox && secondBox);
       assert.equal(firstBox.disabled, false);

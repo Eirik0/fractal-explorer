@@ -11,6 +11,7 @@ import {
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
   OVERLAY_RECT_WORDS,
+  PASS_PROGRESS_WORDS,
   TILE_HEADER_WORDS,
   TILE_STEP_SHIFT,
 } from "./frame_api.ts";
@@ -78,7 +79,7 @@ function writeTestPassProgress(
     ?? Array.from({ length: PASS_COUNT }, (_, index) =>
       (completedPasses & (1 << index)) !== 0 ? 255 : 0,
     );
-  for (let wordIndex = 0; wordIndex < 3; wordIndex += 1) {
+  for (let wordIndex = 0; wordIndex < PASS_PROGRESS_WORDS; wordIndex += 1) {
     const base = wordIndex * 4;
     const b0 = progress[base] ?? 0;
     const b1 = progress[base + 1] ?? 0;
@@ -125,7 +126,7 @@ function buildTestFrameBuffer({
   acknowledgedSeq,
   passIndex,
   completedPasses = 0,
-  enabledPasses = 0x1ff,
+  enabledPasses = 0x3ff,
   passProgress,
   width,
   height,
@@ -320,10 +321,10 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           frameSeq: 1,
           renderId: 1,
           acknowledgedSeq: 1,
-          passIndex: 5,
+          passIndex: 6,
           completedPasses: 0,
-          enabledPasses: 1 << 5,
-          passProgress: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+          enabledPasses: 1 << 6,
+          passProgress: [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
           width: 4,
           height: 4,
           centerX: 0,
@@ -338,10 +339,10 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           frameSeq: 1,
           renderId: 1,
           acknowledgedSeq: 1,
-          passIndex: 5,
-          completedPasses: 1 << 5,
-          enabledPasses: 1 << 5,
-          passProgress: [0, 0, 0, 0, 0, 254, 0, 0, 0, 0, 0, 0],
+          passIndex: 6,
+          completedPasses: 1 << 6,
+          enabledPasses: 1 << 6,
+          passProgress: [0, 0, 0, 0, 0, 0, 254, 0, 0, 0, 0, 0, 0],
           width: 4,
           height: 4,
           centerX: 0,
@@ -350,16 +351,37 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         }),
       ),
     );
+    for (const badPaddingShift of [8, 16, 24]) {
+      const paddedWords = new Uint32Array(
+        buildTestFrameBuffer({
+          frameSeq: 1,
+          renderId: 1,
+          acknowledgedSeq: 1,
+          passIndex: 12,
+          completedPasses: 1 << 12,
+          enabledPasses: 1 << 12,
+          passProgress: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 255],
+          width: 4,
+          height: 4,
+          centerX: 0,
+          centerY: 0,
+          scaleInv: 1,
+        }),
+      );
+      paddedWords[FRAME_PASS_PROGRESS_OFFSET_WORDS + 3] =
+        ((paddedWords[FRAME_PASS_PROGRESS_OFFSET_WORDS + 3] ?? 0) | (1 << badPaddingShift)) >>> 0;
+      assert.throws(() => decodeFrame(paddedWords.buffer), /padding bytes must be zero/u);
+    }
     const shiftedWords = new Uint32Array(FRAME_HEADER_WORDS + 4);
     const sampleWords = new Uint32Array(
       buildTestFrameBuffer({
         frameSeq: 5,
         renderId: 2,
         acknowledgedSeq: 3,
-        passIndex: 5,
-        completedPasses: 0b1_1111,
-        enabledPasses: 0b11_1111,
-        passProgress: [255, 255, 255, 255, 255, 99, 0, 0, 0, 0, 0, 0],
+        passIndex: 6,
+        completedPasses: 0b11_1111,
+        enabledPasses: 0b111_1111,
+        passProgress: [255, 255, 255, 255, 255, 255, 99, 0, 0, 0, 0, 0, 0],
         width: 8,
         height: 6,
         centerX: -0.5,
@@ -371,8 +393,11 @@ void describe("decodeFrame and FrameAck golden contract", () => {
     shiftedWords.set(sampleWords, 4);
     const shiftedHeader = decodeFrameHeader(shiftedWords, 4);
     assert.equal(shiftedHeader.frameSeq, 5);
-    assert.equal(shiftedHeader.passIndex, 5);
-    assert.deepEqual(shiftedHeader.passProgress, [255, 255, 255, 255, 255, 99, 0, 0, 0, 0, 0, 0]);
+    assert.equal(shiftedHeader.passIndex, 6);
+    assert.deepEqual(
+      shiftedHeader.passProgress,
+      [255, 255, 255, 255, 255, 255, 99, 0, 0, 0, 0, 0, 0],
+    );
     assert.deepEqual(shiftedHeader.viewportPose, {
       centerX: -0.5,
       centerY: 0.25,
@@ -442,8 +467,8 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       frameSeq: u32Arbitrary,
       renderId: u32Arbitrary,
       acknowledgedSeq: u32Arbitrary,
-      passIndex: fc.integer({ min: 0, max: 11 }),
-      enabledPasses: fc.integer({ min: 1, max: 0x0fff }),
+      passIndex: fc.integer({ min: 0, max: PASS_COUNT - 1 }),
+      enabledPasses: fc.integer({ min: 1, max: (1 << PASS_COUNT) - 1 }),
       passProgressRaw: fc.array(fc.integer({ min: 0, max: 255 }), {
         minLength: PASS_COUNT,
         maxLength: PASS_COUNT,

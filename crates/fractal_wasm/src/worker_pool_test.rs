@@ -29,9 +29,9 @@ fn worker_pool_executes_tasks_wakes_doorbell_and_shuts_down_cleanly() {
   let mut config = RenderConfig::new(max_threads);
   config.max_iterations = 16;
   config.strategy = RenderStrategy::Scanline;
-  config.passes = PassMask::try_new(1 << 5).unwrap();
+  config.passes = PassMask::try_new(1 << 6).unwrap();
   let space = CartesianSpace::new(size, Rect::new(Point::new(-2.0, -2.0), Size::new(4.0, 4.0)));
-  let control = Arc::new(TaskControl::new(16, 5, false));
+  let control = Arc::new(TaskControl::new(16, 6, false));
   let work = RenderWork::new(image.as_view(), config.strategy, config.passes);
   let task = RenderTask { config, work, cartesian_space: space, control };
 

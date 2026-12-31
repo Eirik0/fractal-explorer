@@ -191,6 +191,10 @@
   gap: 8px 4px;
 }
 
+.checkbox-grid-sampling {
+  grid-template-columns: repeat(3, 1fr);
+}
+
 .checkbox-grid-option {
   display: flex;
   flex-direction: column;
@@ -200,6 +204,11 @@
   touch-action: manipulation;
   cursor: pointer;
   user-select: none;
+}
+
+.checkbox-grid-option-full {
+  grid-column: 1 / -1;
+  justify-self: center;
 }
 
 .checkbox-grid-option:has(input:disabled) {

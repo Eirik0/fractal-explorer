@@ -1,7 +1,7 @@
 import { type AppStateStore, type AppStateView } from "../../core_protocol/app_state.ts";
 import { type AppStateSnapshot } from "../../core_protocol/app_state_api.ts";
 import { assert } from "../../core_protocol/assert.ts";
-import { PASS_LABELS } from "../../core_protocol/pass_labels.ts";
+import { NATIVE_RESOLUTION_PASS_INDEX, PASS_LABELS } from "../../core_protocol/pass_labels.ts";
 import {
   MAX_ITERATIONS,
   MIN_ITERATIONS,
@@ -35,6 +35,10 @@ const STRATEGY_OPTIONS: readonly (readonly [RenderStrategyDescriptor, string])[]
 const PASS_OPTIONS: readonly (readonly [number, string])[] = PASS_LABELS.map(
   (label, index): readonly [number, string] => [index, label],
 );
+const SAMPLING_GRID_LAYOUT = {
+  gridClass: "checkbox-grid-sampling",
+  fullRowBitIndex: NATIVE_RESOLUTION_PASS_INDEX,
+} as const;
 
 export function mountRenderSettings(
   store: AppStateStore,
@@ -70,7 +74,7 @@ export function mountRenderSettings(
     passMask => {
       store.setRenderSettings({ passMask });
     },
-    signal,
+    { signal, ...SAMPLING_GRID_LAYOUT },
   );
   const threadsControl = createSliderSetting(
     "Threads:",

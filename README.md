@@ -9,8 +9,8 @@ zero-dependency TypeScript web UI.
 RGBA frames over a local `WebSocket` (`127.0.0.1:3000`, falling back to a free loopback port when
 occupied) to an `OffscreenCanvas` inside a Web Worker:
 
-- **Configurable 12-pass progressive refinement:** Supports `64x64`, `16x16`, `8x8`, `4x4`, and
-  `2x2` subsampling (`1/4096`–`1/4`) plus `1x1` through `64x64` supersampling (`1x`–`4096x`),
+- **Configurable 13-pass progressive refinement:** Supports `64x64`, `32x32`, `16x16`, `8x8`, `4x4`,
+  and `2x2` subsampling (`1/4096`–`1/4`) plus `1x1` through `64x64` supersampling (`1x`–`4096x`),
   defaulting to `1/4096`–`64x` with opt-in `256x`, `1024x`, and `4096x`.
 - **Lock-free parallel rendering & work stealing:** Partitions `SafeImage` (`Box<[AtomicU32]>`) into
   disjoint rectangular views and dynamically splits the active worker with the most remaining

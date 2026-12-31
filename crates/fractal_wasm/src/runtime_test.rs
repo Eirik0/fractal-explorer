@@ -49,7 +49,7 @@ fn threaded_coordinator_coalesces_bursts_rejects_over_budget_resizes_and_realloc
     assert!(runtime.command_ring().try_push_bytes(&[0xFF]));
     push_command(
       &runtime,
-      r#"{"seq":1,"command":{"type":"4","maxIterations":12,"strategy":"0","passMask":32}}"#,
+      r#"{"seq":1,"command":{"type":"4","maxIterations":12,"strategy":"0","passMask":64}}"#,
     );
     push_command(&runtime, r#"{"seq":2,"command":{"type":"0","width":200,"height":100}}"#);
     let valid_resize_command = format!(
@@ -97,10 +97,10 @@ fn threaded_coordinator_cancels_active_workers_and_drains_unread_frame_on_shutdo
   thread::scope(|scope| {
     #[cfg(miri)]
     const CANCEL_SETTINGS_COMMAND: &str =
-      r#"{"seq":1,"command":{"type":"4","maxIterations":20000,"strategy":"0","passMask":63}}"#;
+      r#"{"seq":1,"command":{"type":"4","maxIterations":20000,"strategy":"0","passMask":127}}"#;
     #[cfg(not(miri))]
     const CANCEL_SETTINGS_COMMAND: &str =
-      r#"{"seq":1,"command":{"type":"4","maxIterations":1000000,"strategy":"0","passMask":63}}"#;
+      r#"{"seq":1,"command":{"type":"4","maxIterations":1000000,"strategy":"0","passMask":127}}"#;
     #[cfg(miri)]
     const CANCEL_RESIZE_COMMAND: &str =
       r#"{"seq":2,"command":{"type":"0","width":16,"height":16}}"#;
@@ -146,7 +146,7 @@ fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_fr
   // Out-of-budget resize (65x32 = 2,080 px > 2,048 px) is rejected cleanly before valid 16x16.
   push_command(
     &runtime,
-    r#"{"seq":1,"command":{"type":"4","maxIterations":16,"strategy":"0","passMask":32}}"#,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":16,"strategy":"0","passMask":64}}"#,
   );
   push_command(&runtime, r#"{"seq":2,"command":{"type":"0","width":65,"height":32}}"#);
   assert_eq!(runtime.step_cooperative_slice(1_000, &tick_clock), CooperativeStep::Idle);
@@ -162,7 +162,7 @@ fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_fr
   // Mid-render config no-op (seq 4) must NOT discard the in-progress cooperative task.
   push_command(
     &runtime,
-    r#"{"seq":4,"command":{"type":"4","maxIterations":16,"strategy":"0","passMask":32}}"#,
+    r#"{"seq":4,"command":{"type":"4","maxIterations":16,"strategy":"0","passMask":64}}"#,
   );
   let after_noop = runtime.step_cooperative_slice(1_000, &tick_clock);
   assert!(matches!(after_noop, CooperativeStep::Running | CooperativeStep::PublishedRunning));
@@ -225,10 +225,10 @@ fn cooperative_single_thread_slices_yield_preserve_noops_and_flush_held_final_fr
 #[test]
 fn cooperative_single_thread_advances_across_both_stages_within_one_slice() {
   let runtime = WasmRuntime::new(NonZeroU32::MIN, 1);
-  // 4x4 with 1x + 4x (passMask = 96) finishes both Tier 1 and Tier 2 in one generous slice.
+  // 4x4 with 1x + 4x (passMask = 192) finishes both Tier 1 and Tier 2 in one generous slice.
   push_command(
     &runtime,
-    r#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":96}}"#,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":192}}"#,
   );
   push_command(&runtime, r#"{"seq":2,"command":{"type":"0","width":4,"height":4}}"#);
 
@@ -236,8 +236,8 @@ fn cooperative_single_thread_advances_across_both_stages_within_one_slice() {
   assert_eq!(step, CooperativeStep::PublishedIdle);
   let (ack_seq, completed, enabled, has_painted) = consume_and_ack_ready_frame(&runtime);
   assert_eq!(ack_seq, 2);
-  assert_eq!(completed, 96);
-  assert_eq!(enabled, 96);
+  assert_eq!(completed, 192);
+  assert_eq!(enabled, 192);
   assert!(has_painted);
 
   // When the slice deadline expires right as Tier 1 completes, Tier 2 waits for the next slice.
@@ -250,14 +250,14 @@ fn cooperative_single_thread_advances_across_both_stages_within_one_slice() {
   };
   push_command(
     &budgeted,
-    r#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":96}}"#,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":192}}"#,
   );
   push_command(&budgeted, r#"{"seq":2,"command":{"type":"0","width":2,"height":2}}"#);
   let stage1_only = budgeted.step_cooperative_slice(1_000, &advancing_clock);
   assert_eq!(stage1_only, CooperativeStep::PublishedRunning);
   let (_, stage1_completed, stage1_enabled, _) = consume_and_ack_ready_frame(&budgeted);
-  assert_eq!(stage1_completed, 32);
-  assert_eq!(stage1_enabled, 96);
+  assert_eq!(stage1_completed, 64);
+  assert_eq!(stage1_enabled, 192);
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn publish_frame_and_arm_wake_tracks_active_and_published_states() {
     let mut engine = runtime.engine.lock().expect("engine mutex not poisoned");
     let mut config = engine.config.clone();
     config.set_thread_count(NonZeroU32::new(2).unwrap());
-    config.passes = fractal_engine::render::PassMask::try_new(1 << 5).unwrap();
+    config.passes = fractal_engine::render::PassMask::try_new(1 << 6).unwrap();
     let BeginCommand::Drain { batch: config_batch } =
       engine.coordinator.begin_command(1, RenderCommand::SetConfig { config })
     else {

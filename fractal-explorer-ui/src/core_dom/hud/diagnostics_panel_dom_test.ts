@@ -136,15 +136,15 @@ void describe("diagnostics_panel_dom", () => {
       assert.equal(passesList.classList.has("hidden"), true);
 
       // Updates while closed buffer only the latest snapshot with zero DOM mutations.
-      const enabledPasses = (1 << 4) | (1 << 5) | (1 << 6);
+      const enabledPasses = (1 << 5) | (1 << 6) | (1 << 7);
       const activeSnapshot = {
         progress: {
           phase: "progress",
           active: true,
-          passIndex: 5,
-          completedPasses: 1 << 4,
+          passIndex: 6,
+          completedPasses: 1 << 5,
           enabledPasses,
-          passProgress: [0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
+          passProgress: [0, 0, 0, 0, 0, 255, 128, 0, 0, 0, 0, 0, 0],
         },
         viewport: {
           pose: {
@@ -188,14 +188,14 @@ void describe("diagnostics_panel_dom", () => {
         ],
       );
 
-      // Advancing only pass 5 while open writes --pass-progress only to the changed tier node.
+      // Advancing only pass 6 while open writes --pass-progress only to the changed tier node.
       const beforeTickWrites = initialPassNodes.map(node => node.setPropertyCalls);
       diagnostics.setRenderStatus(
         formatRenderStatus({
           ...activeSnapshot,
           progress: {
             ...activeSnapshot.progress,
-            passProgress: [0, 0, 0, 0, 255, 192, 0, 0, 0, 0, 0, 0],
+            passProgress: [0, 0, 0, 0, 0, 255, 192, 0, 0, 0, 0, 0, 0],
           },
         }),
       );
@@ -210,10 +210,10 @@ void describe("diagnostics_panel_dom", () => {
           progress: {
             phase: "progress",
             active: false,
-            passIndex: 6,
+            passIndex: 7,
             completedPasses: enabledPasses,
             enabledPasses,
-            passProgress: [0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0],
+            passProgress: [0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0],
           },
           viewport: {
             pose: {

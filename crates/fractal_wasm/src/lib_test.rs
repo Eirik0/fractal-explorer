@@ -80,7 +80,7 @@ fn assert_post_init_pointer_alignments() {
 fn assert_cooperative_ffi_yield_and_completion() {
   let runtime = RUNTIME.get().unwrap();
   assert!(runtime.command_ring().try_push_bytes(
-    br#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":32}}"#
+    br#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":64}}"#
   ));
   assert!(
     runtime
