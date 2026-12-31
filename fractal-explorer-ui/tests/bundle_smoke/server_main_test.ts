@@ -70,10 +70,10 @@ function assertStatusBarAndDiagnosticsSmoke(
     progress: {
       phase: "progress",
       active: false,
-      passIndex: 5,
-      completedPasses: 0b11_1111,
-      enabledPasses: 0b11_1111,
-      passProgress: [255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0],
+      passIndex: 6,
+      completedPasses: 0b111_1111,
+      enabledPasses: 0b111_1111,
+      passProgress: [255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0],
     },
     viewport: {
       pose: {
@@ -89,7 +89,7 @@ function assertStatusBarAndDiagnosticsSmoke(
   const meter = statusBar.querySelector(".status-bar-meter");
   const percent = statusBar.querySelector(".status-bar-percent");
   assert.ok(meter && percent);
-  assert.equal(statusBar.querySelectorAll(".status-bar-tier").length, 6);
+  assert.equal(statusBar.querySelectorAll(".status-bar-tier").length, 7);
   assert.equal(meter.classList.has("auto-hidden"), false);
   assert.equal(percent.textContent, "");
   assert.equal(percent.classList.has("hidden"), true);
@@ -121,7 +121,7 @@ function assertStatusBarAndDiagnosticsSmoke(
     "Ready at 1x",
   );
   const passNodes = diagnosticsPanel.querySelectorAll(".diagnostics-pass");
-  assert.equal(passNodes.length, 6);
+  assert.equal(passNodes.length, 7);
   assert.equal(
     passNodes.every(node => node.style.getPropertyValue("--pass-progress") === "100.0%"),
     true,

@@ -39,8 +39,8 @@ const THUMBNAIL_HEIGHT: u32 = 128;
 const THUMBNAIL_MAX_ITERATIONS: u32 = 100_000;
 const DEFAULT_PRESETS_ROOT: &str = "fractal-explorer-ui/src/core_dom/hud/presets";
 
-// Pass bit 7 selects `RenderPass { step: 1, samples: 4 }` (16x supersampling).
-const PASS_16X: PassMask = PassMask::try_new(1_u16 << 7).expect("16x pass bit is valid");
+// Pass bit 8 selects `RenderPass { step: 1, samples: 4 }` (16x supersampling).
+const PASS_16X: PassMask = PassMask::try_new(1_u16 << 8).expect("16x pass bit is valid");
 
 #[derive(Debug, Eq, PartialEq)]
 struct GeneratorOptions {

@@ -7,10 +7,10 @@ use fractal_core::{DIRTY_TILE_SIZE, Rect, Size};
 use fractal_engine::render::{ActiveWorker, FrameUpdate, OverlayRect, PASS_COUNT};
 
 pub const FRAME_ACK_WORDS: usize = 1;
-pub const PASS_PROGRESS_WORDS: usize = 3;
+pub const PASS_PROGRESS_WORDS: usize = 4;
 pub const FRAME_POSE_OFFSET_WORDS: usize = 12;
 pub const FRAME_PASS_PROGRESS_OFFSET_WORDS: usize = 20;
-pub const FRAME_HEADER_WORDS: usize = 23;
+pub const FRAME_HEADER_WORDS: usize = 24;
 pub const ACTIVE_WORKER_WORDS: usize = 8;
 pub const OVERLAY_RECT_WORDS: usize = 5;
 pub const TILE_HEADER_WORDS: usize = 4;
@@ -21,10 +21,16 @@ pub const NO_CURSOR_COORD: u32 = 4_294_967_295;
 const _: () = {
   assert!(FRAME_POSE_OFFSET_WORDS.is_multiple_of(2));
   assert!(FRAME_POSE_OFFSET_WORDS + 8 == FRAME_PASS_PROGRESS_OFFSET_WORDS);
-  assert!(PASS_PROGRESS_WORDS * 4 == PASS_COUNT);
+  assert!(PASS_COUNT.div_ceil(4) == PASS_PROGRESS_WORDS);
   assert!(FRAME_PASS_PROGRESS_OFFSET_WORDS + PASS_PROGRESS_WORDS == FRAME_HEADER_WORDS);
   assert!(TILE_WIDTH_MASK == (1_u32 << TILE_STEP_SHIFT) - 1);
   assert!(NO_CURSOR_COORD == u32::MAX);
+  assert!(
+    PASS_COUNT.is_multiple_of(4)
+      || (encode_pass_progress_words([u8::MAX; PASS_COUNT])[PASS_PROGRESS_WORDS - 1]
+        >> ((PASS_COUNT % 4) * 8))
+        == 0
+  );
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,7 +83,8 @@ pub const fn decode_frame_ack(bytes: &[u8]) -> Result<u32, FrameAckDecodeError> 
 /// - `u32[0..12]`: `[frame_seq, render_id, acknowledged_seq, pass_index, completed_passes,
 ///   enabled_passes, width, height, worker_count, split_count, completed_count, tile_count]`
 /// - `f64[0..4]` (offset `48` B, 8-byte aligned): `[center_x, center_y, scale_inv, rotation]`
-/// - `u32[20..23]` (offset `80` B): 12 packed `u8` per-pass sample-coverage bytes (`0..=255`)
+/// - `u32[20..24]` (offset `80` B): 13 packed `u8` per-pass sample-coverage bytes (`0..=255`) with
+///   the 3 trailing unused padding bytes in word 3 guaranteed zero
 /// - variable payload: `workers` (`8w`: `[packed_worker_pass, task_id, cursor_x, cursor_y,
 ///   bounds_x, bounds_y, bounds_w, bounds_h]`), `splits` (`5w`: `[packed_worker_pass, x, y, width,
 ///   height]`), `completed` (`5w`: `[packed_worker_pass, x, y, width, height]`), and `tiles` (`4w`
@@ -113,7 +120,7 @@ pub fn encode_frame(frame_seq: u32, frame: &FrameUpdate) -> Vec<u8> {
   frame_data
 }
 
-/// Encodes the fixed 23-word binary frame header shared by WebSocket frames and the Wasm
+/// Encodes the fixed 24-word binary frame header shared by WebSocket frames and the Wasm
 /// `SharedFrameSlot`.
 #[must_use]
 pub fn encode_frame_header_words(frame_seq: u32, frame: &FrameUpdate) -> [u32; FRAME_HEADER_WORDS] {
@@ -126,7 +133,8 @@ pub fn encode_frame_header_words(frame_seq: u32, frame: &FrameUpdate) -> [u32; F
   let [imaginary_low, imaginary_high] = encode_f64_words(frame.viewport_pose.center.y);
   let [scale_low, scale_high] = encode_f64_words(frame.viewport_pose.scale_inv);
   let [rotation_low, rotation_high] = encode_f64_words(frame.viewport_pose.rotation);
-  let [progress_0, progress_1, progress_2] = encode_pass_progress_words(frame.pass_progress);
+  let [progress_0, progress_1, progress_2, progress_3] =
+    encode_pass_progress_words(frame.pass_progress);
   [
     frame_seq,
     frame.render_id,
@@ -151,6 +159,7 @@ pub fn encode_frame_header_words(frame_seq: u32, frame: &FrameUpdate) -> [u32; F
     progress_0,
     progress_1,
     progress_2,
+    progress_3,
   ]
 }
 
@@ -216,6 +225,7 @@ const fn encode_pass_progress_words(progress: [u8; PASS_COUNT]) -> [u32; PASS_PR
     u32::from_le_bytes([progress[0], progress[1], progress[2], progress[3]]),
     u32::from_le_bytes([progress[4], progress[5], progress[6], progress[7]]),
     u32::from_le_bytes([progress[8], progress[9], progress[10], progress[11]]),
+    u32::from_le_bytes([progress[12], 0, 0, 0]),
   ]
 }
 

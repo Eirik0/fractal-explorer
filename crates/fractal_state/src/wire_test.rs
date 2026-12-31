@@ -107,7 +107,7 @@ fn golden_server_messages_round_trip() {
         fractal: FractalDescriptor::Mandelbrot,
         max_iterations: 100_000,
         strategy: RenderStrategyDescriptor::FloodFillBreadthFirst,
-        pass_mask: 511,
+        pass_mask: 1_023,
         palette: vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }],
         presets: vec![PresetDescriptor {
           id: "seahorse_valley".to_owned(),
@@ -189,7 +189,7 @@ fn domain_conversions_and_serialize_server_init() {
   assert_eq!(fractal, FractalDescriptor::Mandelbrot);
   assert_eq!(max_iterations, 25_000);
   assert_eq!(strategy, RenderStrategyDescriptor::FloodFillBreadthFirst);
-  assert_eq!(pass_mask, 511);
+  assert_eq!(pass_mask, PassMask::DEFAULT.bits());
   assert_eq!(palette, vec![ColorStep { r: 0, g: 7, b: 100, steps: 32 }]);
   assert_eq!(presets.len(), PRESETS.len());
   assert_eq!(presets[0], PresetDescriptor::from(&PRESETS[0]));
@@ -305,7 +305,7 @@ fn render_settings_validation_bounds() {
   ClientCommand::try_from(ClientMessage::RenderSettings {
     max_iterations: MAX_ITERATIONS,
     strategy: RenderStrategyDescriptor::MarianiSilver,
-    pass_mask: 0x0FFF,
+    pass_mask: 0x1FFF,
   })
   .unwrap();
   assert_eq!(
@@ -336,9 +336,9 @@ fn render_settings_validation_bounds() {
     ClientCommand::try_from(ClientMessage::RenderSettings {
       max_iterations: 100,
       strategy: RenderStrategyDescriptor::Scanline,
-      pass_mask: 0x1000,
+      pass_mask: 0x2000,
     }),
-    Err(WireValidationError::InvalidPassMask { pass_mask: 0x1000 })
+    Err(WireValidationError::InvalidPassMask { pass_mask: 0x2000 })
   );
 }
 
@@ -530,7 +530,7 @@ fn valid_client_envelope_strategy() -> impl Strategy<Value = ClientEnvelope> {
       Just(RenderStrategyDescriptor::FloodFillDepthFirst),
       Just(RenderStrategyDescriptor::MarianiSilver),
     ],
-    1_u16..=0x0FFF_u16,
+    1_u16..=0x1FFF_u16,
   )
     .prop_map(|(max_iterations, strategy, pass_mask)| ClientMessage::RenderSettings {
       max_iterations,
@@ -575,7 +575,7 @@ proptest! {
   fn prop_invalid_render_and_resize_bounds_are_always_rejected(
     bad_dimension in (MAX_IMAGE_DIMENSION + 1)..=u32::MAX,
     bad_iter in (MAX_ITERATIONS + 1)..=u32::MAX,
-    bad_mask in 0x1000_u16..=u16::MAX,
+    bad_mask in 0x2000_u16..=u16::MAX,
   ) {
     let bad_width = ClientCommand::try_from(ClientMessage::Resize { width: bad_dimension, height: 1 });
     let bad_height = ClientCommand::try_from(ClientMessage::Resize { width: 1, height: bad_dimension });

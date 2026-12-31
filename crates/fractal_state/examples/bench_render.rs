@@ -133,7 +133,7 @@ const fn canonical_scenes() -> [SceneSpec; 4] {
 }
 
 const fn pass_1x() -> PassMask {
-  PassMask::try_new(1_u16 << 5).expect("1x pass bit is valid")
+  PassMask::try_new(1_u16 << 6).expect("1x pass bit is valid")
 }
 
 fn run_scene_benchmark(size: Size<u32>, scene: SceneSpec) -> BenchRow {
@@ -172,7 +172,7 @@ fn run_progressive_benchmark(size: Size<u32>) -> BenchRow {
   let mut config = RenderConfig::new(one_thread);
   config.max_iterations = 2_000;
   config.strategy = RenderStrategy::FloodFillBreadthFirst;
-  config.passes = PassMask::try_new((1_u16 << 7) - 1).expect("1/4096..4x mask is valid");
+  config.passes = PassMask::try_new((1_u16 << 8) - 1).expect("1/4096..4x mask is valid");
 
   let mut coordinator = RenderCoordinator::new(config);
   let mut frame_state = FrameState::new();
@@ -249,7 +249,7 @@ fn encode_dirty_frame(
   let frame = FrameUpdate {
     render_id: 1,
     acknowledged_seq: 1,
-    pass_index: 5,
+    pass_index: passes.bits().trailing_zeros(),
     completed_passes: enabled_passes,
     enabled_passes,
     pass_progress,

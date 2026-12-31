@@ -4,15 +4,12 @@ use std::num::NonZeroU32;
 
 use fractal_core::{ColorStep, Palette, Rect, Rgb, SafeImage, Size};
 
+use super::super::testing::pass_masks::{pass_mask, union_masks};
 use super::*;
 use crate::fractals::{Fractal, Julia};
 
 fn non_zero(value: u32) -> NonZeroU32 {
   NonZeroU32::new(value).unwrap()
-}
-
-fn mask(bits: u16) -> PassMask {
-  PassMask::try_new(bits).unwrap()
 }
 
 fn render_complete_with_strategy(
@@ -216,10 +213,11 @@ fn custom_pass_masks_and_4096x_pass_match_scanline_under_splits() {
   let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
 
   for (size, passes) in [
-    (Size::new(132, 70), mask((1 << 2) | (1 << 5))),
-    (Size::new(16, 16), mask(1 << 3)),
-    (Size::new(12, 10), mask(1 << 5)),
-    (Size::new(12, 10), mask((1 << 2) | (1 << 6))),
+    (Size::new(132, 70), pass_mask(32, 1)),
+    (Size::new(132, 70), union_masks(pass_mask(8, 1), pass_mask(1, 1))),
+    (Size::new(16, 16), pass_mask(4, 1)),
+    (Size::new(12, 10), pass_mask(1, 1)),
+    (Size::new(12, 10), union_masks(pass_mask(8, 1), pass_mask(1, 2))),
   ] {
     let cartesian_space = CartesianSpace::new(size, bounds);
     let mut config = RenderConfig::new(non_zero(4));
@@ -245,7 +243,7 @@ fn custom_pass_masks_and_4096x_pass_match_scanline_under_splits() {
 
   let mut ultra_config = RenderConfig::new(NonZeroU32::MIN);
   ultra_config.max_iterations = 16;
-  ultra_config.passes = mask(1 << 11);
+  ultra_config.passes = pass_mask(1, 64);
   let ultra_pixels =
     render_complete_with_strategy(Size::new(2, 2), bounds, &ultra_config, RenderStrategy::Scanline);
   assert_eq!(ultra_pixels.len(), 4);
@@ -258,7 +256,7 @@ fn cooperative_yield_resumes_all_strategies_to_exact_pixels() {
   let bounds = Rect::new(Point::new(-1.8, -1.2), Size::new(2.6, 2.4));
   let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.max_iterations = 48;
-  config.passes = mask((1 << 4) | (1 << 5) | (1 << 6));
+  config.passes = union_masks(union_masks(pass_mask(2, 1), pass_mask(1, 1)), pass_mask(1, 2));
   let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
   let cartesian_space = CartesianSpace::new(size, bounds);
 
@@ -315,7 +313,7 @@ fn cooperative_yield_makes_forward_progress_when_single_pixel_exceeds_slice() {
   let mut config = RenderConfig::new(NonZeroU32::MIN);
   config.fractal = Fractal::Julia { julia: Julia { c: Point::new(0.25 + 1.0e-8, 0.0) } };
   config.max_iterations = 5_000;
-  config.passes = mask(1 << 5);
+  config.passes = pass_mask(1, 1);
   let expected = render_complete_with_strategy(size, bounds, &config, RenderStrategy::Scanline);
   let cartesian_space = CartesianSpace::new(size, bounds);
   let expired_clock = || u64::MAX;
@@ -365,7 +363,7 @@ fn cooperative_yield_resumes_mid_supersample_rows_cleanly() {
   let supersample_size = Size::new(4, 2);
   let mut supersample_config = RenderConfig::new(NonZeroU32::MIN);
   supersample_config.max_iterations = 64;
-  supersample_config.passes = mask(1 << 8);
+  supersample_config.passes = pass_mask(1, 8);
   let supersample_expected = render_complete_with_strategy(
     supersample_size,
     bounds,

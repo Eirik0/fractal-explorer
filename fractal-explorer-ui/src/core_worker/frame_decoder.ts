@@ -257,12 +257,15 @@ function decodePassProgressFromWords(
   const progress: number[] = [];
   for (let wordIndex = 0; wordIndex < PASS_PROGRESS_WORDS; wordIndex += 1) {
     const packed = readTelemetryWord(words, wordOffset + wordIndex);
-    progress.push(
-      packed & 0xff,
-      (packed >>> 8) & 0xff,
-      (packed >>> 16) & 0xff,
-      (packed >>> 24) & 0xff,
-    );
+    const basePass = wordIndex * 4;
+    for (let byteOffset = 0; byteOffset < 4; byteOffset += 1) {
+      const value = (packed >>> (byteOffset * 8)) & 0xff;
+      if (basePass + byteOffset < PASS_COUNT) {
+        progress.push(value);
+      } else {
+        assert(value === 0, "Frame passProgress padding bytes must be zero");
+      }
+    }
   }
   assert(progress.length === PASS_COUNT, "Decoded passProgress length must match PASS_COUNT");
   for (let passIndex = 0; passIndex < PASS_COUNT; passIndex += 1) {

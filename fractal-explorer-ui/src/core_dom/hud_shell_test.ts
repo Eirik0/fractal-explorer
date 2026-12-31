@@ -372,10 +372,10 @@ void describe("createExplorerHudShell", () => {
         progress: {
           phase: "progress",
           active: true,
-          passIndex: 5,
-          completedPasses: 0b1_1111,
-          enabledPasses: 0b11_1111,
-          passProgress: [255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0],
+          passIndex: 6,
+          completedPasses: 0b11_1111,
+          enabledPasses: 0b111_1111,
+          passProgress: [255, 255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0],
         },
         viewport: {
           pose: { centerX: -0.6, centerY: 0, scaleInv: 3.1 / 1_000, rotation: 0 },

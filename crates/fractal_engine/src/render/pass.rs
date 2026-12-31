@@ -1,13 +1,14 @@
 use fractal_core::{DIRTY_TILE_SIZE, DirtyTileBatch, Point, Rect, Rgb, SafeImageView, Size};
 
-pub const PASS_COUNT: usize = 12;
+pub const PASS_COUNT: usize = 13;
 const ALL_PASS_BITS: u16 = (1 << PASS_COUNT) - 1;
-const DEFAULT_PASS_COUNT: usize = 9;
-const BASE_STAGE_PASS_COUNT: usize = 6;
+const DEFAULT_PASS_COUNT: usize = 10;
+const BASE_STAGE_PASS_COUNT: usize = 7;
 const BASE_STAGE_BITS: u16 = (1 << BASE_STAGE_PASS_COUNT) - 1;
 
 pub(super) const PASSES: [RenderPass; PASS_COUNT] = [
   RenderPass { step: 64, samples: 1 },
+  RenderPass { step: 32, samples: 1 },
   RenderPass { step: 16, samples: 1 },
   RenderPass { step: 8, samples: 1 },
   RenderPass { step: 4, samples: 1 },
@@ -25,6 +26,7 @@ const _: () = {
   // Strict `<` ensures `1_u16 << PASS_COUNT` cannot overflow in mask shifts.
   assert!(PASS_COUNT < u16::BITS as usize);
   assert!(PASSES[0].step == DIRTY_TILE_SIZE);
+  assert!(PASSES[BASE_STAGE_PASS_COUNT - 1].step == 1);
   let mut index = 0;
   while index < PASSES.len() {
     assert!(PASSES[index].step > 0);
@@ -32,9 +34,11 @@ const _: () = {
     if index < BASE_STAGE_PASS_COUNT {
       assert!(PASSES[index].samples == 1);
       assert!(DIRTY_TILE_SIZE.is_multiple_of(PASSES[index].step));
+      assert!(index == 0 || PASSES[index].step < PASSES[index - 1].step);
     } else {
       assert!(PASSES[index].step == 1);
       assert!(PASSES[index].samples > 1);
+      assert!(index == BASE_STAGE_PASS_COUNT || PASSES[index].samples > PASSES[index - 1].samples);
     }
     index += 1;
   }

@@ -318,7 +318,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     poseView.setFloat64(8, 0, true);
     poseView.setFloat64(16, 1, true);
     poseView.setFloat64(24, 0, true);
-    frameWords.set([0, 255 << 8, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    frameWords.set([0, 255 << 8, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     frameWords.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     first.emitBinary(frameWords.buffer);
 
@@ -361,14 +361,14 @@ void describe("FractalClientSession reconnect and preemption", () => {
     const earlyFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
     earlyFrame.set([1, 1, 1, 4, 16, 48, 1, 1, 0, 0, 0, 1], 0);
     new DataView(earlyFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
-    earlyFrame.set([0, (64 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    earlyFrame.set([0, (64 << 8) | 255, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     earlyFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     socket.emitBinary(earlyFrame.buffer);
 
     const partialFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
     partialFrame.set([2, 1, 1, 4, 16, 48, 1, 1, 0, 0, 0, 1], 0);
     new DataView(partialFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
-    partialFrame.set([0, (128 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    partialFrame.set([0, (128 << 8) | 255, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     partialFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     socket.emitBinary(partialFrame.buffer);
     assert.equal(statusMessages().length, 1);
@@ -397,7 +397,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     const staleSizeFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
     staleSizeFrame.set([3, 1, 1, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
     new DataView(staleSizeFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 2, true);
-    staleSizeFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    staleSizeFrame.set([0, (255 << 8) | 255, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     staleSizeFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     socket.emitBinary(staleSizeFrame.buffer);
     tickRaf(rafQueue, 48);
@@ -407,7 +407,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     const completeFrame = new Uint32Array(FRAME_HEADER_WORDS + 8);
     completeFrame.set([4, 2, 2, 5, 48, 48, 2, 2, 0, 0, 0, 1], 0);
     new DataView(completeFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(16, 1, true);
-    completeFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    completeFrame.set([0, (255 << 8) | 255, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     completeFrame.set(
       [0, 0, 2, 2, 0xff11_2233, 0xff11_2233, 0xff11_2233, 0xff11_2233],
       FRAME_HEADER_WORDS,
@@ -479,7 +479,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
       1,
       true,
     );
-    staleReconnectFrame.set([0, (255 << 8) | 255, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    staleReconnectFrame.set([0, (255 << 8) | 255, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
     staleReconnectFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
     second.emitBinary(staleReconnectFrame.buffer);
 

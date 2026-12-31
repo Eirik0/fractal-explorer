@@ -9,6 +9,7 @@ export interface PassSpec {
 // Matches Rust `PASSES` in `crates/fractal_engine/src/render/pass.rs` (`step` 64..1, `samples` 1..64).
 export const PASS_SPECS: readonly PassSpec[] = [
   { label: "1/4096", sampleWeight: 1 / 4096 },
+  { label: "1/1024", sampleWeight: 1 / 1024 },
   { label: "1/256", sampleWeight: 1 / 256 },
   { label: "1/64", sampleWeight: 1 / 64 },
   { label: "1/16", sampleWeight: 1 / 16 },

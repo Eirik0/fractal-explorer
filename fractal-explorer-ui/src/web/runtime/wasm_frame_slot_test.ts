@@ -55,7 +55,7 @@ void describe("WasmFrameSlot", () => {
     poseView.setFloat64(8, 0.25, true);
     poseView.setFloat64(16, 0.0125, true);
     poseView.setFloat64(24, 0.5, true);
-    u32.set([0xffff_ffff, (128 << 8) | 0xff, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    u32.set([0xffff_ffff, (128 << 8) | 0xff, 0, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
     u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = pixelsPtr;
     u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
     u32[headerWord + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = workersPtr;
@@ -84,7 +84,7 @@ void describe("WasmFrameSlot", () => {
       passIndex: 5,
       completedPasses: 0b11111,
       enabledPasses: 0b111111,
-      passProgress: [255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0],
+      passProgress: [255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0, 0],
       width: 4,
       height: 4,
       workerCount: 1,
@@ -146,7 +146,7 @@ void describe("WasmFrameSlot", () => {
       1,
       true,
     );
-    u32.set([0, 255 << 8, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    u32.set([0, 255 << 8, 0, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
     u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = 1_024;
     u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
     // Out-of-bounds byte offset past the 64 KiB single page.

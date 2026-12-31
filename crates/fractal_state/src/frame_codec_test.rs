@@ -72,6 +72,77 @@ fn overlay_rect_from_words(words: &[u32; OVERLAY_RECT_WORDS]) -> OverlayRect {
   )
 }
 
+fn build_golden_frame(case: &GoldenBinaryFrame) -> FrameUpdate {
+  let workers: Vec<ActiveWorker> = case
+    .workers
+    .as_chunks::<ACTIVE_WORKER_WORDS>()
+    .0
+    .iter()
+    .map(active_worker_from_words)
+    .collect();
+  let splits: Vec<OverlayRect> =
+    case.splits.as_chunks::<OVERLAY_RECT_WORDS>().0.iter().map(overlay_rect_from_words).collect();
+  let completed: Vec<OverlayRect> = case
+    .completed
+    .as_chunks::<OVERLAY_RECT_WORDS>()
+    .0
+    .iter()
+    .map(overlay_rect_from_words)
+    .collect();
+
+  let image = Arc::new(SafeImage::new(Size::new(case.width, case.height)));
+  let view = image.as_view();
+  let batch = view.dirty_batch(1);
+  let mut tiles = Vec::with_capacity(case.tiles.len());
+  for tile in &case.tiles {
+    let step_u32 = u32::from(tile.step);
+    let grid_w = tile.width.div_ceil(step_u32);
+    let grid_h = tile.height.div_ceil(step_u32);
+    tiles.push(DirtyTile::new(
+      Rect::new(Point::new(tile.x, tile.y), Size::new(tile.width, tile.height)),
+      tile.step,
+    ));
+    for row in 0..grid_h {
+      for column in 0..grid_w {
+        let word = tile.pixels[(row * grid_w + column) as usize];
+        let [r, g, b, alpha] = word.to_le_bytes();
+        assert_eq!(alpha, 255, "golden pixel alpha must be 255 in case {}", case.name);
+        view.fill_rect(
+          Rect::new(
+            Point::new(tile.x + column * step_u32, tile.y + row * step_u32),
+            Size::new(
+              step_u32.min(tile.width - column * step_u32),
+              step_u32.min(tile.height - row * step_u32),
+            ),
+          ),
+          Rgb::new(r, g, b),
+          &batch,
+        );
+      }
+    }
+  }
+  drop(batch);
+
+  FrameUpdate {
+    render_id: case.render_id,
+    acknowledged_seq: case.acknowledged_seq,
+    pass_index: case.pass_index,
+    completed_passes: case.completed_passes,
+    enabled_passes: case.enabled_passes,
+    pass_progress: case.pass_progress,
+    viewport_pose: ViewportPose::new(
+      Point::new(case.viewport_pose.center_x, case.viewport_pose.center_y),
+      case.viewport_pose.scale_inv,
+      case.viewport_pose.rotation,
+    ),
+    image,
+    workers,
+    splits,
+    completed,
+    tiles,
+  }
+}
+
 #[test]
 fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
   let raw = include_str!("binary-frames.golden.json");
@@ -80,80 +151,18 @@ fn golden_binary_frames_and_acknowledgments_match_rust_encoder_bit_for_bit() {
   assert!(!cases.is_empty());
 
   for case in cases {
-    let workers: Vec<ActiveWorker> = case
-      .workers
-      .as_chunks::<ACTIVE_WORKER_WORDS>()
-      .0
-      .iter()
-      .map(active_worker_from_words)
-      .collect();
-    let splits: Vec<OverlayRect> =
-      case.splits.as_chunks::<OVERLAY_RECT_WORDS>().0.iter().map(overlay_rect_from_words).collect();
-    let completed: Vec<OverlayRect> = case
-      .completed
-      .as_chunks::<OVERLAY_RECT_WORDS>()
-      .0
-      .iter()
-      .map(overlay_rect_from_words)
-      .collect();
-
-    let image = Arc::new(SafeImage::new(Size::new(case.width, case.height)));
-    let view = image.as_view();
-    let batch = view.dirty_batch(1);
-    let mut tiles = Vec::with_capacity(case.tiles.len());
-    for tile in &case.tiles {
-      let step_u32 = u32::from(tile.step);
-      let grid_w = tile.width.div_ceil(step_u32);
-      let grid_h = tile.height.div_ceil(step_u32);
-      tiles.push(DirtyTile::new(
-        Rect::new(Point::new(tile.x, tile.y), Size::new(tile.width, tile.height)),
-        tile.step,
-      ));
-      for row in 0..grid_h {
-        for column in 0..grid_w {
-          let word = tile.pixels[(row * grid_w + column) as usize];
-          let [r, g, b, alpha] = word.to_le_bytes();
-          assert_eq!(alpha, 255, "golden pixel alpha must be 255 in case {}", case.name);
-          view.fill_rect(
-            Rect::new(
-              Point::new(tile.x + column * step_u32, tile.y + row * step_u32),
-              Size::new(
-                step_u32.min(tile.width - column * step_u32),
-                step_u32.min(tile.height - row * step_u32),
-              ),
-            ),
-            Rgb::new(r, g, b),
-            &batch,
-          );
-        }
-      }
-    }
-    drop(batch);
-
-    let frame = FrameUpdate {
-      render_id: case.render_id,
-      acknowledged_seq: case.acknowledged_seq,
-      pass_index: case.pass_index,
-      completed_passes: case.completed_passes,
-      enabled_passes: case.enabled_passes,
-      pass_progress: case.pass_progress,
-      viewport_pose: ViewportPose::new(
-        Point::new(case.viewport_pose.center_x, case.viewport_pose.center_y),
-        case.viewport_pose.scale_inv,
-        case.viewport_pose.rotation,
-      ),
-      image,
-      workers,
-      splits,
-      completed,
-      tiles,
-    };
-
+    let frame = build_golden_frame(&case);
     let encoded = encode_frame(case.frame_seq, &frame);
     let (chunks, remainder) = encoded.as_chunks::<4>();
     assert_eq!(remainder, [0u8; 0], "case {}", case.name);
     let actual_words: Vec<u32> = chunks.iter().copied().map(u32::from_le_bytes).collect();
     assert_eq!(actual_words, case.words, "golden mismatch in case {}", case.name);
+    assert_eq!(
+      actual_words[FRAME_PASS_PROGRESS_OFFSET_WORDS + 3] >> 8,
+      0,
+      "trailing passProgress padding bytes must be zero in case {}",
+      case.name
+    );
 
     let ack_bytes = encode_frame_ack(case.frame_seq);
     assert_eq!([u32::from_le_bytes(ack_bytes)], case.frame_ack_words.as_slice());
@@ -214,19 +223,26 @@ fn pack_worker_pass_rejects_worker_id_overflow() {
 }
 
 #[test]
+fn encode_pass_progress_words_packs_thirteen_bytes_and_zero_pads_trailing_three_bytes() {
+  let encoded = encode_pass_progress_words([u8::MAX; PASS_COUNT]);
+  assert_eq!(encoded, [u32::MAX, u32::MAX, u32::MAX, u32::from(u8::MAX)]);
+  assert_eq!(encoded[PASS_PROGRESS_WORDS - 1] >> 8, 0);
+}
+
+#[test]
 #[should_panic(expected = "exceeds frame width")]
 fn encode_frame_rejects_out_of_bounds_overlay_rect() {
   let frame = FrameUpdate {
     render_id: 1,
     acknowledged_seq: 1,
-    pass_index: 5,
+    pass_index: 6,
     completed_passes: 0,
-    enabled_passes: 1 << 5,
+    enabled_passes: 1 << 6,
     pass_progress: [0_u8; PASS_COUNT],
     viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
     image: Arc::new(SafeImage::new(Size::new(4, 4))),
     workers: Vec::new(),
-    splits: vec![OverlayRect::new(0, 5, Rect::new(Point::new(2, 0), Size::new(4, 2)))],
+    splits: vec![OverlayRect::new(0, 6, Rect::new(Point::new(2, 0), Size::new(4, 2)))],
     completed: Vec::new(),
     tiles: Vec::new(),
   };
@@ -241,9 +257,9 @@ fn encode_frame_rejects_nonzero_progress_on_disabled_pass() {
   let frame = FrameUpdate {
     render_id: 1,
     acknowledged_seq: 1,
-    pass_index: 5,
+    pass_index: 6,
     completed_passes: 0,
-    enabled_passes: 1 << 5,
+    enabled_passes: 1 << 6,
     pass_progress,
     viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
     image: Arc::new(SafeImage::new(Size::new(4, 4))),
@@ -259,13 +275,13 @@ fn encode_frame_rejects_nonzero_progress_on_disabled_pass() {
 #[should_panic(expected = "completed pass must report full pass_progress")]
 fn encode_frame_rejects_incomplete_progress_on_completed_pass() {
   let mut pass_progress = [0_u8; PASS_COUNT];
-  pass_progress[5] = 254;
+  pass_progress[6] = 254;
   let frame = FrameUpdate {
     render_id: 1,
     acknowledged_seq: 1,
-    pass_index: 5,
-    completed_passes: 1 << 5,
-    enabled_passes: 1 << 5,
+    pass_index: 6,
+    completed_passes: 1 << 6,
+    enabled_passes: 1 << 6,
     pass_progress,
     viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
     image: Arc::new(SafeImage::new(Size::new(4, 4))),

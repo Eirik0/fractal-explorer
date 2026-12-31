@@ -19,7 +19,7 @@ import {
 } from "./testing/wait_conditions.ts";
 
 const DESKTOP_VIEWPORT = { width: 1280, height: 720 };
-const DEFAULT_PASS_BADGE_COUNT = 9;
+const DEFAULT_PASS_BADGE_COUNT = 10;
 const COMPLEX_CENTER_PATTERN = /^-?\d+(?:\.\d+)? [+-] \d+(?:\.\d+)?i$/u;
 
 void describe("Headless browser E2E interactions, fractal switching, and tab preemption", () => {

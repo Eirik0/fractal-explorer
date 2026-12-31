@@ -103,10 +103,10 @@ fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
   FrameUpdate {
     render_id: 3,
     acknowledged_seq: ack_seq,
-    pass_index: 5,
-    completed_passes: 0b0010_0000,
-    enabled_passes: 0b0011_1111,
-    pass_progress: [255, 255, 255, 255, 128, 255, 0, 0, 0, 0, 0, 0],
+    pass_index: 6,
+    completed_passes: 0b0100_0000,
+    enabled_passes: 0b1_0000_0111_1111,
+    pass_progress: [255, 255, 255, 255, 255, 128, 255, 0, 0, 0, 0, 0, 77],
     viewport_pose: ViewportPose {
       center: Point::new(-0.5, 0.25),
       scale_inv: 0.0125,
@@ -115,13 +115,13 @@ fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
     image,
     workers: vec![ActiveWorker {
       worker_id: 0,
-      pass_index: 5,
+      pass_index: 6,
       task_id: 7,
       bounds: top,
       cursor: Some(Point::new(1, 0)),
     }],
-    splits: vec![OverlayRect::new(0, 5, top), OverlayRect::new(1, 5, bottom)],
-    completed: vec![OverlayRect::new(0, 5, Rect::new(Point::new(0, 0), size))],
+    splits: vec![OverlayRect::new(0, 6, top), OverlayRect::new(1, 6, bottom)],
+    completed: vec![OverlayRect::new(0, 6, Rect::new(Point::new(0, 0), size))],
     tiles: vec![DirtyTile::new(Rect::new(Point::new(0, 0), size), 64)],
   }
 }
@@ -150,12 +150,12 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
 
   assert!(slot.try_acquire_read());
   assert!(!slot.try_acquire_read());
-  assert_eq!(FRAME_SLOT_HEADER_WORDS, 28);
-  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 24);
+  assert_eq!(FRAME_SLOT_HEADER_WORDS, 29);
+  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 25);
   assert_eq!(slot.header_word(0), 1);
   assert_eq!(slot.header_word(1), 3);
   assert_eq!(slot.header_word(2), 9);
-  assert_eq!(slot.header_word(3), 5);
+  assert_eq!(slot.header_word(3), 6);
   assert_eq!(slot.header_word(6), 4);
   assert_eq!(slot.header_word(7), 4);
   assert_eq!(slot.header_word(8), 1);
@@ -163,26 +163,27 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
   assert_eq!(slot.header_word(10), 1);
   assert_eq!(slot.header_word(11), 1);
   assert_eq!(
-    [slot.header_word(20), slot.header_word(21), slot.header_word(22)],
+    [slot.header_word(20), slot.header_word(21), slot.header_word(22), slot.header_word(23)],
     [
       u32::from_le_bytes([255, 255, 255, 255]),
-      u32::from_le_bytes([128, 255, 0, 0]),
+      u32::from_le_bytes([255, 128, 255, 0]),
       u32::from_le_bytes([0, 0, 0, 0]),
+      u32::from_le_bytes([77, 0, 0, 0]),
     ]
   );
-  assert_eq!(slot.header_word(24), 4);
+  assert_eq!(slot.header_word(25), 4);
   assert_eq!(
     slot.read_pose(),
     ViewportPose { center: Point::new(-0.5, 0.25), scale_inv: 0.0125, rotation: 0.5 }
   );
   assert_eq!(slot.tile_words(0), [0, 0, pack_tile_width_step(4, 64), 4]);
   let snapshot = slot.snapshot_telemetry();
-  assert_eq!(snapshot.workers, vec![pack_worker_pass(0, 5), 7, 1, 0, 0, 0, 4, 2]);
+  assert_eq!(snapshot.workers, vec![pack_worker_pass(0, 6), 7, 1, 0, 0, 0, 4, 2]);
   assert_eq!(
     snapshot.splits,
-    vec![pack_worker_pass(0, 5), 0, 0, 4, 2, pack_worker_pass(1, 5), 0, 2, 4, 2]
+    vec![pack_worker_pass(0, 6), 0, 0, 4, 2, pack_worker_pass(1, 6), 0, 2, 4, 2]
   );
-  assert_eq!(snapshot.completed, vec![pack_worker_pass(0, 5), 0, 0, 4, 4]);
+  assert_eq!(snapshot.completed, vec![pack_worker_pass(0, 6), 0, 0, 4, 4]);
   let first_pixel =
     slot.with_pinned_image(|pinned| pinned.as_atomic_slice()[0].load(Ordering::Relaxed)).unwrap();
   assert_eq!(first_pixel, Rgb::new(10, 20, 30).to_u32());
@@ -230,7 +231,7 @@ fn frame_slot_grows_uncapped_telemetry_bursts_without_truncation() {
       pass_index: 4,
       completed_passes: 0b1111,
       enabled_passes: 0b1_1111,
-      pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0],
+      pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image,
       workers: Vec::new(),
@@ -283,7 +284,7 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       pass_index: 4,
       completed_passes: 0b1111,
       enabled_passes: 0b1_1111,
-      pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0],
+      pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: exact_threshold_workers,
@@ -316,7 +317,7 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       pass_index: 5,
       completed_passes: 0b1_1111,
       enabled_passes: 0b11_1111,
-      pass_progress: [255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0],
+      pass_progress: [255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: Vec::new(),

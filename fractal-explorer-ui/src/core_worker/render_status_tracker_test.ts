@@ -10,10 +10,10 @@ function sampleHeader(overrides?: Partial<DecodedFrameHeader>): DecodedFrameHead
     frameSeq: 1,
     renderId: 1,
     acknowledgedSeq: 7,
-    passIndex: 8,
-    completedPasses: 0x1ff,
-    enabledPasses: 0x1ff,
-    passProgress: [255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0],
+    passIndex: 9,
+    completedPasses: 0x3ff,
+    enabledPasses: 0x3ff,
+    passProgress: [255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0],
     width: 800,
     height: 600,
     workerCount: 0,
@@ -45,7 +45,7 @@ void describe("WorkerRenderStatusTracker", () => {
     const staleBoot = tracker.nextUpdate(true, 8);
     assert.deepEqual(staleBoot, {
       type: WORKER_RENDER_STATUS,
-      progress: { phase: "restarting", active: true, enabledPasses: 0x1ff },
+      progress: { phase: "restarting", active: true, enabledPasses: 0x3ff },
       viewport: {
         pose: { centerX: -0.6, centerY: 0, scaleInv: 0.005, rotation: 0.25 },
         width: 800,
@@ -59,7 +59,7 @@ void describe("WorkerRenderStatusTracker", () => {
         acknowledgedSeq: 0,
         passIndex: 4,
         completedPasses: 0b1111,
-        passProgress: [255, 255, 255, 255, 64, 0, 0, 0, 0, 0, 0, 0],
+        passProgress: [255, 255, 255, 255, 64, 0, 0, 0, 0, 0, 0, 0, 0],
       }),
     );
     assert.equal(tracker.nextUpdate(true, 8), undefined);
@@ -67,15 +67,15 @@ void describe("WorkerRenderStatusTracker", () => {
     // Partial frame reaching seq=7 enters live progress even while seq=8 is already in flight.
     const partial = sampleHeader({
       acknowledgedSeq: 7,
-      passIndex: 5,
-      completedPasses: 0b1_1111,
-      passProgress: [255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0],
+      passIndex: 6,
+      completedPasses: 0b11_1111,
+      passProgress: [255, 255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0],
     });
     tracker.recordHeader(partial);
     const activeUpdate = tracker.nextUpdate(true, 8);
     assert.ok(activeUpdate?.progress.phase === "progress");
     assert.equal(activeUpdate.progress.active, true);
-    assert.equal(activeUpdate.progress.passProgress[5], 128);
+    assert.equal(activeUpdate.progress.passProgress[6], 128);
     assert.equal(tracker.nextUpdate(true, 8), undefined);
 
     // Continuous drag commands mid-render do not wipe live progress back to phase="restarting".
@@ -91,7 +91,7 @@ void describe("WorkerRenderStatusTracker", () => {
     const dragStart = tracker.nextUpdate(true, 9);
     assert.ok(dragStart?.progress.phase === "restarting");
     assert.equal(dragStart.progress.active, true);
-    assert.equal(dragStart.progress.enabledPasses, 0x1ff);
+    assert.equal(dragStart.progress.enabledPasses, 0x3ff);
     assert.equal(tracker.nextUpdate(true, 10), undefined);
 
     tracker.recordHeader(sampleHeader({ acknowledgedSeq: 8 }));
@@ -102,7 +102,7 @@ void describe("WorkerRenderStatusTracker", () => {
         acknowledgedSeq: 9,
         passIndex: 4,
         completedPasses: 0b1111,
-        passProgress: [255, 255, 255, 255, 160, 0, 0, 0, 0, 0, 0, 0],
+        passProgress: [255, 255, 255, 255, 160, 0, 0, 0, 0, 0, 0, 0, 0],
       }),
     );
     const liveDrag = tracker.nextUpdate(true, 10);
@@ -119,15 +119,15 @@ void describe("WorkerRenderStatusTracker", () => {
     tracker.recordHeader(
       sampleHeader({
         acknowledgedSeq: 11,
-        passIndex: 5,
-        completedPasses: 0b1_1111,
-        passProgress: [255, 255, 255, 255, 255, 96, 0, 0, 0, 0, 0, 0],
+        passIndex: 6,
+        completedPasses: 0b11_1111,
+        passProgress: [255, 255, 255, 255, 255, 255, 96, 0, 0, 0, 0, 0, 0],
       }),
     );
     const immediateActive = tracker.nextUpdate(true, 11);
     assert.ok(immediateActive?.progress.phase === "progress");
     assert.equal(immediateActive.progress.active, true);
-    assert.equal(immediateActive.progress.passProgress[5], 96);
+    assert.equal(immediateActive.progress.passProgress[6], 96);
   });
 
   void it("keeps restarting paused on disconnect and re-latches awaitingMinSeq on resume", () => {
@@ -143,13 +143,13 @@ void describe("WorkerRenderStatusTracker", () => {
     assert.deepEqual(restartEleven?.progress, {
       phase: "restarting",
       active: true,
-      enabledPasses: 0x1ff,
+      enabledPasses: 0x3ff,
     });
     const pausedRestart = tracker.nextUpdate(false, 11);
     assert.deepEqual(pausedRestart?.progress, {
       phase: "restarting",
       active: false,
-      enabledPasses: 0x1ff,
+      enabledPasses: 0x3ff,
     });
     assert.equal(tracker.nextUpdate(false, 11), undefined);
 
@@ -157,7 +157,7 @@ void describe("WorkerRenderStatusTracker", () => {
     assert.deepEqual(resumedRestart?.progress, {
       phase: "restarting",
       active: true,
-      enabledPasses: 0x1ff,
+      enabledPasses: 0x3ff,
     });
     tracker.recordHeader(sampleHeader({ acknowledgedSeq: 11 }));
     assert.equal(tracker.nextUpdate(true, 12), undefined);
@@ -167,7 +167,7 @@ void describe("WorkerRenderStatusTracker", () => {
         acknowledgedSeq: 12,
         passIndex: 4,
         completedPasses: 0b1111,
-        passProgress: [255, 255, 255, 255, 192, 0, 0, 0, 0, 0, 0, 0],
+        passProgress: [255, 255, 255, 255, 192, 0, 0, 0, 0, 0, 0, 0, 0],
       }),
     );
     const liveResumed = tracker.nextUpdate(true, 12);
@@ -207,7 +207,7 @@ void describe("WorkerRenderStatusTracker", () => {
         acknowledgedSeq: 1,
         passIndex: 4,
         completedPasses: 0b1111,
-        passProgress: [255, 255, 255, 255, 112, 0, 0, 0, 0, 0, 0, 0],
+        passProgress: [255, 255, 255, 255, 112, 0, 0, 0, 0, 0, 0, 0, 0],
       }),
     );
     const freshReconnectFrame = tracker.nextUpdate(true, 1);

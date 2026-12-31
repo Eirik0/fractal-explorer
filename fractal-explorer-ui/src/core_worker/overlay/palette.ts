@@ -14,6 +14,7 @@ const MONOCHROME_OVERLAY_STYLE = "rgb(255 255 255)";
 
 // Cool sky/cyan for coarse passes -> emerald at 1x -> warm gold/orange/magenta for AA passes.
 const PASS_STYLES: readonly string[] = [
+  "hsl(224 86% 70%)",
   "hsl(214 86% 68%)",
   "hsl(204 86% 66%)",
   "hsl(194 86% 64%)",
