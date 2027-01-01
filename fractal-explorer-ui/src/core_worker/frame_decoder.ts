@@ -5,8 +5,11 @@ import {
   ACTIVE_WORKER_WORDS,
   FRAME_ACK_WORDS,
   FRAME_HEADER_WORDS,
+  FRAME_PAN_X_WORD,
+  FRAME_PAN_Y_WORD,
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
+  FRAME_SURFACE_EPOCH_WORD,
   OVERLAY_RECT_WORDS,
   PASS_PROGRESS_WORDS,
   TILE_HEADER_WORDS,
@@ -91,6 +94,9 @@ export interface FrameStatusHeader extends FrameSettlementState {
 export interface DecodedFrameHeader extends FrameStatusHeader {
   readonly frameSeq: number;
   readonly renderId: number;
+  readonly surfaceEpoch: number;
+  readonly panX: number;
+  readonly panY: number;
   readonly workerCount: number;
   readonly splitCount: number;
   readonly completedCount: number;
@@ -99,6 +105,9 @@ export interface DecodedFrameHeader extends FrameStatusHeader {
 
 export interface DecodedFrame extends FrameTelemetry, FrameStatusHeader {
   readonly frameSeq: number;
+  readonly surfaceEpoch: number;
+  readonly panX: number;
+  readonly panY: number;
   readonly tiles: readonly DecodedTile[];
 }
 
@@ -128,6 +137,9 @@ export function decodeFrame(data: ArrayBuffer): DecodedFrame {
     width: header.width,
     height: header.height,
     viewportPose: header.viewportPose,
+    surfaceEpoch: header.surfaceEpoch,
+    panX: header.panX,
+    panY: header.panY,
     workers: sliceWords(words, FRAME_HEADER_WORDS, splitOffset),
     splits: sliceWords(words, splitOffset, completedOffset),
     completed: sliceWords(words, completedOffset, tileOffset),
@@ -168,6 +180,10 @@ export function decodeFrameHeader(words: Uint32Array, wordOffset = 0): DecodedFr
     completedPasses,
     enabledPasses,
   );
+  const surfaceEpoch = readTelemetryWord(words, wordOffset + FRAME_SURFACE_EPOCH_WORD);
+  assert(surfaceEpoch > 0, "Frame surfaceEpoch must be non-zero");
+  const panX = readTelemetryWord(words, wordOffset + FRAME_PAN_X_WORD) | 0;
+  const panY = readTelemetryWord(words, wordOffset + FRAME_PAN_Y_WORD) | 0;
 
   return {
     frameSeq,
@@ -179,6 +195,9 @@ export function decodeFrameHeader(words: Uint32Array, wordOffset = 0): DecodedFr
     passProgress,
     width,
     height,
+    surfaceEpoch,
+    panX,
+    panY,
     workerCount,
     splitCount,
     completedCount,

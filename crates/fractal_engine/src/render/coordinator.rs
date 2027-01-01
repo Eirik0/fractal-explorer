@@ -1,104 +1,40 @@
 use std::sync::Arc;
 
-use fractal_core::{
-  CartesianSpace,
-  DIRTY_TILE_SIZE,
-  Rect,
-  Size,
-  SplitEligibility,
-  TaskControl,
-  ViewTransform,
-  ViewportView,
-};
+use fractal_core::{CartesianSpace, Rect, SafeImage, Size};
 
+use self::scheduler::{StageDispatch, WorkerScheduler};
 use super::config::RenderConfig;
-use super::frame::{
-  ActiveWorkerEntry,
-  FrameState,
-  OverlayRect,
-  RenderStart,
+use super::frame::{FrameState, OverlayRect, RenderStart};
+use super::pass::PassMask;
+use super::task::{RenderResult, SplitWork};
+use super::valid_rects::{
+  NextStage,
+  ValidRects,
   cropped_regions,
-  union_adjacent_rects,
+  decompose_exposed_regions,
+  exact_integer_pan,
 };
-use super::pass::{PASSES, PassMask};
-use super::task::{RenderResult, RenderTask, RenderWork};
-use super::viewport::{PartitionMode, ViewportState, partition_viewport};
+use super::viewport::ViewportState;
 
-#[derive(Clone, Debug)]
-pub enum RenderCommand {
-  SetSize { size: Size<u32> },
-  TransformView { transform: ViewTransform },
-  SetView { view: ViewportView },
-  ResetView,
-  SetConfig { config: RenderConfig },
-}
+mod command;
+mod scheduler;
 
-#[derive(Debug)]
-pub struct WorkerAssignment {
-  pub worker_id: usize,
-  pub task: RenderTask,
-}
+pub use self::command::{BeginCommand, PendingBatch, RenderCommand, WorkerAssignment};
 
-/// Result of [`RenderCoordinator::begin_command`], enforcing explicit `acknowledged_seq`
-/// propagation on spatial/config no-ops across all runtime hosts.
-#[derive(Debug)]
-#[must_use]
-pub enum BeginCommand {
-  Drain { batch: PendingBatch },
-  AcknowledgeNoOp { seq: u32 },
-}
-
-/// Coalesces resize, camera, config, and pause bursts while in-flight workers drain after
-/// cancellation.
-#[derive(Debug)]
-#[must_use]
-pub struct PendingBatch {
-  pending_space_size: Option<Size<u32>>,
-  acknowledged_seq: Option<u32>,
-  should_render: bool,
-}
-
-impl PendingBatch {
-  pub const fn pause(&mut self) {
-    self.should_render = false;
-  }
-
-  pub const fn reset_acknowledged_seq(&mut self) {
-    if self.acknowledged_seq.is_some() {
-      self.acknowledged_seq = Some(0);
-    }
-  }
-
-  const fn from_size(seq: u32, size: Size<u32>) -> Self {
-    Self { pending_space_size: Some(size), acknowledged_seq: Some(seq), should_render: true }
-  }
-
-  const fn render(seq: u32) -> Self {
-    Self { pending_space_size: None, acknowledged_seq: Some(seq), should_render: true }
-  }
-
-  const fn paused() -> Self {
-    Self { pending_space_size: None, acknowledged_seq: None, should_render: false }
-  }
-}
-
-#[derive(Debug)]
-struct ActiveTask {
-  control: Arc<TaskControl>,
-  bounds: Rect<u32>,
-  task_id: u32,
-}
-
-/// Runtime-agnostic work-stealing scheduler and viewport/command coalescing state machine.
+/// Runtime-agnostic command coalescing, lossless integer-pan `ValidRects` tracker, and staged
+/// render orchestrator delegating worker slots and work stealing to `WorkerScheduler`.
 #[derive(Debug)]
 pub struct RenderCoordinator {
   config: RenderConfig,
   active_stage: PassMask,
+  valid_rects: ValidRects,
+  valid_rects_baseline: ValidRects,
   viewport: Option<ViewportState>,
+  surface_epoch: u32,
+  pan_x: i32,
+  pan_y: i32,
   has_valid_render: bool,
-  active_count: usize,
-  next_task_id: u32,
-  active_tasks: Box<[Option<ActiveTask>]>,
+  scheduler: WorkerScheduler,
 }
 
 impl RenderCoordinator {
@@ -106,15 +42,17 @@ impl RenderCoordinator {
   pub fn new(config: RenderConfig) -> Self {
     let max_threads = usize::try_from(config.max_threads().get()).expect("u32 fits in usize");
     let active_stage = config.passes.first_stage();
-    let active_tasks = (0..max_threads).map(|_| None).collect::<Vec<_>>().into_boxed_slice();
     Self {
       config,
       active_stage,
+      valid_rects: ValidRects::empty(),
+      valid_rects_baseline: ValidRects::empty(),
       viewport: None,
+      surface_epoch: 0,
+      pan_x: 0,
+      pan_y: 0,
       has_valid_render: false,
-      active_count: 0,
-      next_task_id: 0,
-      active_tasks,
+      scheduler: WorkerScheduler::new(max_threads),
     }
   }
 
@@ -129,12 +67,20 @@ impl RenderCoordinator {
       return BeginCommand::Drain { batch: PendingBatch::from_size(seq, size) };
     }
 
+    let exact_pan = match &command {
+      RenderCommand::TransformView { transform } => exact_integer_pan(*transform),
+      RenderCommand::SetView { .. }
+      | RenderCommand::ResetView
+      | RenderCommand::SetConfig { .. } => None,
+      RenderCommand::SetSize { .. } => unreachable!("SetSize handled above"),
+    };
     let changed = self.apply_non_size_command(command);
     if !changed && (self.has_valid_render || self.viewport.is_none()) {
       return BeginCommand::AcknowledgeNoOp { seq };
     }
     self.cancel_active_workers();
-    BeginCommand::Drain { batch: PendingBatch::render(seq) }
+    let pan_shift = if changed { exact_pan } else { None };
+    BeginCommand::Drain { batch: PendingBatch::render(seq, pan_shift) }
   }
 
   pub fn begin_pause(&mut self) -> Option<PendingBatch> {
@@ -146,14 +92,11 @@ impl RenderCoordinator {
   }
 
   pub fn cancel_active_workers(&self) {
-    for task in self.active_tasks.iter().flatten() {
-      task.control.request_cancel();
-    }
+    self.scheduler.cancel_active_workers();
   }
 
   pub fn reclaim_worker(&mut self, worker_id: usize) {
-    self.active_tasks[worker_id].take().expect("reclaimed worker must be active");
-    self.active_count -= 1;
+    self.scheduler.reclaim_worker(worker_id);
   }
 
   pub fn apply_queued_command(
@@ -166,19 +109,45 @@ impl RenderCoordinator {
     match command {
       RenderCommand::SetSize { size } => {
         batch.pending_space_size = Some(size);
+        batch.pan_shift = None;
         batch.should_render = true;
       }
       RenderCommand::SetConfig { config } => {
         self.apply_non_size_command(RenderCommand::SetConfig { config });
+        batch.pan_shift = None;
         batch.should_render = true;
       }
-      command @ (RenderCommand::TransformView { .. }
-      | RenderCommand::SetView { .. }
-      | RenderCommand::ResetView) => {
+      RenderCommand::TransformView { transform } => {
+        if let Some(size) = batch.pending_space_size.take() {
+          self.sync_viewport_space_size(size);
+          batch.pan_shift = None;
+        }
+        let exact_pan = exact_integer_pan(transform);
+        let changed = self.apply_non_size_command(RenderCommand::TransformView { transform });
+        if changed {
+          batch.pan_shift = match (batch.pan_shift, exact_pan) {
+            (Some((total_x, total_y)), Some((dx, dy))) => {
+              total_x.checked_add(dx).zip(total_y.checked_add(dy))
+            }
+            _ => None,
+          };
+        }
+        batch.should_render = true;
+      }
+      RenderCommand::SetView { view } => {
         if let Some(size) = batch.pending_space_size.take() {
           self.sync_viewport_space_size(size);
         }
-        self.apply_non_size_command(command);
+        self.apply_non_size_command(RenderCommand::SetView { view });
+        batch.pan_shift = None;
+        batch.should_render = true;
+      }
+      RenderCommand::ResetView => {
+        if let Some(size) = batch.pending_space_size.take() {
+          self.sync_viewport_space_size(size);
+        }
+        self.apply_non_size_command(RenderCommand::ResetView);
+        batch.pan_shift = None;
         batch.should_render = true;
       }
     }
@@ -198,12 +167,26 @@ impl RenderCoordinator {
       self.is_all_workers_available(),
       "all cancelled workers must be reclaimed before finishing batch"
     );
+
+    if let Some(size) = self.viewport.as_ref().and_then(ViewportState::allocated_image_size) {
+      self.valid_rects.restore_to_published(
+        &self.valid_rects_baseline,
+        frame_state.published_completed_passes(),
+        size,
+      );
+    } else {
+      self.valid_rects.clear();
+    }
+    self.scheduler.clear_pending_regions();
+
     if let Some(size) = batch.pending_space_size {
       self.sync_viewport_space_size(size);
     }
 
     if !batch.should_render {
       self.has_valid_render = false;
+      self.valid_rects.clear();
+      self.valid_rects_baseline.clear();
       frame_state.abort_render();
       return Vec::new();
     }
@@ -211,7 +194,7 @@ impl RenderCoordinator {
       return Vec::new();
     }
     let acknowledged_seq = batch.acknowledged_seq.expect("render batch carries command sequence");
-    self.start_render(acknowledged_seq, frame_state)
+    self.start_render(acknowledged_seq, batch.pan_shift, frame_state)
   }
 
   #[must_use]
@@ -222,79 +205,15 @@ impl RenderCoordinator {
     frame_state: &mut FrameState,
   ) -> Vec<WorkerAssignment> {
     match result {
-      RenderResult::Split { split } => {
-        let previous_bounds =
-          self.active_tasks[worker_id].as_ref().expect("split worker must be active").bounds;
-        let left_bounds = split.left_work.image().bounds();
-        let left_pass = u32::from(split.left_work.current_pass());
-        let mut assignments = Vec::with_capacity(2);
-        assignments.push(self.assign_existing_worker(worker_id, split.left_work));
-
-        let worker_id_u32 = u32::try_from(worker_id).expect("worker_id fits in u32");
-        let (split_pair, remaining_bounds) = match split.right_work {
-          Some(right_work) => {
-            let target_threads =
-              usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
-            assert!(self.active_count < target_threads, "split exceeded configured thread_count");
-            let right_bounds = right_work.image().bounds();
-            let right_pass = u32::from(right_work.current_pass());
-            let combined_bounds = union_adjacent_rects(left_bounds, right_bounds);
-            let right_assignment = self.assign_new_worker(right_work);
-            let right_worker_id =
-              u32::try_from(right_assignment.worker_id).expect("worker_id fits in u32");
-            assignments.push(right_assignment);
-            (
-              Some([
-                OverlayRect::new(worker_id_u32, left_pass, left_bounds),
-                OverlayRect::new(right_worker_id, right_pass, right_bounds),
-              ]),
-              combined_bounds,
-            )
-          }
-          None => (None, left_bounds),
-        };
-
-        let is_final_stage = self.config.passes.next_stage(self.active_stage).is_none();
-        let cropped = if is_final_stage {
-          let last_pass =
-            u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
-          cropped_regions(previous_bounds, remaining_bounds)
-            .map(|rect| rect.map(|bounds| OverlayRect::new(worker_id_u32, last_pass, bounds)))
-        } else {
-          [None; 4]
-        };
-        self.schedule_splits();
-        frame_state.record_split(self.active_worker_entries(), split_pair, cropped);
-        assignments
-      }
-      RenderResult::Complete => {
-        let completed_bounds =
-          self.active_tasks[worker_id].take().expect("completed worker must be active").bounds;
-        self.active_count -= 1;
-        if let Some(next_stage) = self.config.passes.next_stage(self.active_stage) {
-          if self.is_all_workers_available() {
-            return self.launch_next_stage(next_stage, frame_state);
-          }
-          self.schedule_splits();
-          frame_state.refresh_workers(self.active_worker_entries());
-          return Vec::new();
-        }
-        if !self.is_all_workers_available() {
-          self.schedule_splits();
-        }
-        let worker_id_u32 = u32::try_from(worker_id).expect("worker_id fits in u32");
-        let last_pass =
-          u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
-        frame_state.complete_task(
-          self.active_worker_entries(),
-          OverlayRect::new(worker_id_u32, last_pass, completed_bounds),
-        );
-        Vec::new()
-      }
+      RenderResult::Split { split } => self.complete_split(worker_id, *split, frame_state),
+      RenderResult::Complete => self.complete_finished_worker(worker_id, frame_state),
       RenderResult::Yield { work } => {
-        let assignment = self.assign_existing_worker(worker_id, *work);
-        self.schedule_splits();
-        frame_state.refresh_workers(self.active_worker_entries());
+        let dispatch = stage_dispatch(&self.config, self.active_stage, self.viewport.as_ref());
+        let assignment = self.scheduler.resume_yield(worker_id, *work, dispatch);
+        frame_state.refresh_workers(
+          self.scheduler.active_worker_entries(),
+          self.scheduler.pending_regions(),
+        );
         vec![assignment]
       }
       RenderResult::Cancelled => {
@@ -305,7 +224,92 @@ impl RenderCoordinator {
 
   #[must_use]
   pub const fn is_all_workers_available(&self) -> bool {
-    self.active_count == 0
+    self.scheduler.is_all_workers_available()
+  }
+
+  fn complete_split(
+    &mut self,
+    worker_id: usize,
+    split: SplitWork,
+    frame_state: &mut FrameState,
+  ) -> Vec<WorkerAssignment> {
+    let dispatch = stage_dispatch(&self.config, self.active_stage, self.viewport.as_ref());
+    let outcome = self.scheduler.apply_split(worker_id, split, dispatch);
+    let worker_id_u32 = u32::try_from(worker_id).expect("worker_id fits in u32");
+    let cropped = if self.is_final_stage() {
+      let last_pass =
+        u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
+      cropped_regions(outcome.previous_bounds, outcome.remaining_bounds)
+        .map(|rect| rect.map(|bounds| OverlayRect::new(worker_id_u32, last_pass, bounds)))
+    } else {
+      [None; 4]
+    };
+    frame_state.record_split(
+      self.scheduler.active_worker_entries(),
+      self.scheduler.pending_regions(),
+      outcome.split_pair,
+      cropped,
+    );
+    outcome.assignments
+  }
+
+  fn complete_finished_worker(
+    &mut self,
+    worker_id: usize,
+    frame_state: &mut FrameState,
+  ) -> Vec<WorkerAssignment> {
+    let completed_bounds = self.scheduler.take_completed_bounds(worker_id);
+    let image = self
+      .viewport
+      .as_ref()
+      .expect("completed worker requires initialized viewport")
+      .current_image();
+    let dispatch = stage_dispatch(&self.config, self.active_stage, self.viewport.as_ref());
+    if let Some(assignment) = self.scheduler.assign_next_pending(&image, dispatch) {
+      let completed_overlay = self.final_stage_overlay(worker_id, completed_bounds);
+      frame_state.refresh_after_completion(
+        self.scheduler.active_worker_entries(),
+        self.scheduler.pending_regions(),
+        &self.valid_rects,
+        completed_overlay,
+      );
+      return vec![assignment];
+    }
+
+    if self.is_all_workers_available() {
+      let viewport_size = image.size();
+      self.valid_rects.record_stage_completed(self.active_stage, viewport_size);
+      if let Some(next_stage) = self.valid_rects.next_stage(self.config.passes, viewport_size) {
+        return self.launch_next_stage(next_stage, frame_state);
+      }
+      let completed_overlay = self.final_stage_overlay(worker_id, completed_bounds);
+      frame_state.refresh_after_completion(
+        self.scheduler.active_worker_entries(),
+        self.scheduler.pending_regions(),
+        &self.valid_rects,
+        completed_overlay,
+      );
+      return Vec::new();
+    }
+
+    self.scheduler.schedule_splits(self.active_stage, self.config.thread_count().get());
+    let completed_overlay = self.final_stage_overlay(worker_id, completed_bounds);
+    frame_state.refresh_after_completion(
+      self.scheduler.active_worker_entries(),
+      self.scheduler.pending_regions(),
+      &self.valid_rects,
+      completed_overlay,
+    );
+    Vec::new()
+  }
+
+  fn final_stage_overlay(&self, worker_id: usize, bounds: Rect<u32>) -> Option<OverlayRect> {
+    self.is_final_stage().then(|| {
+      let worker_id_u32 = u32::try_from(worker_id).expect("worker_id fits in u32");
+      let last_pass =
+        u32::try_from(self.config.passes.last_pass()).expect("pass index fits in u32");
+      OverlayRect::new(worker_id_u32, last_pass, bounds)
+    })
   }
 
   fn sync_viewport_space_size(&mut self, size: Size<u32>) {
@@ -351,177 +355,172 @@ impl RenderCoordinator {
   fn start_render(
     &mut self,
     acknowledged_seq: u32,
+    pan_shift: Option<(i32, i32)>,
     frame_state: &mut FrameState,
   ) -> Vec<WorkerAssignment> {
-    frame_state.release_image();
-    let stage = self.config.passes.first_stage();
-    self.active_stage = stage;
-    let viewport = self.viewport.as_mut().expect("render requires initialized viewport");
-    let pose = viewport.cartesian_space().pose();
-    let image = viewport.acquire_writable_image(!stage.includes_full_tile_coarse());
-    let partition_mode = if stage.starts_with_coarse_pass() {
-      PartitionMode::CoarseTileAligned
-    } else {
-      PartitionMode::CoarseAlignedWithPixelFallback
-    };
-    let sub_images = partition_viewport(&image, self.config.thread_count(), partition_mode);
-    let mut assignments = Vec::with_capacity(sub_images.len());
-    let initial_pass = u32::try_from(stage.first_pass()).expect("pass index fits in u32");
-    let record_initial_splits = sub_images.len() > 1;
-    let mut initial_splits =
-      Vec::with_capacity(if record_initial_splits { sub_images.len() } else { 0 });
-
-    for sub_image in sub_images {
-      let bounds = sub_image.bounds();
-      let work = RenderWork::new(sub_image, self.config.strategy, stage);
-      let assignment = self.assign_new_worker(work);
-      if record_initial_splits {
-        let worker_id = u32::try_from(assignment.worker_id).expect("worker_id fits in u32");
-        initial_splits.push(OverlayRect::new(worker_id, initial_pass, bounds));
-      }
-      assignments.push(assignment);
+    if let Some((dx, dy)) = pan_shift
+      && let Some(assignments) = self.try_start_pan_render(acknowledged_seq, dx, dy, frame_state)
+    {
+      return assignments;
     }
 
+    frame_state.release_image();
+    self.valid_rects.clear();
+    self.surface_epoch = next_surface_epoch(self.surface_epoch);
+    self.pan_x = 0;
+    self.pan_y = 0;
+
+    let stage = self.config.passes.first_stage();
+    let viewport = self.viewport.as_mut().expect("render requires initialized viewport");
+    let image = viewport.acquire_writable_image(!stage.includes_full_tile_coarse());
+    self.launch_initial_stage(
+      image,
+      NextStage { stage, valid_rect: None },
+      acknowledged_seq,
+      frame_state,
+    )
+  }
+
+  fn try_start_pan_render(
+    &mut self,
+    acknowledged_seq: u32,
+    dx: i32,
+    dy: i32,
+    frame_state: &mut FrameState,
+  ) -> Option<Vec<WorkerAssignment>> {
+    if !self.has_valid_render || frame_state.needs_full_sync() {
+      return None;
+    }
+    let size = self.viewport.as_ref()?.allocated_image_size()?;
+
+    if dx == 0 && dy == 0 {
+      let Some(next_stage) = self.valid_rects.next_stage(self.config.passes, size) else {
+        frame_state.acknowledge_seq(acknowledged_seq);
+        return Some(Vec::new());
+      };
+      let image = self.viewport.as_ref()?.current_image();
+      return Some(self.launch_initial_stage(image, next_stage, acknowledged_seq, frame_state));
+    }
+
+    let next_pan_x = self.pan_x.checked_add(dx)?;
+    let next_pan_y = self.pan_y.checked_add(dy)?;
+
+    let mut shifted_rects = self.valid_rects;
+    let valid_bounds = shifted_rects.shift(dx, dy, size)?;
+    let next_stage = shifted_rects.next_stage(self.config.passes, size)?;
+
+    frame_state.release_image();
+    let image = self.viewport.as_mut()?.acquire_shifted_image(dx, dy, valid_bounds)?;
+    self.valid_rects = shifted_rects;
+    self.pan_x = next_pan_x;
+    self.pan_y = next_pan_y;
+    Some(self.launch_initial_stage(image, next_stage, acknowledged_seq, frame_state))
+  }
+
+  fn launch_initial_stage(
+    &mut self,
+    image: Arc<SafeImage>,
+    next_stage: NextStage,
+    acknowledged_seq: u32,
+    frame_state: &mut FrameState,
+  ) -> Vec<WorkerAssignment> {
+    self.valid_rects_baseline = self.valid_rects;
+    let pose =
+      stage_dispatch(&self.config, next_stage.stage, self.viewport.as_ref()).cartesian_space.pose();
+    let assignments = self.dispatch_stage(&image, next_stage);
+    let initial_pass =
+      u32::try_from(next_stage.stage.first_pass()).expect("pass index fits in u32");
+    let initial_splits = if assignments.len() > 1 {
+      assignments
+        .iter()
+        .map(|assignment| {
+          let worker_id = u32::try_from(assignment.worker_id).expect("worker_id fits in u32");
+          OverlayRect::new(worker_id, initial_pass, assignment.task.work.image().bounds())
+        })
+        .collect()
+    } else {
+      Vec::new()
+    };
+
     self.has_valid_render = true;
-    self.schedule_splits();
     frame_state.start_render(
       RenderStart {
         image,
         acknowledged_seq,
         passes: self.config.passes,
-        stage_passes: stage,
+        stage_passes: next_stage.stage,
+        valid_rects: self.valid_rects,
         viewport_pose: pose,
+        surface_epoch: self.surface_epoch,
+        pan_x: self.pan_x,
+        pan_y: self.pan_y,
       },
-      self.active_worker_entries(),
+      self.scheduler.active_worker_entries(),
+      self.scheduler.pending_regions(),
       initial_splits,
     );
     assignments
   }
 
-  fn schedule_splits(&self) {
-    let min_split_samples = PASSES[self.active_stage.last_pass()].samples_per_pixel();
-    let stage_reaches_unit_step = PASSES[self.active_stage.last_pass()].step == 1;
-    let mut splits_in_flight =
-      self.active_tasks.iter().flatten().filter(|task| task.control.has_pending_split()).count();
-
-    let target_threads =
-      usize::try_from(self.config.thread_count().get()).expect("u32 fits in usize");
-    while self.active_count + splits_in_flight < target_threads {
-      let Some((task, eligibility)) = self
-        .active_tasks
-        .iter()
-        .flatten()
-        .filter_map(|task| {
-          let eligibility = task.control.split_eligibility(min_split_samples)?;
-          if eligibility == SplitEligibility::CoarseLocked
-            && (!stage_reaches_unit_step || task.bounds.size.area() <= 1)
-          {
-            return None;
-          }
-          Some((task, eligibility))
-        })
-        .max_by_key(|(task, eligibility)| (*eligibility, task.control.samples_remaining()))
-      else {
-        break;
-      };
-      // Recreating `TaskControl` on worker assignment makes racing against natural task completion
-      // harmless; `arm_split_when_fine` promotes a concurrent `enable_split` directly to split.
-      match eligibility {
-        SplitEligibility::Ready => task.control.request_split(),
-        SplitEligibility::CoarseLocked => task.control.arm_split_when_fine(),
-      }
-      splits_in_flight += 1;
-    }
-  }
-
   fn launch_next_stage(
     &mut self,
-    next_stage: PassMask,
+    next_stage: NextStage,
     frame_state: &mut FrameState,
   ) -> Vec<WorkerAssignment> {
     debug_assert!(
       self.is_all_workers_available(),
       "all workers must finish current stage before launching next stage"
     );
-    self.active_stage = next_stage;
     let image =
       self.viewport.as_ref().expect("next stage requires initialized viewport").current_image();
-    let sub_images = partition_viewport(
-      &image,
-      self.config.thread_count(),
-      PartitionMode::CoarseAlignedWithPixelFallback,
+    let assignments = self.dispatch_stage(&image, next_stage);
+    frame_state.advance_stage(
+      next_stage.stage,
+      &self.valid_rects,
+      self.scheduler.active_worker_entries(),
+      self.scheduler.pending_regions(),
     );
-    let mut assignments = Vec::with_capacity(sub_images.len());
-    for sub_image in sub_images {
-      let work = RenderWork::new(sub_image, self.config.strategy, next_stage);
-      assignments.push(self.assign_new_worker(work));
-    }
-    frame_state.advance_stage(next_stage, self.active_worker_entries());
     assignments
   }
 
-  fn active_worker_entries(&self) -> impl Iterator<Item = ActiveWorkerEntry> + '_ {
-    self.active_tasks.iter().enumerate().filter_map(|(worker_id, slot)| {
-      slot.as_ref().map(|task| ActiveWorkerEntry {
-        worker_id: u32::try_from(worker_id).expect("worker_id fits in u32"),
-        task_id: task.task_id,
-        bounds: task.bounds,
-        control: Arc::clone(&task.control),
-      })
-    })
-  }
-
-  fn assign_new_worker(&mut self, work: RenderWork) -> WorkerAssignment {
-    // Always select the lowest inactive worker slot so active IDs stay compact within
-    // `0..thread_count`, supporting lazy high-water web worker spawning and clean `T0..` labels.
-    let worker_id =
-      self.active_tasks.iter().position(Option::is_none).expect("no available worker");
-    let task_id = self.allocate_task_id();
-    self.active_count += 1;
-    self.build_assignment(worker_id, task_id, work)
-  }
-
-  fn assign_existing_worker(&mut self, worker_id: usize, work: RenderWork) -> WorkerAssignment {
-    let task_id =
-      self.active_tasks[worker_id].as_ref().expect("worker slot must already be active").task_id;
-    self.build_assignment(worker_id, task_id, work)
-  }
-
-  fn build_assignment(
+  fn dispatch_stage(
     &mut self,
-    worker_id: usize,
-    task_id: u32,
-    work: RenderWork,
-  ) -> WorkerAssignment {
-    let cartesian_space =
-      self.viewport.as_ref().expect("worker task requires initialized viewport").cartesian_space();
-    let bounds = work.image().bounds();
-    let current_pass = work.current_pass();
-    let align = if PASSES[usize::from(current_pass)].step > 1 { DIRTY_TILE_SIZE } else { 1 };
-    let can_split = work.image().can_split(align);
-    let control = Arc::new(TaskControl::new(
-      work.count_remaining_samples(self.active_stage),
-      current_pass,
-      can_split,
-    ));
-    let mut task_config = self.config.clone();
-    task_config.passes = self.active_stage;
-    let task =
-      RenderTask { config: task_config, work, cartesian_space, control: Arc::clone(&control) };
-    self.active_tasks[worker_id] = Some(ActiveTask { control, bounds, task_id });
-    WorkerAssignment { worker_id, task }
+    image: &Arc<SafeImage>,
+    next_stage: NextStage,
+  ) -> Vec<WorkerAssignment> {
+    let NextStage { stage, valid_rect } = next_stage;
+    self.active_stage = stage;
+    let regions = decompose_exposed_regions(image.size(), valid_rect);
+    let dispatch = stage_dispatch(&self.config, stage, self.viewport.as_ref());
+    self.scheduler.dispatch_stage(image, &regions, dispatch)
   }
 
-  const fn allocate_task_id(&mut self) -> u32 {
-    let next = self.next_task_id.wrapping_add(1);
-    self.next_task_id = if next == 0 { 1 } else { next };
-    self.next_task_id
+  const fn is_final_stage(&self) -> bool {
+    self.active_stage.last_pass() == self.config.passes.last_pass()
   }
+}
+
+const fn stage_dispatch<'a>(
+  config: &'a RenderConfig,
+  active_stage: PassMask,
+  viewport: Option<&ViewportState>,
+) -> StageDispatch<'a> {
+  let cartesian_space =
+    viewport.expect("worker task requires initialized viewport").cartesian_space();
+  StageDispatch { config, active_stage, cartesian_space }
+}
+
+const fn next_surface_epoch(previous: u32) -> u32 {
+  let next = previous.wrapping_add(1);
+  if next == 0 { 1 } else { next }
 }
 
 #[cfg(test)]
 #[path = "coordinator_test/lifecycle_test.rs"]
 mod lifecycle_test;
+#[cfg(test)]
+#[path = "coordinator_test/pan_shift_test.rs"]
+mod pan_shift_test;
 #[cfg(test)]
 #[path = "coordinator_test/trace_test.rs"]
 mod trace_test;

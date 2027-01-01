@@ -258,6 +258,24 @@ fn cooperative_single_thread_advances_across_both_stages_within_one_slice() {
   let (_, stage1_completed, stage1_enabled, _) = consume_and_ack_ready_frame(&budgeted);
   assert_eq!(stage1_completed, 64);
   assert_eq!(stage1_enabled, 192);
+
+  // Diagonal pan on a 1-thread runtime decomposes into multiple exposed strips across Stage A and
+  // Stage B; with generous time budget all exposed strips finish in a single cooperative slice.
+  let pan_runtime = WasmRuntime::new(NonZeroU32::MIN, 4);
+  push_command(
+    &pan_runtime,
+    r#"{"seq":1,"command":{"type":"4","maxIterations":8,"strategy":"0","passMask":65}}"#,
+  );
+  push_command(&pan_runtime, r#"{"seq":2,"command":{"type":"0","width":128,"height":64}}"#);
+  assert_eq!(pan_runtime.step_cooperative_slice(100_000, &|| 0), CooperativeStep::PublishedIdle);
+  let _ = consume_and_ack_ready_frame(&pan_runtime);
+
+  push_command(&pan_runtime, r#"{"seq":3,"command":{"type":"1","pan":{"dx":16,"dy":16}}}"#);
+  assert_eq!(pan_runtime.step_cooperative_slice(100_000, &|| 0), CooperativeStep::PublishedIdle);
+  let (pan_ack, pan_completed, pan_enabled, pan_painted) =
+    consume_and_ack_ready_frame(&pan_runtime);
+  assert_eq!((pan_ack, pan_completed, pan_enabled), (3, 65, 65));
+  assert!(pan_painted);
 }
 
 #[test]

@@ -2,6 +2,59 @@ use proptest::prelude::*;
 
 use super::*;
 
+fn expected_golden_client_envelopes() -> Vec<ClientEnvelope> {
+  vec![
+    ClientEnvelope { seq: 1, command: ClientMessage::Resize { width: 1_920, height: 1_080 } },
+    ClientEnvelope {
+      seq: 2,
+      command: ClientMessage::TransformView {
+        pan: Some(PanDelta { dx: 12.5, dy: -4.25 }),
+        anchored: Some(AnchoredTransform {
+          anchor_x: 400.5,
+          anchor_y: 300.25,
+          log_scale: Some(0.125),
+          delta_rotation: Some(-0.25),
+        }),
+      },
+    },
+    ClientEnvelope {
+      seq: 3,
+      command: ClientMessage::SetView {
+        center_x: -0.75,
+        center_y: 0.125,
+        span: 2.5,
+        rotation: 0.5,
+      },
+    },
+    ClientEnvelope {
+      seq: 4,
+      command: ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot },
+    },
+    ClientEnvelope {
+      seq: 5,
+      command: ClientMessage::FractalSettings {
+        fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 },
+      },
+    },
+    ClientEnvelope {
+      seq: 6,
+      command: ClientMessage::RenderSettings {
+        max_iterations: 50_000,
+        strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
+        pass_mask: 1_045,
+      },
+    },
+    ClientEnvelope {
+      seq: 7,
+      command: ClientMessage::ColorSettings {
+        palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }],
+      },
+    },
+    ClientEnvelope { seq: 8, command: ClientMessage::ThreadSettings { thread_count: 16 } },
+    ClientEnvelope { seq: 9, command: ClientMessage::ResetView },
+  ]
+}
+
 #[test]
 fn golden_client_messages_round_trip() {
   let raw = include_str!("client-messages.golden.json");
@@ -10,59 +63,7 @@ fn golden_client_messages_round_trip() {
   let decoded: Vec<ClientEnvelope> =
     serde_json::from_str(raw).expect("all golden envelopes deserialize");
 
-  assert_eq!(
-    decoded,
-    vec![
-      ClientEnvelope { seq: 1, command: ClientMessage::Resize { width: 1_920, height: 1_080 } },
-      ClientEnvelope {
-        seq: 2,
-        command: ClientMessage::TransformView {
-          pan: Some(PanDelta { dx: 12.5, dy: -4.25 }),
-          anchored: Some(AnchoredTransform {
-            anchor_x: 400.5,
-            anchor_y: 300.25,
-            log_scale: Some(0.125),
-            delta_rotation: Some(-0.25),
-          }),
-        },
-      },
-      ClientEnvelope {
-        seq: 3,
-        command: ClientMessage::SetView {
-          center_x: -0.75,
-          center_y: 0.125,
-          span: 2.5,
-          rotation: 0.5,
-        },
-      },
-      ClientEnvelope {
-        seq: 4,
-        command: ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot },
-      },
-      ClientEnvelope {
-        seq: 5,
-        command: ClientMessage::FractalSettings {
-          fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 },
-        },
-      },
-      ClientEnvelope {
-        seq: 6,
-        command: ClientMessage::RenderSettings {
-          max_iterations: 50_000,
-          strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
-          pass_mask: 1_045,
-        },
-      },
-      ClientEnvelope {
-        seq: 7,
-        command: ClientMessage::ColorSettings {
-          palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }],
-        },
-      },
-      ClientEnvelope { seq: 8, command: ClientMessage::ThreadSettings { thread_count: 16 } },
-      ClientEnvelope { seq: 9, command: ClientMessage::ResetView },
-    ]
-  );
+  assert_eq!(decoded, expected_golden_client_envelopes());
 
   let re_serialized: Vec<serde_json::Value> = decoded
     .iter()

@@ -19,7 +19,9 @@ impl FrameReader {
   /// Drains `SafeImage`'s compact dirty-tile bitmask (`<= 1 KiB`) and captures frame metadata +
   /// `Arc<SafeImage>` under `Mutex<SharedFrameState>` after verifying `applied_client_id`,
   /// arming or disarming `wake_latch` strictly for the active session so a superseded tab can
-  /// never disarm an active session's wake latch.
+  /// never disarm an active session's wake latch. When `skip_render_id` matches the active render,
+  /// polling is skipped so steady-state refinement stays `1`-in-flight while a newer `render_id`
+  /// may preempt immediately.
   ///
   /// Callers must call `frame_notify.notified().enable()` strictly before `poll_frame`.
   pub(crate) fn poll_frame(
@@ -27,14 +29,18 @@ impl FrameReader {
     client_id: u64,
     expected_size: Size<u32>,
     cursor: &mut FrameCursor,
-  ) -> Option<FrameUpdate> {
+    skip_render_id: Option<u32>,
+  ) -> Option<Box<FrameUpdate>> {
     let mut shared = self.frame_state.lock().expect("failed to lock frame state");
     if shared.applied_client_id != client_id {
       return None;
     }
+    if skip_render_id == Some(shared.frame_state.render_id()) {
+      return None;
+    }
     let frame = cursor.poll_with_wake(&mut shared.frame_state, expected_size, &self.wake_latch);
     drop(shared);
-    frame
+    frame.map(Box::new)
   }
 }
 

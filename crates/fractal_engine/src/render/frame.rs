@@ -3,6 +3,7 @@ use std::sync::Arc;
 use fractal_core::{DirtyTile, Point, Rect, SafeImage, Size, TaskControl, ViewportPose};
 
 use super::pass::{PASS_COUNT, PASSES, PassMask};
+use super::valid_rects::ValidRects;
 use super::wake::FrameWakeLatch;
 
 /// Snapshot of one currently executing worker's attribution, task generation, region, and cursor.
@@ -41,6 +42,9 @@ pub struct FrameUpdate {
   pub enabled_passes: u32,
   pub pass_progress: [u8; PASS_COUNT],
   pub viewport_pose: ViewportPose,
+  pub surface_epoch: u32,
+  pub pan_x: i32,
+  pub pan_y: i32,
   pub image: Arc<SafeImage>,
   pub workers: Vec<ActiveWorker>,
   pub splits: Vec<OverlayRect>,
@@ -146,38 +150,8 @@ impl FrameCursor {
     }
 
     let enabled_passes = u32::from(state.passes.bits());
-    let (pass_index, completed_passes, pass_progress, workers, active_watermark) =
-      if state.active_workers.is_empty() {
-        if self.watermark.matches_idle(state.render_id, state.acknowledged_seq) {
-          return None;
-        }
-        let final_pass = u32::try_from(state.passes.last_pass()).expect("pass index fits in u32");
-        (final_pass, enabled_passes, compute_idle_pass_progress(state.passes), Vec::new(), None)
-      } else {
-        // Hold initial publication while any worker is still on a coarse first pass (`step > 1`)
-        // so dirty tiles and initial splits stay accumulated and we skip lock-held worker/progress
-        // work until 100% of the viewport reflects the new pose coherently.
-        if state.stage_passes.starts_with_coarse_pass()
-          && state.active_workers.iter().any(|entry| {
-            usize::from(entry.control.current_pass()) == state.stage_passes.first_pass()
-          })
-        {
-          return None;
-        }
-        let (active_pass, progress, workers) = snapshot_active_state(
-          state.passes,
-          state.stage_passes,
-          expected_size,
-          &state.active_workers,
-        );
-        let completed = enabled_passes & ((1_u32 << active_pass) - 1);
-        let watermark = ActiveWatermark {
-          render_id: state.render_id,
-          acknowledged_seq: state.acknowledged_seq,
-          pass_progress: progress,
-        };
-        (active_pass, completed, progress, workers, Some(watermark))
-      };
+    let PollSnapshot { pass_index, completed_passes, pass_progress, workers, active_watermark } =
+      self.snapshot_poll_state(state, expected_size)?;
 
     let mut tiles = Vec::new();
     image.drain_dirty_tiles(|tile| tiles.push(tile));
@@ -190,7 +164,6 @@ impl FrameCursor {
     {
       return None;
     }
-
     if let Some(active) = active_watermark
       && tiles.is_empty()
       && self.watermark.matches_active(active, &workers)
@@ -212,6 +185,7 @@ impl FrameCursor {
     } else {
       self.watermark.record_idle(state.render_id, state.acknowledged_seq);
     }
+    state.record_published_passes(completed_passes);
 
     Some(FrameUpdate {
       render_id: state.render_id,
@@ -221,6 +195,9 @@ impl FrameCursor {
       enabled_passes,
       pass_progress,
       viewport_pose: state.viewport_pose,
+      surface_epoch: state.surface_epoch,
+      pan_x: state.pan_x,
+      pan_y: state.pan_y,
       image,
       workers,
       splits: std::mem::take(&mut state.splits),
@@ -228,6 +205,53 @@ impl FrameCursor {
       tiles,
     })
   }
+
+  fn snapshot_poll_state(
+    &self,
+    state: &FrameState,
+    expected_size: Size<u32>,
+  ) -> Option<PollSnapshot> {
+    if state.active_workers.is_empty() {
+      if self.watermark.matches_idle(state.render_id, state.acknowledged_seq) {
+        return None;
+      }
+      let final_pass = u32::try_from(state.passes.last_pass()).expect("pass index fits in u32");
+      return Some(PollSnapshot {
+        pass_index: final_pass,
+        completed_passes: u32::from(state.passes.bits()),
+        pass_progress: compute_idle_pass_progress(state.passes),
+        workers: Vec::new(),
+        active_watermark: None,
+      });
+    }
+
+    if state.is_in_coarse_first_pass() {
+      return None;
+    }
+
+    let (pass_index, completed_passes, pass_progress, workers) =
+      snapshot_active_state(state, expected_size);
+    let watermark = ActiveWatermark {
+      render_id: state.render_id,
+      acknowledged_seq: state.acknowledged_seq,
+      pass_progress,
+    };
+    Some(PollSnapshot {
+      pass_index,
+      completed_passes,
+      pass_progress,
+      workers,
+      active_watermark: Some(watermark),
+    })
+  }
+}
+
+struct PollSnapshot {
+  pass_index: u32,
+  completed_passes: u32,
+  pass_progress: [u8; PASS_COUNT],
+  workers: Vec<ActiveWorker>,
+  active_watermark: Option<ActiveWatermark>,
 }
 
 #[derive(Debug)]
@@ -244,7 +268,11 @@ pub(super) struct RenderStart {
   pub(super) acknowledged_seq: u32,
   pub(super) passes: PassMask,
   pub(super) stage_passes: PassMask,
+  pub(super) valid_rects: ValidRects,
   pub(super) viewport_pose: ViewportPose,
+  pub(super) surface_epoch: u32,
+  pub(super) pan_x: i32,
+  pub(super) pan_y: i32,
 }
 
 /// Producer-owned render telemetry and active `SafeImage` reference.
@@ -255,8 +283,16 @@ pub struct FrameState {
   acknowledged_seq: u32,
   passes: PassMask,
   stage_passes: PassMask,
+  valid_rects: ValidRects,
+  published_completed_passes: u16,
+  previous_published_completed_passes: u16,
+  needs_full_sync: bool,
   viewport_pose: ViewportPose,
+  surface_epoch: u32,
+  pan_x: i32,
+  pan_y: i32,
   active_workers: Vec<ActiveWorkerEntry>,
+  pending_regions: Vec<Rect<u32>>,
   splits: Vec<OverlayRect>,
   completed: Vec<OverlayRect>,
 }
@@ -276,17 +312,34 @@ impl FrameState {
       acknowledged_seq: 0,
       passes: PassMask::DEFAULT,
       stage_passes: PassMask::DEFAULT.first_stage(),
+      valid_rects: ValidRects::empty(),
+      published_completed_passes: 0,
+      previous_published_completed_passes: 0,
+      needs_full_sync: false,
       viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 1.0, 0.0),
+      surface_epoch: 0,
+      pan_x: 0,
+      pan_y: 0,
       active_workers: Vec::new(),
+      pending_regions: Vec::new(),
       splits: Vec::new(),
       completed: Vec::new(),
     }
+  }
+
+  /// Returns the current monotonic `render_id` (`0` before the first render starts).
+  #[must_use]
+  pub const fn render_id(&self) -> u32 {
+    self.render_id
   }
 
   /// Resets `acknowledged_seq` to `0`, clears historical ephemeral overlay events, and marks any
   /// cached framebuffer dirty for a newly connected client session.
   pub fn begin_session(&mut self) {
     self.acknowledged_seq = 0;
+    self.published_completed_passes = 0;
+    self.previous_published_completed_passes = 0;
+    self.needs_full_sync = self.image.is_some();
     self.splits.clear();
     self.completed.clear();
     if let Some(image) = &self.image {
@@ -300,6 +353,20 @@ impl FrameState {
     self.acknowledged_seq = seq;
   }
 
+  /// Rolls back the most recent `FrameCursor::poll` pass-publication record when a shared-memory
+  /// host cancels an unconsumed `READY` frame slot before the presenter reads it.
+  pub const fn rollback_last_publish(&mut self) {
+    self.published_completed_passes = self.previous_published_completed_passes;
+  }
+
+  pub(super) const fn published_completed_passes(&self) -> u16 {
+    self.published_completed_passes
+  }
+
+  pub(super) const fn needs_full_sync(&self) -> bool {
+    self.needs_full_sync
+  }
+
   /// Drops `FrameState`'s `Arc<SafeImage>` clone before the coordinator inspects
   /// `Arc::strong_count` to decide whether the buffer can be reused in place without racing an
   /// active lock-free reader.
@@ -311,72 +378,129 @@ impl FrameState {
     &mut self,
     start: RenderStart,
     workers: I,
+    pending_regions: &[Rect<u32>],
     initial_splits: Vec<OverlayRect>,
   ) where
     I: IntoIterator<Item = ActiveWorkerEntry>,
   {
+    let same_epoch = self.surface_epoch == start.surface_epoch;
+    assert!(
+      !same_epoch || !self.needs_full_sync,
+      "same-epoch pan render cannot start before full session sync"
+    );
     self.image = Some(start.image);
     self.render_id = self.render_id.wrapping_add(1);
     self.acknowledged_seq = start.acknowledged_seq;
     self.passes = start.passes;
     self.stage_passes = start.stage_passes;
+    self.valid_rects = start.valid_rects;
+    self.published_completed_passes = 0;
+    self.previous_published_completed_passes = 0;
+    self.needs_full_sync = false;
     self.viewport_pose = start.viewport_pose;
-    self.refresh_workers(workers);
+    self.surface_epoch = start.surface_epoch;
+    self.pan_x = start.pan_x;
+    self.pan_y = start.pan_y;
+    self.refresh_workers(workers, pending_regions);
     assert!(!self.active_workers.is_empty(), "render must start with at least one active task");
     self.splits = initial_splits;
     self.completed.clear();
   }
 
-  pub(super) fn advance_stage<I>(&mut self, next_stage: PassMask, workers: I)
-  where
+  pub(super) fn advance_stage<I>(
+    &mut self,
+    next_stage: PassMask,
+    valid_rects: &ValidRects,
+    workers: I,
+    pending_regions: &[Rect<u32>],
+  ) where
     I: IntoIterator<Item = ActiveWorkerEntry>,
   {
     self.stage_passes = next_stage;
-    self.refresh_workers(workers);
+    self.valid_rects = *valid_rects;
+    self.refresh_workers(workers, pending_regions);
     assert!(!self.active_workers.is_empty(), "next render stage must start with active tasks");
   }
 
   pub(super) fn record_split<I>(
     &mut self,
     workers: I,
+    pending_regions: &[Rect<u32>],
     split_pair: Option<[OverlayRect; 2]>,
     cropped: [Option<OverlayRect>; 4],
   ) where
     I: IntoIterator<Item = ActiveWorkerEntry>,
   {
-    self.refresh_workers(workers);
+    self.refresh_workers(workers, pending_regions);
     if let Some(pair) = split_pair {
       self.splits.extend(pair);
     }
     self.completed.extend(cropped.into_iter().flatten());
   }
 
-  pub(super) fn complete_task<I>(&mut self, workers: I, completed: OverlayRect)
-  where
+  pub(super) fn refresh_after_completion<I>(
+    &mut self,
+    workers: I,
+    pending_regions: &[Rect<u32>],
+    valid_rects: &ValidRects,
+    completed: Option<OverlayRect>,
+  ) where
     I: IntoIterator<Item = ActiveWorkerEntry>,
   {
-    self.refresh_workers(workers);
-    self.completed.push(completed);
+    self.valid_rects = *valid_rects;
+    self.refresh_workers(workers, pending_regions);
+    if let Some(rect) = completed {
+      self.completed.push(rect);
+    }
   }
 
-  pub(super) fn refresh_workers<I>(&mut self, workers: I)
+  pub(super) fn refresh_workers<I>(&mut self, workers: I, pending_regions: &[Rect<u32>])
   where
     I: IntoIterator<Item = ActiveWorkerEntry>,
   {
     self.active_workers.clear();
     self.active_workers.extend(workers);
+    self.pending_regions.clear();
+    self.pending_regions.extend_from_slice(pending_regions);
   }
 
   pub(super) fn abort_render(&mut self) {
     self.image = None;
+    self.valid_rects.clear();
+    self.published_completed_passes = 0;
+    self.previous_published_completed_passes = 0;
+    self.needs_full_sync = false;
     self.active_workers.clear();
+    self.pending_regions.clear();
     self.splits.clear();
     self.completed.clear();
+  }
+
+  const fn record_published_passes(&mut self, completed_passes: u32) {
+    self.previous_published_completed_passes = self.published_completed_passes;
+    #[expect(
+      clippy::cast_possible_truncation,
+      reason = "completed_passes uses only PASS_COUNT <= 13 bits and fits in u16"
+    )]
+    {
+      self.published_completed_passes |= completed_passes as u16;
+    }
+    self.needs_full_sync = false;
   }
 
   fn can_publish_live_updates(&self, expected_size: Size<u32>) -> bool {
     self.image.as_ref().is_some_and(|image| image.size() == expected_size)
       && !self.active_workers.is_empty()
+  }
+
+  fn is_in_coarse_first_pass(&self) -> bool {
+    self.stage_passes.first_pass() == self.passes.first_pass()
+      && self.stage_passes.starts_with_coarse_pass()
+      && (!self.pending_regions.is_empty()
+        || self
+          .active_workers
+          .iter()
+          .any(|entry| usize::from(entry.control.current_pass()) == self.stage_passes.first_pass()))
   }
 }
 
@@ -405,53 +529,6 @@ pub(super) const fn union_adjacent_rects(first: Rect<u32>, second: Rect<u32>) ->
   )
 }
 
-/// Decomposes `outer \ inner` into up to four disjoint non-empty rectangles (top, bottom, left,
-/// right).
-pub(super) const fn cropped_regions(outer: Rect<u32>, inner: Rect<u32>) -> [Option<Rect<u32>>; 4] {
-  let outer_right = outer.origin.x + outer.size.width;
-  let outer_bottom = outer.origin.y + outer.size.height;
-  let inner_right = inner.origin.x + inner.size.width;
-  let inner_bottom = inner.origin.y + inner.size.height;
-  assert!(inner.size.width > 0, "cropped sub-rect width must be non-zero");
-  assert!(inner.size.height > 0, "cropped sub-rect height must be non-zero");
-  assert!(inner.origin.x >= outer.origin.x, "cropped sub-rect left edge must lie within outer");
-  assert!(inner.origin.y >= outer.origin.y, "cropped sub-rect top edge must lie within outer");
-  assert!(inner_right <= outer_right, "cropped sub-rect right edge must lie within outer");
-  assert!(inner_bottom <= outer_bottom, "cropped sub-rect bottom edge must lie within outer");
-
-  let top = if inner.origin.y > outer.origin.y {
-    Some(Rect::new(outer.origin, Size::new(outer.size.width, inner.origin.y - outer.origin.y)))
-  } else {
-    None
-  };
-  let bottom = if outer_bottom > inner_bottom {
-    Some(Rect::new(
-      Point::new(outer.origin.x, inner_bottom),
-      Size::new(outer.size.width, outer_bottom - inner_bottom),
-    ))
-  } else {
-    None
-  };
-  let left = if inner.origin.x > outer.origin.x {
-    Some(Rect::new(
-      Point::new(outer.origin.x, inner.origin.y),
-      Size::new(inner.origin.x - outer.origin.x, inner.size.height),
-    ))
-  } else {
-    None
-  };
-  let right = if outer_right > inner_right {
-    Some(Rect::new(
-      Point::new(inner_right, inner.origin.y),
-      Size::new(outer_right - inner_right, inner.size.height),
-    ))
-  } else {
-    None
-  };
-
-  [top, bottom, left, right]
-}
-
 fn compute_idle_pass_progress(passes: PassMask) -> [u8; PASS_COUNT] {
   let mut progress = [0_u8; PASS_COUNT];
   for (pass_index, _) in passes.iter_from(0) {
@@ -461,22 +538,25 @@ fn compute_idle_pass_progress(passes: PassMask) -> [u8; PASS_COUNT] {
 }
 
 fn snapshot_active_state(
-  passes: PassMask,
-  stage_passes: PassMask,
+  state: &FrameState,
   image_size: Size<u32>,
-  active_workers: &[ActiveWorkerEntry],
-) -> (u32, [u8; PASS_COUNT], Vec<ActiveWorker>) {
-  let mut min_pass = u8::MAX;
+) -> (u32, u32, [u8; PASS_COUNT], Vec<ActiveWorker>) {
+  let passes = state.passes;
+  let stage_passes = state.stage_passes;
+  let valid_rects = &state.valid_rects;
+  let active_workers = &state.active_workers;
+  let pending_regions = &state.pending_regions;
+  let stage_bits = stage_passes.bits();
+  let mut min_pass = if pending_regions.is_empty() {
+    u8::MAX
+  } else {
+    u8::try_from(stage_passes.first_pass()).expect("pass index fits in u8")
+  };
   let mut remaining = [0_u64; PASS_COUNT];
   let mut workers = Vec::with_capacity(active_workers.len());
   for entry in active_workers {
     // Load `samples_remaining` (`Acquire`) before `current_pass` (`Acquire`), reversing the
     // worker's `set_current_pass(next, Release) -> set_samples_remaining(rem, Release)` order.
-    // Observing pass `k + 1`'s remaining samples synchronizes-with its `Release` store so
-    // `current_pass` is guaranteed `>= k + 1` on weakly ordered targets (ARM64), and deriving
-    // `min_pass`, `ActiveWorker.pass_index`, and `pass_progress` from that single read prevents
-    // tearing across pass transitions (`pass_progress[k] == 255` right before `current_pass`
-    // advances to `k + 1` remains valid).
     let worker_remaining = entry.control.samples_remaining();
     let current_pass_u8 = entry.control.current_pass();
     let current_pass = usize::from(current_pass_u8);
@@ -496,24 +576,37 @@ fn snapshot_active_state(
       future_samples = future_samples.saturating_add(pass_samples);
     }
     let current_total = PASSES[current_pass].total_samples(entry.bounds.size);
-    let current_remaining = worker_remaining.saturating_sub(future_samples).min(current_total);
+    let current_remaining = worker_remaining.saturating_sub(future_samples).clamp(1, current_total);
     remaining[current_pass] = remaining[current_pass].saturating_add(current_remaining);
   }
 
-  let stage_first = stage_passes.first_pass();
-  let stage_last = stage_passes.last_pass();
+  for &queued in pending_regions {
+    for (pass_index, pass) in stage_passes.iter_from(0) {
+      remaining[pass_index] = remaining[pass_index].saturating_add(pass.total_samples(queued.size));
+    }
+  }
+
   let mut progress = [0_u8; PASS_COUNT];
+  let mut completed_passes = 0_u32;
+  let full_viewport = Rect::new(Point::new(0, 0), image_size);
   for (pass_index, pass) in passes.iter_from(0) {
-    progress[pass_index] = if pass_index < stage_first {
-      u8::MAX
-    } else if pass_index > stage_last {
+    let total = pass.total_samples(image_size);
+    let pass_bit = 1_u16 << pass_index;
+    let pass_remaining = if (stage_bits & pass_bit) != 0 {
+      remaining[pass_index]
+    } else if valid_rects.rect_for(pass_index) == Some(full_viewport) {
       0
     } else {
-      let total = pass.total_samples(image_size);
-      encode_progress_byte(total, remaining[pass_index])
+      let preserved =
+        valid_rects.rect_for(pass_index).map_or(0, |rect| pass.total_samples(rect.size));
+      total.saturating_sub(preserved).max(1)
     };
+    progress[pass_index] = encode_progress_byte(total, pass_remaining);
+    if pass_remaining == 0 {
+      completed_passes |= 1_u32 << pass_index;
+    }
   }
-  (u32::from(min_pass), progress, workers)
+  (u32::from(min_pass), completed_passes, progress, workers)
 }
 
 const fn encode_progress_byte(total: u64, remaining: u64) -> u8 {

@@ -1,9 +1,9 @@
 use fractal_core::{DIRTY_TILE_SIZE, DirtyTileBatch, Point, Rect, Rgb, SafeImageView, Size};
 
 pub const PASS_COUNT: usize = 13;
+pub(super) const BASE_STAGE_PASS_COUNT: usize = 7;
 const ALL_PASS_BITS: u16 = (1 << PASS_COUNT) - 1;
 const DEFAULT_PASS_COUNT: usize = 10;
-const BASE_STAGE_PASS_COUNT: usize = 7;
 const BASE_STAGE_BITS: u16 = (1 << BASE_STAGE_PASS_COUNT) - 1;
 
 pub(super) const PASSES: [RenderPass; PASS_COUNT] = [
@@ -26,7 +26,6 @@ const _: () = {
   // Strict `<` ensures `1_u16 << PASS_COUNT` cannot overflow in mask shifts.
   assert!(PASS_COUNT < u16::BITS as usize);
   assert!(PASSES[0].step == DIRTY_TILE_SIZE);
-  assert!(PASSES[BASE_STAGE_PASS_COUNT - 1].step == 1);
   let mut index = 0;
   while index < PASSES.len() {
     assert!(PASSES[index].step > 0);
@@ -83,12 +82,6 @@ impl PassMask {
   pub(super) const fn first_stage(self) -> Self {
     let base = self.bits & BASE_STAGE_BITS;
     if base != 0 { Self { bits: base } } else { self }
-  }
-
-  /// Returns the remaining supersampling stage (`4x..4096x`) after `finished` completes, if any.
-  pub(super) const fn next_stage(self, finished: Self) -> Option<Self> {
-    let remaining = self.bits & !((1_u16 << (finished.last_pass() + 1)) - 1);
-    if remaining == 0 { None } else { Some(Self { bits: remaining }) }
   }
 
   pub(super) const fn first_pass(self) -> usize {

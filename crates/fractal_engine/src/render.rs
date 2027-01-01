@@ -5,6 +5,7 @@ mod coordinator;
 mod frame;
 mod pass;
 mod task;
+mod valid_rects;
 mod viewport;
 mod wake;
 

@@ -21,6 +21,9 @@ function sampleHeader(overrides?: Partial<DecodedFrameHeader>): DecodedFrameHead
     completedCount: 0,
     tileCount: 0,
     viewportPose: { centerX: -0.6, centerY: 0, scaleInv: 0.005, rotation: 0.25 },
+    surfaceEpoch: 1,
+    panX: 0,
+    panY: 0,
     ...overrides,
   };
 }

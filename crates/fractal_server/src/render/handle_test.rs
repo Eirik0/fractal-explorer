@@ -46,7 +46,7 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
     let mut completed = false;
 
     while Instant::now() < deadline {
-      if let Some(frame) = reader.poll_frame(1, target_size, &mut cursor) {
+      if let Some(frame) = reader.poll_frame(1, target_size, &mut cursor, None) {
         final_ack_seq = frame.acknowledged_seq;
         let stride = target_size.width as usize;
         for &tile in &frame.tiles {
@@ -72,8 +72,8 @@ fn render_handle_completes_all_passes_with_work_stealing_and_drops_cleanly() {
     assert!(completed, "render completed within timeout");
     assert_eq!(final_ack_seq, 4);
     assert!(canvas.iter().all(|&pixel| pixel != 0));
-    assert!(reader.poll_frame(1, target_size, &mut cursor).is_none());
-    assert!(reader.poll_frame(2, target_size, &mut cursor).is_none());
+    assert!(reader.poll_frame(1, target_size, &mut cursor, None).is_none());
+    assert!(reader.poll_frame(2, target_size, &mut cursor, None).is_none());
   }
 }
 
@@ -94,14 +94,14 @@ fn stale_client_poll_never_disarms_active_session_wake_latch() {
   shared.lock().unwrap().applied_client_id = 2;
   latch.arm();
   let mut stale_cursor = FrameCursor::new();
-  assert!(reader.poll_frame(1, Size::new(8, 8), &mut stale_cursor).is_none());
+  assert!(reader.poll_frame(1, Size::new(8, 8), &mut stale_cursor, None).is_none());
   latch.trigger();
   assert_eq!(wakes.load(Ordering::Relaxed), 1);
 
   // Active session 2 polling an idle frame_state disarms the latch cleanly.
   latch.arm();
   let mut active_cursor = FrameCursor::new();
-  assert!(reader.poll_frame(2, Size::new(8, 8), &mut active_cursor).is_none());
+  assert!(reader.poll_frame(2, Size::new(8, 8), &mut active_cursor, None).is_none());
   latch.trigger();
   assert_eq!(wakes.load(Ordering::Relaxed), 1);
 }

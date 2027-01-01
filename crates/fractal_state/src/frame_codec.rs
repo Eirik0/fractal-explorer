@@ -10,7 +10,10 @@ pub const FRAME_ACK_WORDS: usize = 1;
 pub const PASS_PROGRESS_WORDS: usize = 4;
 pub const FRAME_POSE_OFFSET_WORDS: usize = 12;
 pub const FRAME_PASS_PROGRESS_OFFSET_WORDS: usize = 20;
-pub const FRAME_HEADER_WORDS: usize = 24;
+pub const FRAME_SURFACE_EPOCH_WORD: usize = 24;
+pub const FRAME_PAN_X_WORD: usize = 25;
+pub const FRAME_PAN_Y_WORD: usize = 26;
+pub const FRAME_HEADER_WORDS: usize = 27;
 pub const ACTIVE_WORKER_WORDS: usize = 8;
 pub const OVERLAY_RECT_WORDS: usize = 5;
 pub const TILE_HEADER_WORDS: usize = 4;
@@ -22,7 +25,10 @@ const _: () = {
   assert!(FRAME_POSE_OFFSET_WORDS.is_multiple_of(2));
   assert!(FRAME_POSE_OFFSET_WORDS + 8 == FRAME_PASS_PROGRESS_OFFSET_WORDS);
   assert!(PASS_COUNT.div_ceil(4) == PASS_PROGRESS_WORDS);
-  assert!(FRAME_PASS_PROGRESS_OFFSET_WORDS + PASS_PROGRESS_WORDS == FRAME_HEADER_WORDS);
+  assert!(FRAME_PASS_PROGRESS_OFFSET_WORDS + PASS_PROGRESS_WORDS == FRAME_SURFACE_EPOCH_WORD);
+  assert!(FRAME_SURFACE_EPOCH_WORD + 1 == FRAME_PAN_X_WORD);
+  assert!(FRAME_PAN_X_WORD + 1 == FRAME_PAN_Y_WORD);
+  assert!(FRAME_PAN_Y_WORD + 1 == FRAME_HEADER_WORDS);
   assert!(TILE_WIDTH_MASK == (1_u32 << TILE_STEP_SHIFT) - 1);
   assert!(NO_CURSOR_COORD == u32::MAX);
   assert!(
@@ -85,6 +91,8 @@ pub const fn decode_frame_ack(bytes: &[u8]) -> Result<u32, FrameAckDecodeError> 
 /// - `f64[0..4]` (offset `48` B, 8-byte aligned): `[center_x, center_y, scale_inv, rotation]`
 /// - `u32[20..24]` (offset `80` B): 13 packed `u8` per-pass sample-coverage bytes (`0..=255`) with
 ///   the 3 trailing unused padding bytes in word 3 guaranteed zero
+/// - `u32[24..27]` (offset `96` B): `[surface_epoch, pan_x as u32, pan_y as u32]` (two's-complement
+///   exact integer backing-pixel pan coordinates within `surface_epoch`)
 /// - variable payload: `workers` (`8w`: `[packed_worker_pass, task_id, cursor_x, cursor_y,
 ///   bounds_x, bounds_y, bounds_w, bounds_h]`), `splits` (`5w`: `[packed_worker_pass, x, y, width,
 ///   height]`), `completed` (`5w`: `[packed_worker_pass, x, y, width, height]`), and `tiles` (`4w`
@@ -120,7 +128,7 @@ pub fn encode_frame(frame_seq: u32, frame: &FrameUpdate) -> Vec<u8> {
   frame_data
 }
 
-/// Encodes the fixed 24-word binary frame header shared by WebSocket frames and the Wasm
+/// Encodes the fixed 27-word binary frame header shared by WebSocket frames and the Wasm
 /// `SharedFrameSlot`.
 #[must_use]
 pub fn encode_frame_header_words(frame_seq: u32, frame: &FrameUpdate) -> [u32; FRAME_HEADER_WORDS] {
@@ -160,6 +168,9 @@ pub fn encode_frame_header_words(frame_seq: u32, frame: &FrameUpdate) -> [u32; F
     progress_1,
     progress_2,
     progress_3,
+    frame.surface_epoch,
+    frame.pan_x.cast_unsigned(),
+    frame.pan_y.cast_unsigned(),
   ]
 }
 
@@ -238,6 +249,7 @@ fn validate_and_measure_frame(frame: &FrameUpdate) -> usize {
   assert!(frame.viewport_pose.scale_inv.is_finite(), "frame scale_inv must be finite");
   assert!(frame.viewport_pose.scale_inv > 0.0, "frame scale_inv must be positive");
   assert!(frame.viewport_pose.rotation.is_finite(), "frame rotation must be finite");
+  assert!(frame.surface_epoch > 0, "frame surface_epoch must be non-zero");
   assert_eq!(
     frame.completed_passes & !frame.enabled_passes,
     0,

@@ -11,6 +11,7 @@ import {
   FRAME_HEADER_WORDS,
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
+  FRAME_SURFACE_EPOCH_WORD,
 } from "../../src/core_worker/frame_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
@@ -147,6 +148,7 @@ void describe("Oxc production server worker smoke tests", () => {
         poseView.setFloat64(16, 1, true);
         poseView.setFloat64(24, 0, true);
         frameWords.set([0, 255 << 16, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+        frameWords[FRAME_SURFACE_EPOCH_WORD] = 1;
         frameWords.set([0, 0, 1, 1, 0xff1e_140a], FRAME_HEADER_WORDS);
         socket.emitMessage(frameWords.buffer);
         while (rafQueue.length > 0) {

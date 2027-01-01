@@ -97,8 +97,8 @@ when a single high-iteration pixel exceeds the slice budget—and never overwrit
 
 **Symbols:** `SplitEligibility`,
 `TaskControl::{arm_split_when_fine, enable_split, has_pending_split, split_eligibility}` in
-`crates/fractal_core/src/task_control.rs`; `RenderCoordinator::schedule_splits` in
-`crates/fractal_engine/src/render/coordinator.rs`; `PassSampler::new` in
+`crates/fractal_core/src/task_control.rs`; `WorkerScheduler::schedule_splits` in
+`crates/fractal_engine/src/render/coordinator/scheduler.rs`; `PassSampler::new` in
 `crates/fractal_engine/src/render/task/sampler.rs`.
 
 **Claim:** Encoding both coarse/fine split readiness and interrupt reasons inside a single
@@ -114,7 +114,7 @@ and classifying tasks in a single atomic load (`split_eligibility`) guarantees t
 **Proof:**
 
 1. **Zero lost splits (single-load classification + single-variable modification order):**
-   `RenderCoordinator::schedule_splits` classifies each active task via a single atomic load in
+   `WorkerScheduler::schedule_splits` classifies each active task via a single atomic load in
    `TaskControl::split_eligibility` (selecting `Ready` before `CoarseLocked`), dispatching
    `Ready -> request_split()` and `CoarseLocked -> arm_split_when_fine()`. Both
    `arm_split_when_fine()` and `enable_split()` execute compare-exchange loops on the same
@@ -124,7 +124,7 @@ and classifying tasks in a single atomic load (`split_eligibility`) guarantees t
    `RUNNING_FINE_READY`, and the second thread's CAS observes the updated state and atomically
    transitions it to `INTERRUPT_SPLIT`.
 2. **Thread-cap preservation (`active_count + splits_in_flight <= target_threads`):** Once
-   `RenderCoordinator::schedule_splits` reserves an idle slot via `arm_split_when_fine()`, `state`
+   `WorkerScheduler::schedule_splits` reserves an idle slot via `arm_split_when_fine()`, `state`
    becomes `RUNNING_SPLIT_WHEN_FINE` (or immediately `INTERRUPT_SPLIT`). Promotion upon entering
    `step == 1` (`PassSampler::new` -> `enable_split()`) performs the single atomic CAS
    `RUNNING_SPLIT_WHEN_FINE -> INTERRUPT_SPLIT`. Because `has_pending_split()` returns `true` for
@@ -177,3 +177,55 @@ the callback per armed edge.
    contending workers execute `armed.swap(false, Ordering::AcqRel)`. Atomic RMW serialization on
    `armed` guarantees strictly one thread observes `true` and executes `callback`, leaving `armed`
    `false` until the consumer next parks and calls `arm()`. $\square$
+
+## Lossless Pan-Shift Published Clamping and Disjoint Strips
+
+**Symbols:** `SafeImage::{new_shifted_from, shift_in_place}` in
+`crates/fractal_core/src/safe_image.rs`; `ValidRects`, `decompose_exposed_regions` in
+`crates/fractal_engine/src/render/valid_rects.rs`; `FrameState::rollback_last_publish` in
+`crates/fractal_engine/src/render/frame.rs`; `SharedFrameSlot::drain_before_reallocate` in
+`crates/fractal_wasm/src/frame_slot.rs`.
+
+**Claim:** When an exact integer backing-pixel pan $(dx, dy)$ clamps `ValidRects` to passes actually
+published on the client mirror (`restore_to_published` backed by `rollback_last_publish` when
+`SharedFrameSlot::drain_before_reallocate` cancels an unread `READY` frame), shifts `SafeImage`
+pixels with zeroed (`alpha = 0`) exposed margins and cleared dirty-tile bits (`shift_in_place` under
+exclusive `Arc::get_mut` ownership or `new_shifted_from` when an asynchronous reader holds an
+`Arc<SafeImage>` clone), locks straddling or step-unaligned preserved tiles to `tile_steps == 1`,
+and schedules uncovered pixels via `decompose_exposed_regions`, then (a) no worker races with
+preserved pixels or another worker, (b) no `64x64` coarse tile transmission can overwrite
+higher-resolution preserved pixels, and (c) every client mirror applying the frame header's
+`(surface_epoch, pan_x, pan_y)` shift before strided tile blits converges bit-for-bit to `SafeImage`
+without re-transmitting cancelled refinement tiles across `valid_bounds`.
+
+**Proof:**
+
+1. **Exclusive shift & single-writer disjoint decomposition:** `RenderCoordinator::finish_batch`
+   drains every active worker before shifting, so zero concurrent writers exist during
+   `shift_in_place` or `new_shifted_from`. For each subsequent uniform-region stage from
+   `ValidRects::next_stage`, `decompose_exposed_regions(viewport, Some(valid_rect))` computes the
+   enclosing `64x64`-aligned box $B \supseteq V = \text{valid\_rect}$ and partitions
+   $\text{viewport} \setminus V$ into two disjoint families:
+   $\text{cropped\_regions}(\text{viewport}, B)$ (`64`-aligned bulk strips outside $B$, strictly
+   disjoint from every preserved `64x64` tile) and $\text{cropped\_regions}(B, V)$ (`<= 63 px`
+   fringe strips strictly inside $B \setminus V$). Because the two unions partition $\text{viewport}
+   \setminus V$ with zero overlap, preserved pixels in $V$ are never touched by workers, and bulk
+   strips retain full `64x64` single-writer ownership for coarse strided tiles.
+2. **Zero coarse-step erosion on straddling perimeter tiles:** Any destination `64x64` tile $T$
+   intersecting $V$ either lies strictly inside $V$ with $dx \equiv dy \equiv 0 \pmod{s_{\min}}$
+   (preserving its exact subsample step $s_{\min}$) or straddles $\partial V$ / shifts off-grid
+   (forcing `tile_steps[T] = 1`). Consequently, when a fringe worker in $B \setminus V$ writes a
+   coarse `step > 1` block clipped to its `SafeImageView`, `DirtyTileBatch`'s monotonic
+   `tile_steps[T].fetch_min(step)` preserves `tile_steps[T] == 1`, forcing exact per-pixel
+   transmission of $T$ and guaranteeing strided decoding never smears coarse pixels over preserved
+   pixels in $T \cap V$.
+3. **Zero client/server mirror drift without dirty-tile bloat:** Before shifting, `finish_batch`
+   reconstructs `ValidRects` via
+   `restore_to_published(&valid_rects_baseline, published_completed_passes, size)` so any pass
+   completed only in backend memory (or dropped when `SharedFrameSlot::drain_before_reallocate`
+   cancels an unread `FRAME_SLOT_READY` frame and calls `FrameState::rollback_last_publish`) reverts
+   to its pre-render `ValidRects` baseline. Clearing `dirty_tiles` during `shift_in_place` /
+   `new_shifted_from` drops unpublished partial refinement writes cleanly while `ValidRects`
+   guarantees every pixel not yet published to the client mirror at pass $p$ is rescheduled and
+   transmitted on the shifted surface. Reconnects set `needs_full_sync`, disabling pan-shift reuse
+   until the fresh client receives a full surface sync. $\square$

@@ -15,8 +15,11 @@ import {
   OVERLAY_COLOR_MONOCHROME,
 } from "../../core_protocol/transport_api.ts";
 import {
+  FRAME_PAN_X_WORD,
+  FRAME_PAN_Y_WORD,
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
+  FRAME_SURFACE_EPOCH_WORD,
 } from "../../core_worker/frame_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
@@ -188,6 +191,9 @@ function writeSlotFrame(
   u32[h + 11] = 1;
   new DataView(memory.buffer, (h + FRAME_POSE_OFFSET_WORDS) * 4, 32).setFloat64(16, 1, true);
   u32.set([0xffff_ffff, 0x0000_ffff, 0, 0], h + FRAME_PASS_PROGRESS_OFFSET_WORDS);
+  u32[h + FRAME_SURFACE_EPOCH_WORD] = 1;
+  u32[h + FRAME_PAN_X_WORD] = 0;
+  u32[h + FRAME_PAN_Y_WORD] = 0;
   u32[h + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = offsets.pixelsPtr;
   u32[h + FRAME_SLOT_STRIDE_PIXELS_WORD] = width;
   if (hasTelemetry) {

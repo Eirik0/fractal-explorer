@@ -1,4 +1,5 @@
 mod dirty_merger;
+mod pan_shift;
 
 use std::cell::Cell;
 use std::ptr;
@@ -73,6 +74,35 @@ impl SafeImage {
     Self { size, tiles_x, buffer, dirty_tiles, tile_steps }
   }
 
+  /// Allocates a fresh shifted `SafeImage` from an immutable `source` when an asynchronous reader
+  /// holds a live `Arc<SafeImage>` clone, preserving shifted pixels inside `valid_bounds`, zeroing
+  /// newly exposed margins, clearing dirty bits, and updating tile step metadata.
+  #[must_use]
+  pub fn new_shifted_from(source: &Self, dx: i32, dy: i32, valid_bounds: Rect<u32>) -> Self {
+    let params = pan_shift::ShiftParams {
+      size: source.size,
+      tiles_x: source.tiles_x,
+      tile_size: DIRTY_TILE_SIZE,
+      unwritten_step: UNWRITTEN_TILE_STEP,
+      dx,
+      dy,
+      valid_bounds,
+    };
+    let shifted = pan_shift::build_shifted_copy(
+      &params,
+      &source.buffer,
+      source.dirty_tiles.len(),
+      &source.tile_steps,
+    );
+    Self {
+      size: source.size,
+      tiles_x: source.tiles_x,
+      buffer: shifted.buffer,
+      dirty_tiles: shifted.dirty_tiles,
+      tile_steps: shifted.tile_steps,
+    }
+  }
+
   pub fn pixels(&self) -> impl ExactSizeIterator<Item = u32> + '_ {
     self.buffer.iter().map(|pixel| pixel.load(Ordering::Relaxed))
   }
@@ -109,6 +139,29 @@ impl SafeImage {
     for step in &mut self.tile_steps {
       *step.get_mut() = UNWRITTEN_TILE_STEP;
     }
+  }
+
+  /// Shifts pixels and per-tile step metadata in place by `(dx, dy)` backing pixels when exclusive
+  /// ownership (`Arc::get_mut`) is held, zeroing newly exposed margins and clearing dirty-tile
+  /// bits so cancelled refinement passes never pollute pan-strip frames.
+  ///
+  /// `proof-ref: concurrency_01#lossless-pan-shift-published-clamping-and-disjoint-strips`
+  pub fn shift_in_place(&mut self, dx: i32, dy: i32, valid_bounds: Rect<u32>) {
+    let params = pan_shift::ShiftParams {
+      size: self.size,
+      tiles_x: self.tiles_x,
+      tile_size: DIRTY_TILE_SIZE,
+      unwritten_step: UNWRITTEN_TILE_STEP,
+      dx,
+      dy,
+      valid_bounds,
+    };
+    pan_shift::shift_in_place(
+      &params,
+      &mut self.buffer,
+      &mut self.dirty_tiles,
+      &mut self.tile_steps,
+    );
   }
 
   /// Marks every `64x64` tile already written during the current render dirty (e.g., to trigger a
@@ -509,6 +562,9 @@ const fn split_aligned_midpoint(length: u32, align: u32) -> u32 {
   }
 }
 
+#[cfg(test)]
+#[path = "safe_image/pan_shift_test.rs"]
+mod pan_shift_test;
 #[cfg(test)]
 #[path = "safe_image_test.rs"]
 mod tests;

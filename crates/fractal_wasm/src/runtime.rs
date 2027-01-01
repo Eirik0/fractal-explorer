@@ -40,6 +40,9 @@ use crate::governor::governed_max_pixels;
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 use crate::worker_pool::{MAX_WASM_WORKERS, WorkerPool};
 
+#[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
+const MAX_COOP_TASKS_PER_SLICE: usize = 12;
+
 #[cfg(not(all(target_arch = "wasm32", not(target_feature = "atomics"))))]
 const _: () = {
   assert!(MAX_WASM_WORKERS <= u16::MAX as u32);
@@ -207,7 +210,7 @@ impl WasmRuntime {
     if engine.cooperative_task.is_some() {
       let clamped_budget = u64::from(budget_micros.max(1));
       let deadline_micros = now_micros().saturating_add(clamped_budget);
-      for _ in 0..2 {
+      for _ in 0..MAX_COOP_TASKS_PER_SLICE {
         let Some(task) = engine.cooperative_task.take() else {
           break;
         };
@@ -338,10 +341,13 @@ impl WasmRuntime {
       self.doorbell.wait(observed, None);
     }
 
-    self.frame_slot.drain_before_reallocate(&self.doorbell);
+    let cancelled_ready = self.frame_slot.drain_before_reallocate(&self.doorbell);
 
     let assignments = {
       let mut engine = self.engine.lock().expect("engine mutex not poisoned");
+      if cancelled_ready {
+        engine.frame_state.rollback_last_publish();
+      }
       self.coalesce_queued_commands_locked(&mut engine, &mut batch);
       let state = &mut *engine;
       let next = state.coordinator.finish_batch(batch, &mut state.frame_state);
@@ -387,7 +393,7 @@ impl WasmRuntime {
       engine.coordinator.cancel_active_workers();
     }
     self.worker_pool.request_shutdown_all();
-    self.frame_slot.drain_before_reallocate(&self.doorbell);
+    let _ = self.frame_slot.drain_before_reallocate(&self.doorbell);
   }
 
   #[cfg(not(all(target_arch = "wasm32", target_feature = "atomics")))]
@@ -413,7 +419,9 @@ impl WasmRuntime {
                 engine.coordinator.reclaim_worker(0);
               }
               self.coalesce_queued_commands_locked(engine, &mut batch);
-              self.frame_slot.drain_before_reallocate(&self.doorbell);
+              if self.frame_slot.drain_before_reallocate(&self.doorbell) {
+                engine.frame_state.rollback_last_publish();
+              }
               let mut assignments = engine.coordinator.finish_batch(batch, &mut engine.frame_state);
               if let Some(assignment) = assignments.pop() {
                 debug_assert_eq!(assignment.worker_id, 0, "cooperative runtime uses worker slot 0");

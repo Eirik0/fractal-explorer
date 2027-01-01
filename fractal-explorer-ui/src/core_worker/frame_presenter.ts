@@ -23,6 +23,9 @@ export interface FramePresenterOptions {
 
 export interface StridedFrameUpdate extends FrameTelemetry {
   readonly frameSeq: number;
+  readonly surfaceEpoch: number;
+  readonly panX: number;
+  readonly panY: number;
   readonly width: number;
   readonly height: number;
   readonly pixels: Uint32Array;
@@ -32,17 +35,27 @@ export interface StridedFrameUpdate extends FrameTelemetry {
   readonly tileCount: number;
 }
 
+interface PendingTileBatch {
+  readonly surfaceEpoch: number;
+  readonly panX: number;
+  readonly panY: number;
+  readonly tiles: readonly DecodedTile[];
+}
+
 export class FramePresenter {
   readonly #fractalCanvas: OffscreenCanvas;
   readonly #fractalContext: OffscreenCanvasRenderingContext2D;
   readonly #overlay: OverlayRenderer;
   readonly #onFramePainted: (frameSeq: number) => void;
   readonly #createScratchCanvas: (width: number, height: number) => OffscreenCanvas;
-  readonly #pendingTiles: DecodedTile[] = [];
+  readonly #pendingBatches: PendingTileBatch[] = [];
   readonly #pendingTelemetry: FrameTelemetry[] = [];
 
   #targetWidth: number;
   #targetHeight: number;
+  #surfaceEpoch = 0;
+  #panX = 0;
+  #panY = 0;
   #stripBuffer: StripBuffer | undefined = undefined;
   #coarseScratch: CoarseScratch | undefined = undefined;
   #pendingAckFrameSeq: number | undefined = undefined;
@@ -68,8 +81,13 @@ export class FramePresenter {
       return false;
     }
 
-    for (const tile of frame.tiles) {
-      this.#pendingTiles.push(tile);
+    if (frame.tiles.length > 0) {
+      this.#pendingBatches.push({
+        surfaceEpoch: frame.surfaceEpoch,
+        panX: frame.panX,
+        panY: frame.panY,
+        tiles: frame.tiles,
+      });
     }
     this.#enqueueTelemetry(frame);
     return true;
@@ -88,10 +106,11 @@ export class FramePresenter {
     );
     if (frame.tileCount > 0) {
       assert(
-        this.#pendingTiles.length === 0,
+        this.#pendingBatches.length === 0,
         "Strided frames never interleave with queued WebSocket tiles",
       );
       this.#resizeCanvasForFlush(frame.width, frame.height);
+      this.#applySurfaceShift(frame.surfaceEpoch, frame.panX, frame.panY);
       this.#blitStridedTilesDirect(frame);
     }
     this.#enqueueTelemetry(frame);
@@ -106,7 +125,10 @@ export class FramePresenter {
     // so the previous bitmap stays visible under CSS `object-fit: cover` with zero black flash.
     this.#targetWidth = width;
     this.#targetHeight = height;
-    this.#pendingTiles.length = 0;
+    this.#surfaceEpoch = 0;
+    this.#panX = 0;
+    this.#panY = 0;
+    this.#pendingBatches.length = 0;
     this.#pendingTelemetry.length = 0;
     this.#overlay.clear();
     return true;
@@ -152,18 +174,33 @@ export class FramePresenter {
   }
 
   #flushPendingTiles(): void {
-    if (this.#pendingTiles.length === 0) {
+    if (this.#pendingBatches.length === 0) {
       return;
     }
     this.#resizeCanvasForFlush(this.#targetWidth, this.#targetHeight);
-    for (const tile of this.#pendingTiles) {
-      if (tile.step === 1) {
-        this.#blitNativeSource(tile, tile.pixels, 0, tile.width);
-      } else {
-        this.#blitCoarseSource(tile, tile.pixels, 0, Math.ceil(tile.width / tile.step), 1);
+    for (const batch of this.#pendingBatches) {
+      this.#applySurfaceShift(batch.surfaceEpoch, batch.panX, batch.panY);
+      for (const tile of batch.tiles) {
+        if (tile.step === 1) {
+          this.#blitNativeSource(tile, tile.pixels, 0, tile.width);
+        } else {
+          this.#blitCoarseSource(tile, tile.pixels, 0, Math.ceil(tile.width / tile.step), 1);
+        }
       }
     }
-    this.#pendingTiles.length = 0;
+    this.#pendingBatches.length = 0;
+  }
+
+  #applySurfaceShift(surfaceEpoch: number, panX: number, panY: number): void {
+    if (this.#surfaceEpoch === surfaceEpoch && (panX !== this.#panX || panY !== this.#panY)) {
+      const dx = panX - this.#panX;
+      const dy = panY - this.#panY;
+      this.#fractalContext.imageSmoothingEnabled = false;
+      this.#fractalContext.drawImage(this.#fractalCanvas, dx, dy);
+    }
+    this.#surfaceEpoch = surfaceEpoch;
+    this.#panX = panX;
+    this.#panY = panY;
   }
 
   #blitStridedTilesDirect(frame: StridedFrameUpdate): void {

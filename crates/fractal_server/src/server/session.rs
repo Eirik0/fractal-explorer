@@ -116,7 +116,12 @@ impl AppState {
     true
   }
 
-  pub(crate) fn poll_frame_if_active(&self, client_id: u64, cursor: &mut FrameCursor) -> FramePoll {
+  pub(crate) fn poll_frame_if_active(
+    &self,
+    client_id: u64,
+    cursor: &mut FrameCursor,
+    skip_render_id: Option<u32>,
+  ) -> FramePoll {
     let expected_size = {
       let session = self.session.lock().expect("failed to lock active session");
       if session.active_client_id != client_id {
@@ -130,8 +135,8 @@ impl AppState {
     };
     self
       .frame_reader
-      .poll_frame(client_id, expected_size, cursor)
-      .map_or(FramePoll::Pending, |frame| FramePoll::Ready { frame: Box::new(frame) })
+      .poll_frame(client_id, expected_size, cursor, skip_render_id)
+      .map_or(FramePoll::Pending, |frame| FramePoll::Ready { frame })
   }
 
   pub(crate) fn try_touch_activity(&self) -> bool {

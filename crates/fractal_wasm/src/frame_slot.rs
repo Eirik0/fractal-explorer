@@ -125,14 +125,15 @@ impl SharedFrameSlot {
   }
 
   /// Cancels any unconsumed `FRAME_SLOT_READY` frame (refunding its unconsumed `1`-in-flight
-  /// credit), waits for any in-progress synchronous `FRAME_SLOT_READING` blit (`< 1 ms`) to finish,
-  /// and drops the pinned `Arc<SafeImage>` so `ViewportState::acquire_writable_image` never
-  /// observes reader contention or `2x` resize memory overlap.
-  pub(crate) fn drain_before_reallocate(&self, doorbell: &FutexWord) {
-    if self.control[FRAME_SLOT_CONTROL_STATE_INDEX]
+  /// credit and returning `true` so the caller can roll back `FrameState::rollback_last_publish`),
+  /// waits for any in-progress synchronous `FRAME_SLOT_READING` blit (`< 1 ms`) to finish, and
+  /// drops the pinned `Arc<SafeImage>` so `ViewportState::acquire_writable_image` never observes
+  /// reader contention or `2x` resize memory overlap.
+  pub(crate) fn drain_before_reallocate(&self, doorbell: &FutexWord) -> bool {
+    let cancelled_ready = self.control[FRAME_SLOT_CONTROL_STATE_INDEX]
       .compare_exchange(FRAME_SLOT_READY, FRAME_SLOT_EMPTY, Ordering::AcqRel, Ordering::Acquire)
-      .is_ok()
-    {
+      .is_ok();
+    if cancelled_ready {
       let sent = self.control[FRAME_SLOT_CONTROL_SENT_SEQ_INDEX].load(Ordering::Relaxed);
       self.control[FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX].store(sent, Ordering::Release);
     }
@@ -158,7 +159,10 @@ impl SharedFrameSlot {
       );
     }
 
-    self.buffers.lock().expect("slot buffers mutex not poisoned").release_pinned_and_trim();
+    let mut buffers = self.buffers.lock().expect("slot buffers mutex not poisoned");
+    buffers.release_pinned_and_trim();
+    drop(buffers);
+    cancelled_ready
   }
 
   /// Records the `rAF` `1`-in-flight frame acknowledgment and wakes the Coordinator doorbell.
