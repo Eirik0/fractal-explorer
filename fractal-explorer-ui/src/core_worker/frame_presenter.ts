@@ -1,396 +1,635 @@
 import { assert } from "../core_protocol/assert.ts";
-import { type IndicatorSettings } from "../core_protocol/transport_api.ts";
-import { DIRTY_TILE_SIZE, TILE_HEADER_WORDS } from "./frame_api.ts";
-import {
-  type DecodedFrame,
-  type DecodedTile,
-  type FrameTelemetry,
-  unpackTileStep,
-  unpackTileWidth,
-} from "./frame_decoder.ts";
+import { PASS_SPECS } from "../core_protocol/pass_labels.ts";
+import { hasReachedSeq } from "../core_protocol/render_transport.ts";
+import { type IndicatorSettings, type ViewportPose } from "../core_protocol/transport_api.ts";
+import { type ContentTransitionKind } from "./compositor/command_gate.ts";
+import { type ReprojectionPlan, computeReprojectionPlan } from "./compositor/reprojection_math.ts";
+import { type StridedTileSource, TileSurfaceUploader } from "./compositor/tile_uploader.ts";
+import { type SurfaceSize, arePosesEqual, resizeViewportPose } from "./compositor/viewport_pose.ts";
+import { type DecodedFrame } from "./frame_decoder.ts";
 import { OverlayRenderer } from "./overlay/renderer.ts";
 
-const STRIP_MAX_ROWS = DIRTY_TILE_SIZE;
-const COARSE_SCRATCH_MAX_ROWS = DIRTY_TILE_SIZE;
+const SCALE_EPSILON = 1e-6;
 
 export interface FramePresenterOptions {
   readonly fractalCanvas: OffscreenCanvas;
   readonly overlayCanvas: OffscreenCanvas;
   readonly pixelRatio: number;
   readonly onFramePainted: (frameSeq: number) => void;
-  readonly createScratchCanvas?: (width: number, height: number) => OffscreenCanvas;
+  readonly createOffscreenCanvas?: (width: number, height: number) => OffscreenCanvas;
 }
 
-export interface StridedFrameUpdate extends FrameTelemetry {
+export interface StridedFrameUpdate extends StridedTileSource {
   readonly frameSeq: number;
+  readonly renderId: number;
+  readonly acknowledgedSeq: number;
+  readonly passIndex: number;
+  readonly completedPasses: number;
+  readonly enabledPasses: number;
+  readonly viewportPose: ViewportPose;
+  readonly surfaceEpoch: number;
+  readonly panX: number;
+  readonly panY: number;
+  readonly workers: Uint32Array;
+  readonly splits: Uint32Array;
+  readonly completed: Uint32Array;
+}
+
+interface PendingOverlay {
+  readonly renderId: number;
+  readonly workers: Uint32Array;
+  readonly splits: Uint32Array;
+  readonly completed: Uint32Array;
+}
+
+interface FrameCommitMeta {
+  readonly frameSeq: number;
+  readonly renderId: number;
+  readonly acknowledgedSeq: number;
+  readonly passIndex: number;
+  readonly completedPasses: number;
+  readonly enabledPasses: number;
+  readonly viewportPose: ViewportPose;
+  readonly surfaceEpoch: number;
+  readonly panX: number;
+  readonly panY: number;
   readonly width: number;
   readonly height: number;
-  readonly pixels: Uint32Array;
-  readonly pixelsWordOffset: number;
-  readonly stridePixels: number;
-  readonly tiles: Uint32Array;
-  readonly tileCount: number;
+  readonly workers: Uint32Array;
+  readonly splits: Uint32Array;
+  readonly completed: Uint32Array;
 }
 
+interface SurfaceSlot {
+  readonly canvas: OffscreenCanvas;
+  readonly context: OffscreenCanvasRenderingContext2D;
+  width: number;
+  height: number;
+  surfaceEpoch: number;
+  panX: number;
+  panY: number;
+  acknowledgedSeq: number;
+  passIndex: number;
+  pose: ViewportPose;
+  completedPasses: number;
+  enabledPasses: number;
+  completedStep: number | undefined;
+  hasWrittenPixels: boolean;
+}
+
+interface ContentTransitionGate {
+  readonly minSeq: number;
+  readonly kind: ContentTransitionKind;
+}
+
+/**
+ * Thin 2-surface `0 ms` live dark-matte display compositor pairing directly with backend lossless
+ * integer pan-shifting (`(surfaceEpoch, panX, panY)`) and coherent `HoldUntilComplete` `pass 0`:
+ * - `#base` mirrors backend `SafeImage` in lockstep across integer pans without eroding settled AA
+ *   regions, and renders immediately at `120–240 Hz` display pose over the clean dark canvas
+ *   backdrop (`imageSmoothingEnabled = false`),
+ * - lazy `#incoming` allocates only during new-`surfaceEpoch` zoom/rotate/resize/transition renders
+ *   (`alpha = 0` unwritten pixels), preserves same-epoch pan shifts cleanly, and releases
+ *   immediately on promotion.
+ */
 export class FramePresenter {
   readonly #fractalCanvas: OffscreenCanvas;
   readonly #fractalContext: OffscreenCanvasRenderingContext2D;
-  readonly #overlay: OverlayRenderer;
+  readonly #overlayRenderer: OverlayRenderer;
+  readonly #uploader: TileSurfaceUploader;
+  readonly #createOffscreenCanvas: (width: number, height: number) => OffscreenCanvas;
   readonly #onFramePainted: (frameSeq: number) => void;
-  readonly #createScratchCanvas: (width: number, height: number) => OffscreenCanvas;
-  readonly #pendingTiles: DecodedTile[] = [];
-  readonly #pendingTelemetry: FrameTelemetry[] = [];
 
-  #targetWidth: number;
-  #targetHeight: number;
-  #stripBuffer: StripBuffer | undefined = undefined;
-  #coarseScratch: CoarseScratch | undefined = undefined;
-  #pendingAckFrameSeq: number | undefined = undefined;
+  #base: SurfaceSlot | undefined = undefined;
+  #incoming: SurfaceSlot | undefined = undefined;
+  #displayWidth = 0;
+  #displayHeight = 0;
+  #targetPose: ViewportPose | undefined = undefined;
+  #contentTransition: ContentTransitionGate | undefined = undefined;
+  #pendingOverlay: PendingOverlay | undefined = undefined;
+  #pendingAckSeq: number | undefined = undefined;
+  #needsComposite = false;
 
   constructor(options: FramePresenterOptions) {
     const fractalContext = options.fractalCanvas.getContext("2d");
-    assert(fractalContext, "Failed to get fractal Offscreen 2D context");
+    assert(fractalContext, "OffscreenCanvas 2D context unavailable for fractal canvas");
     this.#fractalCanvas = options.fractalCanvas;
     this.#fractalContext = fractalContext;
-    this.#overlay = new OverlayRenderer(options.overlayCanvas, options.pixelRatio);
+    this.#overlayRenderer = new OverlayRenderer(options.overlayCanvas, options.pixelRatio);
+    this.#createOffscreenCanvas =
+      options.createOffscreenCanvas
+      ?? ((width: number, height: number): OffscreenCanvas => new OffscreenCanvas(width, height));
+    this.#uploader = new TileSurfaceUploader(this.#createOffscreenCanvas);
     this.#onFramePainted = options.onFramePainted;
-    this.#createScratchCanvas =
-      options.createScratchCanvas ?? ((width, height) => new OffscreenCanvas(width, height));
-    this.#targetWidth = options.fractalCanvas.width;
-    this.#targetHeight = options.fractalCanvas.height;
   }
 
-  public applyFrame(frame: DecodedFrame): boolean {
-    // Always record the received frameSeq so stale-size frames discarded across a resize still
-    // release their server in-flight credit on the next rAF tick.
-    this.#pendingAckFrameSeq = frame.frameSeq;
-    if (frame.width !== this.#targetWidth || frame.height !== this.#targetHeight) {
-      return false;
-    }
-
-    for (const tile of frame.tiles) {
-      this.#pendingTiles.push(tile);
-    }
-    this.#enqueueTelemetry(frame);
-    return true;
+  public markContentTransition(minSeq: number, kind: ContentTransitionKind): void {
+    this.#contentTransition = { minSeq, kind };
   }
 
-  public applyStridedFrame(frame: StridedFrameUpdate): boolean {
-    this.#pendingAckFrameSeq = frame.frameSeq;
-    if (frame.width !== this.#targetWidth || frame.height !== this.#targetHeight) {
+  public setTargetPose(pose: ViewportPose | undefined): boolean {
+    if (pose === undefined) {
       return false;
     }
-
-    assert(frame.stridePixels >= frame.width, "Strided frame stride must be at least frame width");
-    assert(
-      frame.tiles.length >= frame.tileCount * TILE_HEADER_WORDS,
-      "Strided frame tile metadata truncated",
-    );
-    if (frame.tileCount > 0) {
-      assert(
-        this.#pendingTiles.length === 0,
-        "Strided frames never interleave with queued WebSocket tiles",
-      );
-      this.#resizeCanvasForFlush(frame.width, frame.height);
-      this.#blitStridedTilesDirect(frame);
+    if (this.#targetPose !== undefined && arePosesEqual(this.#targetPose, pose)) {
+      return false;
     }
-    this.#enqueueTelemetry(frame);
-    return true;
+    this.#targetPose = pose;
+    if (this.#base?.hasWrittenPixels === true || this.#incoming?.hasWrittenPixels === true) {
+      this.#needsComposite = true;
+      return true;
+    }
+    return false;
   }
 
   public resizeFractal(width: number, height: number): boolean {
-    if (this.#targetWidth === width && this.#targetHeight === height) {
+    if (width <= 0 || height <= 0) {
       return false;
     }
-    // Defer OffscreenCanvas reallocation until the first matching-size pixel frame paints on rAF
-    // so the previous bitmap stays visible under CSS `object-fit: cover` with zero black flash.
-    this.#targetWidth = width;
-    this.#targetHeight = height;
-    this.#pendingTiles.length = 0;
-    this.#pendingTelemetry.length = 0;
-    this.#overlay.clear();
+    if (this.#displayWidth === width && this.#displayHeight === height) {
+      return false;
+    }
+    this.#displayWidth = width;
+    this.#displayHeight = height;
+    this.#pendingOverlay = undefined;
+    if (this.#base?.hasWrittenPixels === true) {
+      this.#needsComposite = true;
+    }
     return true;
   }
 
   public resizeOverlay(width: number, height: number, pixelRatio: number): boolean {
-    return this.#overlay.resize(width, height, pixelRatio);
+    if (width <= 0 || height <= 0) {
+      return false;
+    }
+    return this.#overlayRenderer.resize(width, height, pixelRatio);
   }
 
   public setIndicators(indicators: IndicatorSettings): void {
-    this.#overlay.setIndicators(indicators);
+    this.#overlayRenderer.setIndicators(indicators);
   }
 
-  public clearOverlay(): void {
-    this.#pendingTelemetry.length = 0;
-    this.#overlay.clear();
+  public acknowledgeSkippedFrame(frameSeq: number): void {
+    this.#pendingAckSeq = frameSeq;
   }
 
-  public paint(now: number): boolean {
-    this.#flushPendingTiles();
-
-    if (this.#pendingAckFrameSeq !== undefined) {
-      const ackSeq = this.#pendingAckFrameSeq;
-      this.#pendingAckFrameSeq = undefined;
-      this.#onFramePainted(ackSeq);
-    }
-
-    for (const telemetry of this.#pendingTelemetry) {
-      this.#overlay.updateTelemetry(telemetry, now);
-    }
-    this.#pendingTelemetry.length = 0;
-
-    return this.#overlay.render(now, this.#targetWidth, this.#targetHeight);
-  }
-
-  #enqueueTelemetry(frame: FrameTelemetry): void {
-    this.#pendingTelemetry.push({
-      renderId: frame.renderId,
-      workers: frame.workers,
-      splits: frame.splits,
-      completed: frame.completed,
+  public applyFrame(frame: DecodedFrame): boolean {
+    return this.#ingestFrame(frame, frame.tiles.length > 0, context => {
+      this.#uploader.blitDecodedTiles(context, frame.width, frame.height, frame.tiles);
     });
   }
 
-  #flushPendingTiles(): void {
-    if (this.#pendingTiles.length === 0) {
-      return;
-    }
-    this.#resizeCanvasForFlush(this.#targetWidth, this.#targetHeight);
-    for (const tile of this.#pendingTiles) {
-      if (tile.step === 1) {
-        this.#blitNativeSource(tile, tile.pixels, 0, tile.width);
-      } else {
-        this.#blitCoarseSource(tile, tile.pixels, 0, Math.ceil(tile.width / tile.step), 1);
-      }
-    }
-    this.#pendingTiles.length = 0;
+  public applyStridedFrame(frame: StridedFrameUpdate): boolean {
+    return this.#ingestFrame(frame, frame.tileCount > 0, context => {
+      this.#uploader.blitStridedTiles(context, frame);
+    });
   }
 
-  #blitStridedTilesDirect(frame: StridedFrameUpdate): void {
-    for (let i = 0; i < frame.tileCount; i += 1) {
-      const meta = readStridedTileMeta(frame, i);
-      const baseOffset = frame.pixelsWordOffset + meta.y * frame.stridePixels + meta.x;
-      if (meta.step === 1) {
-        this.#blitNativeSource(meta, frame.pixels, baseOffset, frame.stridePixels);
-      } else {
-        this.#blitCoarseSource(
-          meta,
-          frame.pixels,
-          baseOffset,
-          frame.stridePixels * meta.step,
-          meta.step,
-        );
-      }
+  public paint(now: number): boolean {
+    if (this.#needsComposite) {
+      this.#compositeToDisplay();
+      this.#needsComposite = false;
     }
+
+    if (this.#pendingOverlay !== undefined) {
+      const pending = this.#pendingOverlay;
+      this.#pendingOverlay = undefined;
+      this.#overlayRenderer.updateTelemetry(pending, now);
+    }
+
+    const fractalWidth = this.#fractalCanvas.width;
+    const fractalHeight = this.#fractalCanvas.height;
+    const overlayNeedsAnimation =
+      fractalWidth > 0 && fractalHeight > 0
+        ? this.#overlayRenderer.render(now, fractalWidth, fractalHeight)
+        : false;
+
+    if (this.#pendingAckSeq !== undefined) {
+      const frameSeq = this.#pendingAckSeq;
+      this.#pendingAckSeq = undefined;
+      this.#onFramePainted(frameSeq);
+    }
+
+    return overlayNeedsAnimation || this.#needsComposite;
   }
 
-  #resizeCanvasForFlush(width: number, height: number): void {
-    if (this.#fractalCanvas.width === width && this.#fractalCanvas.height === height) {
-      return;
+  public resetSession(): void {
+    if (this.#base !== undefined) {
+      this.#base.surfaceEpoch = 0;
     }
-    // Release the prior OffscreenCanvas backing store immediately before uploading the matching
-    // pixels on rAF so an intervening resize never leaves a cleared black canvas.
-    this.#fractalCanvas.width = 0;
-    this.#fractalCanvas.height = 0;
-    this.#fractalCanvas.width = width;
-    this.#fractalCanvas.height = height;
+    this.#releaseSlot(this.#incoming);
+    this.#incoming = undefined;
+    this.#contentTransition = undefined;
+    this.resetForDisconnect();
   }
 
-  #blitNativeSource(
-    tile: TileRectStep,
-    pixels: Uint32Array,
-    baseOffset: number,
-    rowStride: number,
+  public resetForDisconnect(): void {
+    this.#targetPose = undefined;
+    this.#pendingAckSeq = undefined;
+    this.#pendingOverlay = undefined;
+    this.#overlayRenderer.clear();
+  }
+
+  #ingestFrame(
+    meta: FrameCommitMeta,
+    hasTiles: boolean,
+    blit: (context: OffscreenCanvasRenderingContext2D) => void,
+  ): boolean {
+    this.#pendingAckSeq = meta.frameSeq;
+    if (!this.#acceptFrameSize(meta.width, meta.height)) {
+      return false;
+    }
+
+    const base = this.#base;
+    if (base === undefined || isMatchingSurface(base, meta)) {
+      this.#applyToBaseSurface(meta, hasTiles, blit);
+    } else {
+      this.#applyToIncomingSurface(meta, hasTiles, blit, base);
+    }
+
+    this.#pendingOverlay = {
+      renderId: meta.renderId,
+      workers: meta.workers,
+      splits: meta.splits,
+      completed: meta.completed,
+    };
+    this.#needsComposite = true;
+    return true;
+  }
+
+  #acceptFrameSize(width: number, height: number): boolean {
+    if (this.#displayWidth === 0 || this.#displayHeight === 0) {
+      this.#displayWidth = width;
+      this.#displayHeight = height;
+      return true;
+    }
+    return width === this.#displayWidth && height === this.#displayHeight;
+  }
+
+  #applyToBaseSurface(
+    meta: FrameCommitMeta,
+    hasTiles: boolean,
+    blit: (context: OffscreenCanvasRenderingContext2D) => void,
   ): void {
-    const strip = this.#ensureStripBuffer(this.#targetWidth, this.#targetHeight);
-    const stripWidth = strip.imageData.width;
-    const stripMaxHeight = strip.imageData.height;
+    let base = this.#base;
+    if (base === undefined) {
+      base = this.#allocateSlot(meta);
+      this.#base = base;
+    } else {
+      shiftSlotByPanDelta(base, meta.panX, meta.panY);
+    }
 
-    for (let yOffset = 0; yOffset < tile.height; yOffset += stripMaxHeight) {
-      const chunkHeight = Math.min(stripMaxHeight, tile.height - yOffset);
-      if (tile.width === stripWidth && rowStride === stripWidth) {
-        const sourceStart = baseOffset + yOffset * rowStride;
-        strip.words.set(pixels.subarray(sourceStart, sourceStart + chunkHeight * stripWidth), 0);
-      } else {
-        for (let row = 0; row < chunkHeight; row += 1) {
-          const sourceStart = baseOffset + (yOffset + row) * rowStride;
-          strip.words.set(pixels.subarray(sourceStart, sourceStart + tile.width), row * stripWidth);
-        }
+    if (hasTiles) {
+      blit(base.context);
+    }
+    updateSlotMeta(base, meta, hasTiles);
+    this.#releaseSlot(this.#incoming);
+    this.#incoming = undefined;
+    if (
+      meta.completedPasses !== 0
+      && (this.#contentTransition === undefined
+        || hasReachedSeq(meta.acknowledgedSeq, this.#contentTransition.minSeq))
+    ) {
+      this.#contentTransition = undefined;
+    }
+  }
+
+  #applyToIncomingSurface(
+    meta: FrameCommitMeta,
+    hasTiles: boolean,
+    blit: (context: OffscreenCanvasRenderingContext2D) => void,
+    base: SurfaceSlot,
+  ): void {
+    let incoming = this.#incoming;
+    const sameIncomingSurface = isMatchingSurface(incoming, meta);
+
+    if (
+      incoming === undefined
+      || incoming.width !== meta.width
+      || incoming.height !== meta.height
+    ) {
+      this.#releaseSlot(incoming);
+      incoming = this.#allocateSlot(meta);
+      this.#incoming = incoming;
+    } else if (sameIncomingSurface) {
+      shiftSlotByPanDelta(incoming, meta.panX, meta.panY);
+    } else {
+      incoming.context.setTransform(1, 0, 0, 1, 0, 0);
+      incoming.context.clearRect(0, 0, meta.width, meta.height);
+      incoming.hasWrittenPixels = false;
+    }
+
+    if (hasTiles) {
+      blit(incoming.context);
+    }
+    updateSlotMeta(incoming, meta, hasTiles);
+
+    if (this.#shouldPromoteIncoming(incoming, base)) {
+      this.#releaseSlot(base);
+      this.#base = incoming;
+      this.#incoming = undefined;
+      this.#contentTransition = undefined;
+    }
+  }
+
+  #shouldPromoteIncoming(incoming: SurfaceSlot, base: SurfaceSlot): boolean {
+    if (incoming.completedPasses === 0) {
+      return false;
+    }
+    if (this.#contentTransition !== undefined) {
+      return hasReachedSeq(incoming.acknowledgedSeq, this.#contentTransition.minSeq);
+    }
+    if (
+      base.width !== incoming.width
+      || base.height !== incoming.height
+      || incoming.completedPasses === incoming.enabledPasses
+    ) {
+      return true;
+    }
+    const incomingStep = incoming.completedStep ?? 1;
+    if (incomingStep <= 1) {
+      return true;
+    }
+    return incomingStep <= effectiveBaseStepInIncomingPixels(incoming, base) + SCALE_EPSILON;
+  }
+
+  #compositeToDisplay(): void {
+    const base = this.#base;
+    const incoming = this.#incoming;
+    const canvasSize = this.#resolveDisplayCanvasSize(base, incoming);
+    if (canvasSize === undefined) {
+      return;
+    }
+    this.#syncDisplayCanvasSize(canvasSize);
+    const context = this.#fractalContext;
+    context.imageSmoothingEnabled = false;
+
+    if (base === undefined || !base.hasWrittenPixels) {
+      clearCanvas(context, canvasSize);
+      if (incoming?.hasWrittenPixels === true) {
+        this.#drawSingleSurface(context, incoming, incoming.pose, canvasSize);
       }
-      this.#fractalContext.putImageData(
-        strip.imageData,
-        tile.x,
-        tile.y + yOffset,
-        0,
-        0,
-        tile.width,
-        chunkHeight,
+      return;
+    }
+
+    const displayPose = this.#resolveDisplayPose(base.pose, canvasSize);
+    const baseSize: SurfaceSize = { width: base.width, height: base.height };
+    const basePlan = computeReprojectionPlan(base.pose, baseSize, displayPose, canvasSize);
+    if (incoming !== undefined && this.#canDrawIncoming(incoming)) {
+      this.#compositeTwoSurfaces({ context, base, basePlan, incoming, displayPose, canvasSize });
+      return;
+    }
+    if (!coversViewportOpaquely(base, basePlan)) {
+      clearCanvas(context, canvasSize);
+    }
+    drawPlannedSurface(context, base, basePlan);
+  }
+
+  #syncDisplayCanvasSize(canvasSize: SurfaceSize): void {
+    if (
+      this.#fractalCanvas.width !== canvasSize.width
+      || this.#fractalCanvas.height !== canvasSize.height
+    ) {
+      this.#fractalCanvas.width = canvasSize.width;
+      this.#fractalCanvas.height = canvasSize.height;
+    }
+  }
+
+  #resolveDisplayPose(fallbackPose: ViewportPose, canvasSize: SurfaceSize): ViewportPose {
+    if (this.#contentTransition?.kind === "geometry") {
+      return fallbackPose;
+    }
+    const targetPose = this.#targetPose;
+    if (targetPose === undefined) {
+      return fallbackPose;
+    }
+    if (
+      this.#displayWidth > 0
+      && this.#displayHeight > 0
+      && (canvasSize.width !== this.#displayWidth || canvasSize.height !== this.#displayHeight)
+    ) {
+      return resizeViewportPose(
+        targetPose,
+        { width: this.#displayWidth, height: this.#displayHeight },
+        canvasSize,
       );
     }
+    return targetPose;
   }
 
-  #blitCoarseSource(
-    tile: TileRectStep,
-    pixels: Uint32Array,
-    baseOffset: number,
-    rowStride: number,
-    pixelStep: number,
+  #canDrawIncoming(incoming: SurfaceSlot): boolean {
+    if (!incoming.hasWrittenPixels) {
+      return false;
+    }
+    if (this.#contentTransition === undefined) {
+      return true;
+    }
+    if (!hasReachedSeq(incoming.acknowledgedSeq, this.#contentTransition.minSeq)) {
+      return false;
+    }
+    return this.#contentTransition.kind !== "geometry" || incoming.completedPasses !== 0;
+  }
+
+  #compositeTwoSurfaces(options: {
+    readonly context: OffscreenCanvasRenderingContext2D;
+    readonly base: SurfaceSlot;
+    readonly basePlan: ReprojectionPlan;
+    readonly incoming: SurfaceSlot;
+    readonly displayPose: ViewportPose;
+    readonly canvasSize: SurfaceSize;
+  }): void {
+    const { context, base, basePlan, incoming, displayPose, canvasSize } = options;
+    const incomingSize: SurfaceSize = { width: incoming.width, height: incoming.height };
+    const incomingPlan = computeReprojectionPlan(
+      incoming.pose,
+      incomingSize,
+      displayPose,
+      canvasSize,
+    );
+    const baseCoversOpaquely = coversViewportOpaquely(base, basePlan);
+    const incomingCoversOpaquely = coversViewportOpaquely(incoming, incomingPlan);
+    const incomingCoarserThanBase =
+      this.#contentTransition === undefined
+      && base.width === canvasSize.width
+      && base.height === canvasSize.height
+      && isIncomingCoarserThanBase(incoming, base);
+
+    if (incomingCoarserThanBase) {
+      if (baseCoversOpaquely) {
+        drawPlannedSurface(context, base, basePlan);
+        return;
+      }
+      if (!incomingCoversOpaquely) {
+        clearCanvas(context, canvasSize);
+      }
+      drawPlannedSurface(context, incoming, incomingPlan);
+      drawPlannedSurface(context, base, basePlan);
+      return;
+    }
+
+    if (!baseCoversOpaquely && !incomingCoversOpaquely) {
+      clearCanvas(context, canvasSize);
+    }
+    drawPlannedSurface(context, base, basePlan);
+    drawPlannedSurface(context, incoming, incomingPlan);
+  }
+
+  #drawSingleSurface(
+    context: OffscreenCanvasRenderingContext2D,
+    slot: SurfaceSlot,
+    displayPose: ViewportPose,
+    canvasSize: SurfaceSize,
   ): void {
-    const scratch = this.#ensureCoarseScratch();
-    const gridWidth = Math.ceil(tile.width / tile.step);
-    const gridHeight = Math.ceil(tile.height / tile.step);
-    const scratchWidth = scratch.imageData.width;
-    const scratchMaxHeight = scratch.imageData.height;
-
-    for (let gridY = 0; gridY < gridHeight; gridY += scratchMaxHeight) {
-      const chunkGridHeight = Math.min(scratchMaxHeight, gridHeight - gridY);
-      const chunkOffset = baseOffset + gridY * rowStride;
-      if (pixelStep === 1 && rowStride === gridWidth) {
-        copyPackedCoarseChunk(scratch, pixels, chunkOffset, gridWidth, chunkGridHeight);
-        this.#drawCoarseChunk(scratch, tile, gridY, gridWidth, chunkGridHeight);
-        continue;
-      }
-      for (let row = 0; row < chunkGridHeight; row += 1) {
-        const rowBase = chunkOffset + row * rowStride;
-        const destinationBase = row * scratchWidth;
-        for (let gx = 0; gx < gridWidth; gx += 1) {
-          scratch.words[destinationBase + gx] = pixels[rowBase + gx * pixelStep] ?? 0;
-        }
-      }
-      this.#drawCoarseChunk(scratch, tile, gridY, gridWidth, chunkGridHeight);
-    }
+    const slotSize: SurfaceSize = { width: slot.width, height: slot.height };
+    const plan = computeReprojectionPlan(slot.pose, slotSize, displayPose, canvasSize);
+    drawPlannedSurface(context, slot, plan);
   }
 
-  #ensureStripBuffer(width: number, height: number): StripBuffer {
-    const stripHeight = Math.min(height, STRIP_MAX_ROWS);
+  #resolveDisplayCanvasSize(
+    base: SurfaceSlot | undefined,
+    incoming: SurfaceSlot | undefined,
+  ): SurfaceSize | undefined {
+    const targetWidth = this.#displayWidth;
+    const targetHeight = this.#displayHeight;
     if (
-      this.#stripBuffer?.imageData.width === width
-      && this.#stripBuffer.imageData.height === stripHeight
+      targetWidth > 0
+      && targetHeight > 0
+      && (slotMatchesDimensions(base, targetWidth, targetHeight)
+        || slotMatchesDimensions(incoming, targetWidth, targetHeight))
     ) {
-      return this.#stripBuffer;
+      return { width: targetWidth, height: targetHeight };
     }
-    this.#stripBuffer = undefined;
-    const imageData = this.#fractalContext.createImageData(width, stripHeight);
-    const strip: StripBuffer = { imageData, words: new Uint32Array(imageData.data.buffer) };
-    this.#stripBuffer = strip;
-    return strip;
+    const fallback = base ?? incoming;
+    return fallback === undefined ? undefined : { width: fallback.width, height: fallback.height };
   }
 
-  #ensureCoarseScratch(): CoarseScratch {
-    const scratchWidth = Math.ceil(this.#targetWidth / 2);
-    const scratchHeight = Math.min(COARSE_SCRATCH_MAX_ROWS, Math.ceil(this.#targetHeight / 2));
-    if (
-      this.#coarseScratch?.canvas.width === scratchWidth
-      && this.#coarseScratch.canvas.height === scratchHeight
-    ) {
-      return this.#coarseScratch;
-    }
-    if (this.#coarseScratch) {
-      this.#coarseScratch.canvas.width = 0;
-      this.#coarseScratch.canvas.height = 0;
-      this.#coarseScratch = undefined;
-    }
-    const canvas = this.#createScratchCanvas(scratchWidth, scratchHeight);
+  #allocateSlot(meta: FrameCommitMeta): SurfaceSlot {
+    const canvas = this.#createOffscreenCanvas(meta.width, meta.height);
     const context = canvas.getContext("2d");
-    assert(context, "Failed to get coarse scratch Offscreen 2D context");
-    const imageData = context.createImageData(scratchWidth, scratchHeight);
-    const scratch: CoarseScratch = {
+    assert(context, "OffscreenCanvas 2D context unavailable for compositor surface");
+    context.imageSmoothingEnabled = false;
+    return {
       canvas,
       context,
-      imageData,
-      words: new Uint32Array(imageData.data.buffer),
+      width: meta.width,
+      height: meta.height,
+      surfaceEpoch: meta.surfaceEpoch,
+      panX: meta.panX,
+      panY: meta.panY,
+      acknowledgedSeq: meta.acknowledgedSeq,
+      passIndex: meta.passIndex,
+      pose: meta.viewportPose,
+      completedPasses: meta.completedPasses,
+      enabledPasses: meta.enabledPasses,
+      completedStep: finestCompletedStep(meta.completedPasses),
+      hasWrittenPixels: false,
     };
-    this.#coarseScratch = scratch;
-    return scratch;
   }
 
-  #drawCoarseChunk(
-    scratch: CoarseScratch,
-    tile: TileRectStep,
-    gridY: number,
-    gridWidth: number,
-    chunkGridHeight: number,
-  ): void {
-    scratch.context.putImageData(scratch.imageData, 0, 0, 0, 0, gridWidth, chunkGridHeight);
-    this.#fractalContext.imageSmoothingEnabled = false;
-    const destinationX = tile.x;
-    const destinationY = tile.y + gridY * tile.step;
-    const destinationWidth = gridWidth * tile.step;
-    const destinationHeight = chunkGridHeight * tile.step;
-    assert(
-      destinationX + destinationWidth <= tile.x + tile.width
-        || tile.x + tile.width === this.#targetWidth,
-      "Interior coarse tile width must divide cleanly by step",
-    );
-    assert(
-      destinationY + destinationHeight <= tile.y + tile.height
-        || tile.y + tile.height === this.#targetHeight,
-      "Interior coarse tile height must divide cleanly by step",
-    );
-    this.#fractalContext.drawImage(
-      scratch.canvas,
-      0,
-      0,
-      gridWidth,
-      chunkGridHeight,
-      destinationX,
-      destinationY,
-      destinationWidth,
-      destinationHeight,
-    );
+  #releaseSlot(slot: SurfaceSlot | undefined): void {
+    if (slot === undefined) {
+      return;
+    }
+    slot.canvas.width = 0;
+    slot.canvas.height = 0;
   }
 }
 
-interface StripBuffer {
-  readonly imageData: ImageData;
-  readonly words: Uint32Array;
+function slotMatchesDimensions(
+  slot: SurfaceSlot | undefined,
+  width: number,
+  height: number,
+): boolean {
+  return slot?.width === width && slot.height === height;
 }
 
-interface CoarseScratch {
-  readonly canvas: OffscreenCanvas;
-  readonly context: OffscreenCanvasRenderingContext2D;
-  readonly imageData: ImageData;
-  readonly words: Uint32Array;
+function isMatchingSurface(slot: SurfaceSlot | undefined, meta: FrameCommitMeta): boolean {
+  return (
+    slot !== undefined
+    && slot.surfaceEpoch === meta.surfaceEpoch
+    && slot.width === meta.width
+    && slot.height === meta.height
+  );
 }
 
-interface TileRectStep {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-  readonly step: number;
-}
-
-function copyPackedCoarseChunk(
-  scratch: CoarseScratch,
-  pixels: Uint32Array,
-  chunkOffset: number,
-  gridWidth: number,
-  chunkGridHeight: number,
-): void {
-  const scratchWidth = scratch.imageData.width;
-  if (gridWidth === scratchWidth) {
-    scratch.words.set(pixels.subarray(chunkOffset, chunkOffset + chunkGridHeight * gridWidth), 0);
+function shiftSlotByPanDelta(slot: SurfaceSlot, nextPanX: number, nextPanY: number): void {
+  const dx = (nextPanX - slot.panX) | 0;
+  const dy = (nextPanY - slot.panY) | 0;
+  if (dx === 0 && dy === 0) {
     return;
   }
-  for (let row = 0; row < chunkGridHeight; row += 1) {
-    const sourceStart = chunkOffset + row * gridWidth;
-    scratch.words.set(pixels.subarray(sourceStart, sourceStart + gridWidth), row * scratchWidth);
+  const { width, height } = slot;
+  const context = slot.context;
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.imageSmoothingEnabled = false;
+  if (Math.abs(dx) >= width || Math.abs(dy) >= height) {
+    context.clearRect(0, 0, width, height);
+    return;
+  }
+  // Use "copy" compositing so transparent (alpha = 0) partial strips overwrite stale opaque pixels
+  // and newly exposed margins clear atomically per the WHATWG Canvas 2D specification.
+  context.globalCompositeOperation = "copy";
+  try {
+    context.drawImage(slot.canvas, 0, 0, width, height, dx, dy, width, height);
+  } finally {
+    context.globalCompositeOperation = "source-over";
   }
 }
 
-function readStridedTileMeta(frame: StridedFrameUpdate, index: number): TileRectStep {
-  const base = index * TILE_HEADER_WORDS;
-  const x = frame.tiles[base] ?? 0;
-  const y = frame.tiles[base + 1] ?? 0;
-  const packedWidth = frame.tiles[base + 2] ?? 0;
-  const height = frame.tiles[base + 3] ?? 0;
-  const width = unpackTileWidth(packedWidth);
-  const step = unpackTileStep(packedWidth);
-  assert(width > 0 && height > 0, "Strided tile dimensions must be positive");
-  assert(
-    x + width <= frame.width && y + height <= frame.height,
-    "Strided tile exceeds frame bounds",
-  );
-  return { x, y, width, height, step };
+function clearCanvas(context: OffscreenCanvasRenderingContext2D, size: SurfaceSize): void {
+  context.setTransform(1, 0, 0, 1, 0, 0);
+  context.clearRect(0, 0, size.width, size.height);
+}
+
+function drawPlannedSurface(
+  context: OffscreenCanvasRenderingContext2D,
+  slot: SurfaceSlot,
+  plan: ReprojectionPlan,
+): void {
+  if (!plan.intersectsViewport) {
+    return;
+  }
+  const { a, b, c, d, e, f } = plan.matrix;
+  context.setTransform(a, b, c, d, e, f);
+  context.drawImage(slot.canvas, 0, 0, slot.width, slot.height, 0, 0, slot.width, slot.height);
+}
+
+function updateSlotMeta(slot: SurfaceSlot, meta: FrameCommitMeta, hasTiles: boolean): void {
+  slot.surfaceEpoch = meta.surfaceEpoch;
+  slot.panX = meta.panX;
+  slot.panY = meta.panY;
+  slot.acknowledgedSeq = meta.acknowledgedSeq;
+  slot.passIndex = meta.passIndex;
+  slot.pose = meta.viewportPose;
+  slot.completedPasses = meta.completedPasses;
+  slot.enabledPasses = meta.enabledPasses;
+  slot.completedStep = finestCompletedStep(meta.completedPasses);
+  if (hasTiles || meta.completedPasses !== 0) {
+    slot.hasWrittenPixels = true;
+  }
+}
+
+function finestCompletedStep(completedPasses: number): number | undefined {
+  if (completedPasses === 0) {
+    return undefined;
+  }
+  const highestBit = 31 - Math.clz32(completedPasses >>> 0);
+  const spec = PASS_SPECS[Math.min(highestBit, PASS_SPECS.length - 1)];
+  return spec?.step ?? 1;
+}
+
+function coversViewportOpaquely(slot: SurfaceSlot, plan: ReprojectionPlan): boolean {
+  return slot.completedPasses !== 0 && plan.coversViewport;
+}
+
+function isIncomingCoarserThanBase(incoming: SurfaceSlot, base: SurfaceSlot): boolean {
+  const activeStep =
+    incoming.completedStep
+    ?? PASS_SPECS[Math.min(incoming.passIndex, PASS_SPECS.length - 1)]?.step
+    ?? 64;
+  return activeStep > effectiveBaseStepInIncomingPixels(incoming, base) + SCALE_EPSILON;
+}
+
+function effectiveBaseStepInIncomingPixels(incoming: SurfaceSlot, base: SurfaceSlot): number {
+  return (base.completedStep ?? 1) * (base.pose.scaleInv / incoming.pose.scaleInv);
 }

@@ -1,0 +1,401 @@
+{
+  "transforms": [
+    {
+      "name": "unrotated_integer_pan",
+      "size": {
+        "width": 800,
+        "height": 512
+      },
+      "initialView": {
+        "centerX": -0.5,
+        "centerY": 0,
+        "span": 2.5,
+        "rotation": 0
+      },
+      "transform": {
+        "pan": {
+          "dx": 128,
+          "dy": -64
+        }
+      },
+      "tolerance": 0,
+      "expectedPose": {
+        "centerX": -1,
+        "centerY": -0.25,
+        "scaleInv": 0.00390625,
+        "rotation": 0
+      },
+      "expectedView": {
+        "centerX": -1,
+        "centerY": -0.25,
+        "span": 2.5,
+        "rotation": 0
+      }
+    },
+    {
+      "name": "rotated_pan",
+      "size": {
+        "width": 800,
+        "height": 450
+      },
+      "initialView": {
+        "centerX": -0.5,
+        "centerY": 0.25,
+        "span": 3,
+        "rotation": 0.75
+      },
+      "transform": {
+        "pan": {
+          "dx": -32,
+          "dy": 18
+        }
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.44427726938228873,
+        "centerY": 0.4249141998023773,
+        "scaleInv": 0.005,
+        "rotation": 0.75
+      },
+      "expectedView": {
+        "centerX": -0.44427726938228873,
+        "centerY": 0.4249141998023773,
+        "span": 3,
+        "rotation": 0.75
+      }
+    },
+    {
+      "name": "off_center_multi_step_zoom_in",
+      "size": {
+        "width": 800,
+        "height": 450
+      },
+      "initialView": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "span": 2.4,
+        "rotation": -0.4
+      },
+      "transform": {
+        "anchored": {
+          "anchorX": 250,
+          "anchorY": 120,
+          "logScale": 1.25
+        }
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -1.0276073505263572,
+        "centerY": 0.5427213639796296,
+        "scaleInv": 0.0011460191874407605,
+        "rotation": -0.4
+      },
+      "expectedView": {
+        "centerX": -1.0276073505263572,
+        "centerY": 0.5427213639796296,
+        "span": 0.6876115124644563,
+        "rotation": -0.4
+      }
+    },
+    {
+      "name": "extreme_zoom_clamped_to_max_steps",
+      "size": {
+        "width": 800,
+        "height": 450
+      },
+      "initialView": {
+        "centerX": -0.5,
+        "centerY": 0,
+        "span": 3,
+        "rotation": 0
+      },
+      "transform": {
+        "anchored": {
+          "anchorX": 400,
+          "anchorY": 225,
+          "logScale": 14
+        }
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.5,
+        "centerY": 0,
+        "scaleInv": 2.2699964881242424e-7,
+        "rotation": 0
+      },
+      "expectedView": {
+        "centerX": -0.5,
+        "centerY": 0,
+        "span": 0.00013619978928745456,
+        "rotation": 0
+      }
+    },
+    {
+      "name": "anchored_rotation_wrapping_pi",
+      "size": {
+        "width": 800,
+        "height": 450
+      },
+      "initialView": {
+        "centerX": -0.25,
+        "centerY": 0.5,
+        "span": 2.4,
+        "rotation": 2.8
+      },
+      "transform": {
+        "anchored": {
+          "anchorX": 600,
+          "anchorY": 150,
+          "deltaRotation": 0.9
+        }
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.5847451344859192,
+        "centerY": 1.1636227401640435,
+        "scaleInv": 0.004,
+        "rotation": -2.583185307179587
+      },
+      "expectedView": {
+        "centerX": -0.5847451344859192,
+        "centerY": 1.1636227401640435,
+        "span": 2.4,
+        "rotation": -2.583185307179587
+      }
+    },
+    {
+      "name": "rotation_normalizes_exact_zero",
+      "size": {
+        "width": 800,
+        "height": 450
+      },
+      "initialView": {
+        "centerX": -0.5,
+        "centerY": 0,
+        "span": 3,
+        "rotation": 0.5
+      },
+      "transform": {
+        "anchored": {
+          "anchorX": 400,
+          "anchorY": 225,
+          "deltaRotation": -0.5
+        }
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.5,
+        "centerY": 0,
+        "scaleInv": 0.005,
+        "rotation": 0
+      },
+      "expectedView": {
+        "centerX": -0.5,
+        "centerY": 0,
+        "span": 3,
+        "rotation": 0
+      }
+    },
+    {
+      "name": "combined_pan_zoom_rotate_order",
+      "size": {
+        "width": 800,
+        "height": 450
+      },
+      "initialView": {
+        "centerX": -0.75,
+        "centerY": 0.15,
+        "span": 2.4,
+        "rotation": 0.25
+      },
+      "transform": {
+        "pan": {
+          "dx": 40,
+          "dy": -25
+        },
+        "anchored": {
+          "anchorX": 310,
+          "anchorY": 205,
+          "logScale": -0.75,
+          "deltaRotation": 0.45
+        }
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.5568801393902543,
+        "centerY": 0.363409206548822,
+        "scaleInv": 0.008468000066450699,
+        "rotation": 0.7
+      },
+      "expectedView": {
+        "centerX": -0.5568801393902543,
+        "centerY": 0.363409206548822,
+        "span": 5.080800039870419,
+        "rotation": 0.7
+      }
+    },
+    {
+      "name": "unrotated_ulp_floor_blocks_zoom_in",
+      "size": {
+        "width": 1920,
+        "height": 1080
+      },
+      "initialView": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "span": 1.2e-12,
+        "rotation": 0
+      },
+      "transform": {
+        "anchored": {
+          "anchorX": 960,
+          "anchorY": 540,
+          "logScale": 0.5
+        }
+      },
+      "expectUnchanged": true,
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "scaleInv": 8.333333333333333e-16,
+        "rotation": 0
+      },
+      "expectedView": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "span": 1.2e-12,
+        "rotation": 0
+      }
+    },
+    {
+      "name": "unrotated_ulp_floor_allows_zoom_out",
+      "size": {
+        "width": 1920,
+        "height": 1080
+      },
+      "initialView": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "span": 1.2e-12,
+        "rotation": 0
+      },
+      "transform": {
+        "anchored": {
+          "anchorX": 960,
+          "anchorY": 540,
+          "logScale": -0.5
+        }
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "scaleInv": 1.3739343922501068e-15,
+        "rotation": 0
+      },
+      "expectedView": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "span": 1.978465524840154e-12,
+        "rotation": 0
+      }
+    },
+    {
+      "name": "rotated_ulp_floor_enforces_8x_epsilon",
+      "size": {
+        "width": 1920,
+        "height": 1080
+      },
+      "initialView": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "span": 2.6e-12,
+        "rotation": 0.6
+      },
+      "transform": {
+        "anchored": {
+          "anchorX": 960,
+          "anchorY": 540,
+          "logScale": 0.5
+        }
+      },
+      "expectUnchanged": true,
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "scaleInv": 1.8055555555555554e-15,
+        "rotation": 0.6
+      },
+      "expectedView": {
+        "centerX": -0.75,
+        "centerY": 0.1,
+        "span": 2.6e-12,
+        "rotation": 0.6
+      }
+    }
+  ],
+  "resizes": [
+    {
+      "name": "double_dpi_preserves_span",
+      "previousSize": {
+        "width": 800,
+        "height": 450
+      },
+      "nextSize": {
+        "width": 1600,
+        "height": 900
+      },
+      "initialView": {
+        "centerX": -0.75,
+        "centerY": 0.125,
+        "span": 2.4,
+        "rotation": 0.35
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.75,
+        "centerY": 0.125,
+        "scaleInv": 0.002,
+        "rotation": 0.35
+      },
+      "expectedView": {
+        "centerX": -0.75,
+        "centerY": 0.125,
+        "span": 2.4,
+        "rotation": 0.35
+      }
+    },
+    {
+      "name": "aspect_change_preserves_span",
+      "previousSize": {
+        "width": 1920,
+        "height": 1080
+      },
+      "nextSize": {
+        "width": 1280,
+        "height": 1024
+      },
+      "initialView": {
+        "centerX": -0.5,
+        "centerY": 0.25,
+        "span": 3.5,
+        "rotation": -0.5
+      },
+      "tolerance": 1e-12,
+      "expectedPose": {
+        "centerX": -0.5,
+        "centerY": 0.25,
+        "scaleInv": 0.003057124187987994,
+        "rotation": -0.5
+      },
+      "expectedView": {
+        "centerX": -0.5,
+        "centerY": 0.25,
+        "span": 3.5,
+        "rotation": -0.5
+      }
+    }
+  ]
+}

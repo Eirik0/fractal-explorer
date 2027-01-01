@@ -26,7 +26,7 @@ interface PinchCase {
 }
 
 void describe("pointer_controller gestures", () => {
-  void it("coalesces pointermove Pan and wheel Zoom per rAF and preserves gesture ordering", () => {
+  void it("emits pointermove Pan and wheel Zoom directly to worker transport with zero main-thread rAF hop", () => {
     withControllerHarness(2, {}, harness => {
       assert.equal(harness.listeners.size, 10);
       assert.equal(harness.globalListeners.size, 1);
@@ -34,45 +34,36 @@ void describe("pointer_controller gestures", () => {
       harness.emit("pointerdown", { pointerId: 1, button: 0, clientX: 10, clientY: 20 });
       harness.emit("pointermove", { pointerId: 1, clientX: 13, clientY: 25 });
       harness.emit("pointermove", { pointerId: 1, clientX: 18, clientY: 23 });
-      assert.equal(harness.sent.length, 0);
-      assert.equal(harness.pendingRafCount(), 1);
+      assert.deepEqual(harness.sent, [
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 6, dy: 10 } },
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 10, dy: -4 } },
+      ]);
 
-      // One rAF tick flushes the summed Pan delta ((3+5)*2 = 16, (5-2)*2 = 6).
-      harness.flushNextRaf();
-      assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 16, dy: 6 } }]);
-
-      // Wheel flushes pending Pan immediately, then coalesces mouse + touchpad wheel ticks per rAF.
+      // Wheel events emit immediately for worker-side Sim+(2) coalescing.
+      harness.sent.length = 0;
       harness.emit("pointermove", { pointerId: 1, clientX: 20, clientY: 23 });
       harness.emit("wheel", makeWheelEvent({ deltaY: -100, clientX: 50, clientY: 60 }));
-      assert.equal(harness.sent.length, 2);
-      assert.equal(harness.pendingRafCount(), 1);
-
       harness.emit("wheel", makeWheelEvent({ deltaY: -15, pinch: true, clientX: 55, clientY: 65 }));
-      assert.equal(harness.sent.length, 2);
-
-      harness.flushNextRaf();
       assert.equal(harness.sent.length, 3);
-      assert.deepEqual(harness.sent[1], { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 4, dy: 0 } });
-      const wheelMessage = harness.sent[2];
-      assert.ok(wheelMessage?.type === CLIENT_TRANSFORM_VIEW);
-      assert.equal(wheelMessage.pan, undefined);
-      assert.ok(wheelMessage.anchored);
-      assert.equal(wheelMessage.anchored.anchorX, 110);
-      assert.equal(wheelMessage.anchored.anchorY, 130);
-      assert.ok(Math.abs((wheelMessage.anchored.logScale ?? 0) - 0.25) < 1e-12);
-      assert.equal(wheelMessage.anchored.deltaRotation, undefined);
+      assert.deepEqual(harness.sent[0], { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 4, dy: 0 } });
+      const mouseWheel = harness.sent[1];
+      const pinchWheel = harness.sent[2];
+      assert.ok(mouseWheel?.type === CLIENT_TRANSFORM_VIEW && mouseWheel.anchored);
+      assert.equal(mouseWheel.pan, undefined);
+      assert.equal(mouseWheel.anchored.anchorX, 100);
+      assert.equal(mouseWheel.anchored.anchorY, 120);
+      assert.ok(Math.abs((mouseWheel.anchored.logScale ?? 0) - 0.1) < 1e-12);
+      assert.ok(pinchWheel?.type === CLIENT_TRANSFORM_VIEW && pinchWheel.anchored);
+      assert.equal(pinchWheel.anchored.anchorX, 110);
+      assert.equal(pinchWheel.anchored.anchorY, 130);
+      assert.ok(Math.abs((pinchWheel.anchored.logScale ?? 0) - 0.15) < 1e-12);
 
-      // Opposite wheel ticks cancelling to zero emit nothing on rAF.
+      // Zero-delta wheel and pointermove emit nothing.
       harness.sent.length = 0;
-      harness.emit("wheel", makeWheelEvent({ deltaY: -100, clientX: 50, clientY: 60 }));
-      harness.emit("wheel", makeWheelEvent({ deltaY: 100, clientX: 50, clientY: 60 }));
-      harness.flushNextRaf();
-      assert.equal(harness.sent.length, 0);
-
-      // Pointerup flushes trailing Pan immediately.
-      harness.emit("pointermove", { pointerId: 1, clientX: 21, clientY: 24 });
+      harness.emit("wheel", makeWheelEvent({ deltaY: 0, clientX: 50, clientY: 60 }));
+      harness.emit("pointermove", { pointerId: 1, clientX: 20, clientY: 23 });
       harness.emit("pointerup", { pointerId: 1 });
-      assert.deepEqual(harness.sent.at(-1), { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 2, dy: 2 } });
+      assert.equal(harness.sent.length, 0);
 
       // Safari gesture events on the stage must call preventDefault to block native page zoom.
       let gesturePrevented = 0;
@@ -85,19 +76,55 @@ void describe("pointer_controller gestures", () => {
       harness.emit("gesturechange", gestureEvent);
       assert.equal(gesturePrevented, 2);
 
-      // Dispose cancels pending rAF, removes marquee element, and unregisters all listeners.
-      harness.emit("pointerdown", { pointerId: 2, button: 0, clientX: 0, clientY: 0 });
-      harness.emit("pointermove", { pointerId: 2, clientX: 5, clientY: 5 });
-      assert.equal(harness.pendingRafCount(), 1);
+      // Dispose removes marquee element and unregisters all listeners cleanly.
       harness.dispose();
-      assert.equal(harness.pendingRafCount(), 0);
       assert.equal(harness.listeners.size, 0);
       assert.equal(harness.globalListeners.size, 0);
       assert.equal(harness.marqueeElement.removed, true);
     });
   });
 
-  void it("coalesces two-finger pinch pan, zoom, and rotation 1:1 in a single TransformView", () => {
+  void it("accumulates fractional HiDPI pan remainders into exact integer backing pixels with zero cumulative drift", () => {
+    withControllerHarness(1.25, {}, harness => {
+      harness.emit("pointerdown", { pointerId: 1, button: 0, clientX: 10, clientY: 20 });
+      harness.emit("pointermove", { pointerId: 1, clientX: 11, clientY: 21 });
+      harness.emit("pointermove", { pointerId: 1, clientX: 12, clientY: 22 });
+      harness.emit("pointermove", { pointerId: 1, clientX: 13, clientY: 23 });
+      harness.emit("pointermove", { pointerId: 1, clientX: 14, clientY: 24 });
+      harness.emit("pointerup", { pointerId: 1 });
+
+      assert.deepEqual(harness.sent, [
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 1, dy: 1 } },
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 1, dy: 1 } },
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 1, dy: 1 } },
+        { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 2, dy: 2 } },
+      ]);
+    });
+  });
+
+  void it("clamps rapid wheel bursts to +-0.5 per animation frame without buffering latency", () => {
+    withControllerHarness(2, {}, harness => {
+      harness.emit("wheel", makeWheelEvent({ deltaY: -300, clientX: 50, clientY: 60 }));
+      harness.emit("wheel", makeWheelEvent({ deltaY: -400, clientX: 50, clientY: 60 }));
+      harness.emit("wheel", makeWheelEvent({ deltaY: -400, clientX: 50, clientY: 60 }));
+      assert.equal(harness.sent.length, 2);
+      const [first, second] = harness.sent;
+      assert.ok(first?.type === CLIENT_TRANSFORM_VIEW && first.anchored);
+      assert.ok(second?.type === CLIENT_TRANSFORM_VIEW && second.anchored);
+      assert.ok(Math.abs((first.anchored.logScale ?? 0) - 0.3) < 1e-12);
+      assert.ok(Math.abs((second.anchored.logScale ?? 0) - 0.2) < 1e-12);
+
+      harness.flushRaf();
+      harness.sent.length = 0;
+      harness.emit("wheel", makeWheelEvent({ deltaY: -300, clientX: 50, clientY: 60 }));
+      assert.equal(harness.sent.length, 1);
+      const [afterReset] = harness.sent;
+      assert.ok(afterReset?.type === CLIENT_TRANSFORM_VIEW && afterReset.anchored);
+      assert.ok(Math.abs((afterReset.anchored.logScale ?? 0) - 0.3) < 1e-12);
+    });
+  });
+
+  void it("emits two-finger pinch pan, zoom, and rotation preserving 1:1 finger anchoring", () => {
     withControllerHarness(2, {}, harness => {
       harness.emit("pointerdown", {
         pointerId: 10,
@@ -131,6 +158,8 @@ void describe("pointer_controller gestures", () => {
         clientY: leftEndY,
         timeStamp: 30,
       });
+      // Coalesced across the synchronous multi-pointer frame: finger 1 alone emits nothing.
+      assert.equal(harness.sent.length, 0);
       harness.emit("pointermove", {
         pointerId: 20,
         pointerType: "touch",
@@ -138,26 +167,22 @@ void describe("pointer_controller gestures", () => {
         clientY: rightEndY,
         timeStamp: 35,
       });
-      harness.flushNextRaf();
+      harness.flushPinch();
 
-      const transform = harness.sent[0];
-      assert.ok(transform?.type === CLIENT_TRANSFORM_VIEW);
-      assert.ok(transform.pan && transform.anchored);
-      assert.ok(Math.abs(transform.pan.dx - 40) < 1e-12);
-      assert.ok(Math.abs(transform.pan.dy + 30) < 1e-12);
-      assert.ok(Math.abs((transform.anchored.logScale ?? 0) - Math.LN2) < 1e-12);
-      assert.ok(Math.abs((transform.anchored.deltaRotation ?? 0) - angle) < 1e-12);
-
+      assert.equal(harness.sent.length, 1);
       const space = createSimulatedSpace(-2, 2, 0.005, 0);
       const startLeft = transformPoint(space, 200, 200);
       const startRight = transformPoint(space, 400, 200);
-      applyMessageToSpace(space, transform);
+      for (const transform of harness.sent) {
+        applyMessageToSpace(space, transform);
+      }
       assert.ok(Math.abs(space.scaleInv - 0.0025) < 1e-12);
       assert.ok(Math.abs(space.rotation - angle) < 1e-12);
       assertPointClose(transformPoint(space, leftEndX * 2, leftEndY * 2), startLeft);
       assertPointClose(transformPoint(space, rightEndX * 2, rightEndY * 2), startRight);
 
-      // Parallel two-finger drag emits only Pan (omitting `anchored`).
+      // Parallel two-finger drag coalesces to ONE pure integer pan with zero phantom anchored
+      // zoom/rotation (preserving backend SafeImage pan-shift).
       harness.sent.length = 0;
       harness.emit("pointermove", {
         pointerId: 10,
@@ -173,19 +198,30 @@ void describe("pointer_controller gestures", () => {
         clientY: rightEndY + 10,
         timeStamp: 55,
       });
-      harness.flushNextRaf();
-      const parallel = harness.sent[0];
+      harness.flushPinch();
+      assert.equal(harness.sent.length, 1);
+      const [parallel] = harness.sent;
       assert.ok(parallel?.type === CLIENT_TRANSFORM_VIEW);
-      assert.ok(parallel.pan);
-      assert.ok(Math.abs(parallel.pan.dx - 20) < 1e-12 && Math.abs(parallel.pan.dy - 20) < 1e-12);
       assert.equal(parallel.anchored, undefined);
+      assert.deepEqual(parallel.pan, { dx: 20, dy: 20 });
+      const parallelLeftBefore = transformPoint(space, leftEndX * 2, leftEndY * 2);
+      const parallelRightBefore = transformPoint(space, rightEndX * 2, rightEndY * 2);
+      applyMessageToSpace(space, parallel);
+      assert.ok(Math.abs(space.scaleInv - 0.0025) < 1e-12);
+      assert.ok(Math.abs(space.rotation - angle) < 1e-12);
+      assertPointClose(
+        transformPoint(space, (leftEndX + 10) * 2, (leftEndY + 10) * 2),
+        parallelLeftBefore,
+      );
+      assertPointClose(
+        transformPoint(space, (rightEndX + 10) * 2, (rightEndY + 10) * 2),
+        parallelRightBefore,
+      );
     });
   });
 
   void it("supports Ctrl+Drag center-anchored rotation and suppresses only Ctrl+Click contextmenu", () => {
     withControllerHarness(2, { left: 40, top: 20, width: 800, height: 600 }, harness => {
-      // Physical right-click (`ctrlKey: false`) leaves contextmenu untouched; macOS Ctrl+Click
-      // (`ctrlKey: true`) calls preventDefault.
       let rightClickPrevented = 0;
       harness.emit("contextmenu", {
         ctrlKey: false,
@@ -204,7 +240,7 @@ void describe("pointer_controller gestures", () => {
       assert.equal(controlClickPrevented, 1);
 
       // Stage center in client coordinates: (40 + 400, 20 + 300) = (440, 320).
-      // Drag clockwise from 3 o'clock (540, 320) -> 4:30 -> 6 o'clock (440, 420) in one rAF.
+      // Drag clockwise from 3 o'clock (540, 320) -> 4:30 -> 6 o'clock (440, 420).
       const diagonal = 100 * Math.SQRT1_2;
       harness.emit("pointerdown", {
         pointerId: 11,
@@ -224,38 +260,26 @@ void describe("pointer_controller gestures", () => {
       harness.emit("pointerdown", { pointerId: 12, button: 0, clientX: 500, clientY: 320 });
       assert.deepEqual(harness.capturedPointers, [11]);
       harness.emit("wheel", makeWheelEvent({ deltaY: -120, clientX: 500, clientY: 320 }));
-      assert.equal(harness.sent.length, 0);
-      assert.equal(harness.pendingRafCount(), 1);
-
-      harness.flushNextRaf();
-      const rotated = harness.sent[0];
-      assert.ok(rotated?.type === CLIENT_TRANSFORM_VIEW);
-      assert.equal(rotated.pan, undefined);
-      assert.ok(rotated.anchored);
-      assert.equal(rotated.anchored.anchorX, 800);
-      assert.equal(rotated.anchored.anchorY, 600);
-      assert.equal(rotated.anchored.logScale, undefined);
-      assert.ok(Math.abs((rotated.anchored.deltaRotation ?? 0) - Math.PI / 2) < 1e-12);
+      assert.equal(harness.sent.length, 2);
 
       // Verify grabbed complex point at 3 o'clock tracks the cursor 1:1 to 6 o'clock.
       const space = createSimulatedSpace(-2, 2, 0.0025, 0);
       const centerBefore = transformPoint(space, 800, 600);
       const grabbedBefore = transformPoint(space, 1_000, 600);
-      applyMessageToSpace(space, rotated);
+      for (const rotated of harness.sent) {
+        assert.ok(rotated.type === CLIENT_TRANSFORM_VIEW && rotated.anchored);
+        assert.equal(rotated.pan, undefined);
+        assert.equal(rotated.anchored.anchorX, 800);
+        assert.equal(rotated.anchored.anchorY, 600);
+        assert.equal(rotated.anchored.logScale, undefined);
+        applyMessageToSpace(space, rotated);
+      }
+      assert.ok(Math.abs(space.rotation - Math.PI / 2) < 1e-12);
       assertPointClose(transformPoint(space, 800, 600), centerBefore);
       assertPointClose(transformPoint(space, 800, 800), grabbedBefore);
 
-      // Opposite twists cancelling to zero emit nothing on rAF, and pointerup flushes trailing delta.
+      // Continuing to 9 o'clock rotates another +90 deg and pointerup ends drag cleanly.
       harness.sent.length = 0;
-      harness.emit("pointermove", {
-        pointerId: 11,
-        clientX: 440 - diagonal,
-        clientY: 320 + diagonal,
-      });
-      harness.emit("pointermove", { pointerId: 11, clientX: 440, clientY: 420 });
-      harness.flushNextRaf();
-      assert.equal(harness.sent.length, 0);
-
       harness.emit("pointermove", { pointerId: 11, clientX: 340, clientY: 320 });
       harness.emit("pointerup", { pointerId: 11 });
       const trailing = harness.sent[0];
@@ -316,6 +340,7 @@ void describe("pointer_controller gestures", () => {
         timeStamp: 40,
       });
       assert.deepEqual(harness.capturedPointers, [1, 2]);
+      harness.sent.length = 0;
       harness.emit("pointermove", {
         pointerId: 3,
         pointerType: "touch",
@@ -323,10 +348,9 @@ void describe("pointer_controller gestures", () => {
         clientY: 450,
         timeStamp: 45,
       });
-      assert.equal(harness.pendingRafCount(), 0);
+      assert.equal(harness.sent.length, 0);
 
-      // Lift finger 2 before rAF: trailing pinch flushes atomically, then finger 1 pans smoothly.
-      harness.sent.length = 0;
+      // Lift finger 2 after pinch move: pinch emitted immediately, then finger 1 pans smoothly.
       harness.emit("pointermove", {
         pointerId: 2,
         pointerType: "touch",
@@ -351,7 +375,6 @@ void describe("pointer_controller gestures", () => {
         clientY: 38,
         timeStamp: 60,
       });
-      harness.flushNextRaf();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 5, dy: 8 } }]);
 
       // Pinching two fingers to identical coordinates emits midpoint pan without anchored fields.
@@ -371,11 +394,10 @@ void describe("pointer_controller gestures", () => {
         clientY: 38,
         timeStamp: 80,
       });
-      harness.flushNextRaf();
+      harness.flushPinch();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: -10, dy: 0 } }]);
 
-      // Wheel events arriving during an active two-finger pinch are ignored and never leak a
-      // delayed zoom after fingers lift.
+      // Wheel events arriving during an active two-finger pinch are ignored.
       harness.sent.length = 0;
       let wheelPrevented = 0;
       harness.emit("wheel", {
@@ -385,7 +407,6 @@ void describe("pointer_controller gestures", () => {
         },
       });
       assert.equal(wheelPrevented, 1);
-      assert.equal(harness.pendingRafCount(), 0);
       assert.equal(harness.sent.length, 0);
 
       harness.emit("pointerup", {
@@ -402,7 +423,6 @@ void describe("pointer_controller gestures", () => {
         clientY: 40,
         timeStamp: 100,
       });
-      harness.flushNextRaf();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 4, dy: 2 } }]);
     });
   });
@@ -477,19 +497,18 @@ function assertPinchGestureInvariants(sample: PinchCase): void {
       clientY: endSecondY,
       timeStamp: 35,
     });
+    harness.flushPinch();
 
     const maxTravel = Math.max(
       Math.hypot(endFirstX - startFirstX, endFirstY - startFirstY),
       Math.hypot(endSecondX - startSecondX, endSecondY - startSecondY),
     );
     if (maxTravel <= 5) {
-      assert.equal(harness.pendingRafCount(), 0);
       assert.equal(harness.sent.length, 0);
       return;
     }
 
-    harness.flushNextRaf();
-    assert.ok(harness.sent.length <= 1);
+    assert.equal(harness.sent.length, 1);
 
     const space = createSimulatedSpace(-2, 2, 0.005, 0.4);
     const beforeFirst = transformPoint(
@@ -506,18 +525,37 @@ function assertPinchGestureInvariants(sample: PinchCase): void {
       applyMessageToSpace(space, message);
     }
 
+    const [emitted] = harness.sent;
+    assert.ok(emitted?.type === CLIENT_TRANSFORM_VIEW);
+    const isPureParallelPan = emitted.anchored === undefined;
+    const postRoundingVectorsMatch =
+      endSecondX - endFirstX === startSecondX - startFirstX
+      && endSecondY - endFirstY === startSecondY - startFirstY;
+    if (postRoundingVectorsMatch) {
+      assert.equal(isPureParallelPan, true);
+    }
     const expectedScale =
       0.005 * Math.exp(-Math.max(-10, Math.min(10, Math.log(sample.endDist / sample.startDist))));
     assert.ok(Math.abs(space.scaleInv - expectedScale) <= 1e-11 * expectedScale);
+    if (isPureParallelPan) {
+      assert.ok(
+        emitted.pan !== undefined
+          && Number.isInteger(emitted.pan.dx)
+          && Number.isInteger(emitted.pan.dy),
+      );
+    }
+    // Pure parallel two-finger drags quantize to exact integer backing pixels (carrying < 1 px
+    // remainder per axis in #panRemainderX/Y -> <= sqrt(2) * scaleInv under arbitrary rotation).
+    const pointTolerance = isPureParallelPan ? space.scaleInv * Math.SQRT2 + 1e-10 : 1e-10;
     assertPointClose(
       transformPoint(space, endFirstX * sample.scale, endFirstY * sample.scale),
       beforeFirst,
-      1e-10,
+      pointTolerance,
     );
     assertPointClose(
       transformPoint(space, endSecondX * sample.scale, endSecondY * sample.scale),
       beforeSecond,
-      1e-10,
+      pointTolerance,
     );
   });
 }

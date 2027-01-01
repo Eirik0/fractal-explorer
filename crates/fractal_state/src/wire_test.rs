@@ -1,6 +1,198 @@
+use fractal_core::CartesianSpace;
 use proptest::prelude::*;
 
 use super::*;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenSize {
+  width: u32,
+  height: u32,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenView {
+  center_x: f64,
+  center_y: f64,
+  span: f64,
+  rotation: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenPose {
+  center_x: f64,
+  center_y: f64,
+  scale_inv: f64,
+  rotation: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenTransformInput {
+  pan: Option<PanDelta>,
+  anchored: Option<AnchoredTransform>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenTransformCase {
+  name: String,
+  size: GoldenSize,
+  initial_view: GoldenView,
+  transform: GoldenTransformInput,
+  #[serde(default)]
+  expect_unchanged: bool,
+  tolerance: f64,
+  expected_pose: GoldenPose,
+  expected_view: GoldenView,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoldenResizeCase {
+  name: String,
+  previous_size: GoldenSize,
+  next_size: GoldenSize,
+  initial_view: GoldenView,
+  tolerance: f64,
+  expected_pose: GoldenPose,
+  expected_view: GoldenView,
+}
+
+#[derive(Deserialize)]
+struct GoldenCartesianSpaceSuite {
+  transforms: Vec<GoldenTransformCase>,
+  resizes: Vec<GoldenResizeCase>,
+}
+
+fn assert_golden_close(actual: f64, expected: f64, tolerance: f64, label: &str) {
+  let allowed = tolerance * expected.abs().max(1.0);
+  assert!(
+    (actual - expected).abs() <= allowed,
+    "{label}: expected {expected:?}, got {actual:?} (allowed <= {allowed:?})",
+  );
+}
+
+#[test]
+fn golden_cartesian_space_transforms_and_resizes() {
+  let raw = include_str!("cartesian-space.golden.json");
+  let suite: GoldenCartesianSpaceSuite =
+    serde_json::from_str(raw).expect("valid cartesian-space.golden.json");
+  assert!(!suite.transforms.is_empty());
+  assert!(!suite.resizes.is_empty());
+
+  for case in suite.transforms {
+    let size = Size::new(case.size.width, case.size.height);
+    let mut space = CartesianSpace::from_view(
+      size,
+      ViewportView::new(
+        Point::new(case.initial_view.center_x, case.initial_view.center_y),
+        case.initial_view.span,
+        case.initial_view.rotation,
+      ),
+    );
+    let initial_pose = space.pose();
+    let command = ClientCommand::try_from(ClientMessage::TransformView {
+      pan: case.transform.pan,
+      anchored: case.transform.anchored,
+    })
+    .expect("valid golden transform");
+    let ClientCommand::TransformView { transform } = command else {
+      unreachable!("expected TransformView");
+    };
+    space.transform_view(transform);
+    let pose = space.pose();
+    if case.expect_unchanged {
+      assert_eq!(
+        pose, initial_pose,
+        "{}: expected transform to be rejected at ULP floor",
+        case.name
+      );
+    }
+    let span = pose.scale_inv * (f64::from(size.width) * f64::from(size.height)).sqrt();
+    assert_golden_close(pose.center.x, case.expected_pose.center_x, case.tolerance, &case.name);
+    assert_golden_close(pose.center.y, case.expected_pose.center_y, case.tolerance, &case.name);
+    assert_golden_close(pose.scale_inv, case.expected_pose.scale_inv, case.tolerance, &case.name);
+    assert_golden_close(pose.rotation, case.expected_pose.rotation, case.tolerance, &case.name);
+    assert_golden_close(span, case.expected_view.span, case.tolerance, &case.name);
+  }
+
+  for case in suite.resizes {
+    let previous_size = Size::new(case.previous_size.width, case.previous_size.height);
+    let next_size = Size::new(case.next_size.width, case.next_size.height);
+    let mut space = CartesianSpace::from_view(
+      previous_size,
+      ViewportView::new(
+        Point::new(case.initial_view.center_x, case.initial_view.center_y),
+        case.initial_view.span,
+        case.initial_view.rotation,
+      ),
+    );
+    space.set_image_size(next_size);
+    let pose = space.pose();
+    let span = pose.scale_inv * (f64::from(next_size.width) * f64::from(next_size.height)).sqrt();
+    assert_golden_close(pose.center.x, case.expected_pose.center_x, case.tolerance, &case.name);
+    assert_golden_close(pose.center.y, case.expected_pose.center_y, case.tolerance, &case.name);
+    assert_golden_close(pose.scale_inv, case.expected_pose.scale_inv, case.tolerance, &case.name);
+    assert_golden_close(pose.rotation, case.expected_pose.rotation, case.tolerance, &case.name);
+    assert_golden_close(span, case.expected_view.span, case.tolerance, &case.name);
+  }
+}
+
+fn expected_golden_client_envelopes() -> Vec<ClientEnvelope> {
+  vec![
+    ClientEnvelope { seq: 1, command: ClientMessage::Resize { width: 1_920, height: 1_080 } },
+    ClientEnvelope {
+      seq: 2,
+      command: ClientMessage::TransformView {
+        pan: Some(PanDelta { dx: 12.5, dy: -4.25 }),
+        anchored: Some(AnchoredTransform {
+          anchor_x: 400.5,
+          anchor_y: 300.25,
+          log_scale: Some(0.125),
+          delta_rotation: Some(-0.25),
+        }),
+      },
+    },
+    ClientEnvelope {
+      seq: 3,
+      command: ClientMessage::SetView {
+        center_x: -0.75,
+        center_y: 0.125,
+        span: 2.5,
+        rotation: 0.5,
+      },
+    },
+    ClientEnvelope {
+      seq: 4,
+      command: ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot },
+    },
+    ClientEnvelope {
+      seq: 5,
+      command: ClientMessage::FractalSettings {
+        fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 },
+      },
+    },
+    ClientEnvelope {
+      seq: 6,
+      command: ClientMessage::RenderSettings {
+        max_iterations: 50_000,
+        strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
+        pass_mask: 1_045,
+      },
+    },
+    ClientEnvelope {
+      seq: 7,
+      command: ClientMessage::ColorSettings {
+        palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }],
+      },
+    },
+    ClientEnvelope { seq: 8, command: ClientMessage::ThreadSettings { thread_count: 16 } },
+    ClientEnvelope { seq: 9, command: ClientMessage::ResetView },
+  ]
+}
 
 #[test]
 fn golden_client_messages_round_trip() {
@@ -10,59 +202,7 @@ fn golden_client_messages_round_trip() {
   let decoded: Vec<ClientEnvelope> =
     serde_json::from_str(raw).expect("all golden envelopes deserialize");
 
-  assert_eq!(
-    decoded,
-    vec![
-      ClientEnvelope { seq: 1, command: ClientMessage::Resize { width: 1_920, height: 1_080 } },
-      ClientEnvelope {
-        seq: 2,
-        command: ClientMessage::TransformView {
-          pan: Some(PanDelta { dx: 12.5, dy: -4.25 }),
-          anchored: Some(AnchoredTransform {
-            anchor_x: 400.5,
-            anchor_y: 300.25,
-            log_scale: Some(0.125),
-            delta_rotation: Some(-0.25),
-          }),
-        },
-      },
-      ClientEnvelope {
-        seq: 3,
-        command: ClientMessage::SetView {
-          center_x: -0.75,
-          center_y: 0.125,
-          span: 2.5,
-          rotation: 0.5,
-        },
-      },
-      ClientEnvelope {
-        seq: 4,
-        command: ClientMessage::FractalSettings { fractal: FractalDescriptor::Mandelbrot },
-      },
-      ClientEnvelope {
-        seq: 5,
-        command: ClientMessage::FractalSettings {
-          fractal: FractalDescriptor::Julia { cx: -0.8, cy: 0.156 },
-        },
-      },
-      ClientEnvelope {
-        seq: 6,
-        command: ClientMessage::RenderSettings {
-          max_iterations: 50_000,
-          strategy: RenderStrategyDescriptor::FloodFillDepthFirst,
-          pass_mask: 1_045,
-        },
-      },
-      ClientEnvelope {
-        seq: 7,
-        command: ClientMessage::ColorSettings {
-          palette: vec![ColorStep { r: 0, g: 128, b: 255, steps: 256 }],
-        },
-      },
-      ClientEnvelope { seq: 8, command: ClientMessage::ThreadSettings { thread_count: 16 } },
-      ClientEnvelope { seq: 9, command: ClientMessage::ResetView },
-    ]
-  );
+  assert_eq!(decoded, expected_golden_client_envelopes());
 
   let re_serialized: Vec<serde_json::Value> = decoded
     .iter()

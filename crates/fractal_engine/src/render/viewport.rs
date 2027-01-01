@@ -1,7 +1,15 @@
 use std::num::NonZeroU32;
 use std::sync::Arc;
 
-use fractal_core::{CartesianSpace, DIRTY_TILE_SIZE, SafeImage, SafeImageView, Size, ViewportView};
+use fractal_core::{
+  CartesianSpace,
+  DIRTY_TILE_SIZE,
+  Rect,
+  SafeImage,
+  SafeImageView,
+  Size,
+  ViewportView,
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PartitionMode {
@@ -63,6 +71,29 @@ impl ViewportState {
     fresh
   }
 
+  /// Shifts the cached `SafeImage` by `(dx, dy)` backing pixels when an image of matching size
+  /// exists (reusing in place via `Arc::get_mut`, or copying shifted pixels lock-free when an
+  /// async reader holds a clone), returning `None` if no matching image exists yet.
+  pub(super) fn acquire_shifted_image(
+    &mut self,
+    dx: i32,
+    dy: i32,
+    valid_bounds: Rect<u32>,
+  ) -> Option<Arc<SafeImage>> {
+    let size = self.size;
+    let cached = self.image.as_mut()?;
+    if cached.size() != size {
+      return None;
+    }
+    if let Some(exclusive) = Arc::get_mut(cached) {
+      exclusive.shift_in_place(dx, dy, valid_bounds);
+      return Some(Arc::clone(cached));
+    }
+    let shifted = Arc::new(SafeImage::new_shifted_from(cached, dx, dy, valid_bounds));
+    self.image = Some(Arc::clone(&shifted));
+    Some(shifted)
+  }
+
   pub(super) fn current_image(&self) -> Arc<SafeImage> {
     Arc::clone(self.image.as_ref().expect("active render stage requires initialized SafeImage"))
   }
@@ -74,17 +105,27 @@ impl ViewportState {
   }
 }
 
-pub(super) fn partition_viewport(
+/// Partitions `regions` across up to `thread_count` workers, returning `(assigned_views,
+/// queued_rects)` where `assigned_views.len() <= thread_count` so low-thread hosts (`wasm-single`)
+/// never exceed their worker slot count when diagonal pans produce multiple exposed strips.
+pub(super) fn partition_regions(
   image: &Arc<SafeImage>,
+  regions: &[Rect<u32>],
   thread_count: NonZeroU32,
   mode: PartitionMode,
-) -> Vec<SafeImageView> {
+) -> (Vec<SafeImageView>, Vec<Rect<u32>>) {
+  assert!(!regions.is_empty(), "partition_regions requires at least one exposed region");
   let target_threads = usize::try_from(thread_count.get()).expect("u32 fits in usize");
+  let mut ordered = regions.to_vec();
+  ordered.sort_by_key(|rect| std::cmp::Reverse(rect.size.area()));
+  let queued = ordered.split_off(target_threads.min(ordered.len()));
+
   let alignments: &[u32] = match mode {
     PartitionMode::CoarseTileAligned => &[DIRTY_TILE_SIZE],
     PartitionMode::CoarseAlignedWithPixelFallback => &[DIRTY_TILE_SIZE, 1],
   };
-  let mut sub_images = vec![image.as_view()];
+  let mut sub_images: Vec<SafeImageView> =
+    ordered.into_iter().map(|rect| image.as_view().crop(rect)).collect();
 
   for &align in alignments {
     while sub_images.len() < target_threads {
@@ -102,7 +143,7 @@ pub(super) fn partition_viewport(
     }
   }
 
-  sub_images
+  (sub_images, queued)
 }
 
 #[cfg(test)]

@@ -1,13 +1,20 @@
 import { assert } from "../../core_protocol/assert.ts";
 import {
+  CLIENT_COLOR_SETTINGS,
+  CLIENT_FRACTAL_SETTINGS,
+  CLIENT_RENDER_SETTINGS,
+  CLIENT_RESET_VIEW,
   CLIENT_RESIZE,
+  CLIENT_SET_VIEW,
+  CLIENT_TRANSFORM_VIEW,
   type ClientEnvelope,
+  type ClientMessage,
   type ServerInit,
   WEBSOCKET_CLOSE_SUPERSEDED,
 } from "../../core_protocol/protocol_api.ts";
-import { decodeFrame, encodeFrameAck, isFrameSettled } from "../../core_worker/frame_decoder.ts";
-import { FramePresenter } from "../../core_worker/frame_presenter.ts";
-import { WorkerRenderStatusTracker } from "../../core_worker/render_status_tracker.ts";
+import { hasReachedSeq } from "../../core_protocol/render_transport.ts";
+import { type DecodedFrame, decodeFrame, encodeFrameAck } from "../../core_worker/frame_decoder.ts";
+import { PresentationPipeline } from "../../core_worker/presentation_pipeline.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -37,6 +44,8 @@ interface ViewportDimensions {
 const RECONNECT_BASE_DELAY_MS = 500;
 const RECONNECT_MAX_DELAY_MS = 8_000;
 const MAX_AUTO_RETRIES = 5;
+// Matches `FrameAckGate`'s `MAX_IN_FLIGHT_FRAMES = 2` so pre-barrier fast-ACKs stay strictly O(1).
+const MAX_PRE_EPOCH_FAST_ACKS = 2;
 
 export interface ClientWebSocket {
   binaryType: string;
@@ -62,31 +71,35 @@ export interface FractalClientDeps {
   readonly scheduleTimeout: (callback: () => void, delayMs: number) => number;
   readonly cancelTimeout: (id: number) => void;
   readonly buildSocketUrl: () => string;
+  readonly now?: () => number;
 }
 
 export class FractalClientSession {
   readonly #deps: FractalClientDeps;
-  readonly #statusTracker = new WorkerRenderStatusTracker();
+  readonly #now: () => number;
 
   readonly #renderFrame = (now: number): void => {
     this.#onAnimationFrame(now);
   };
 
-  #presenter: FramePresenter | undefined = undefined;
+  readonly #heldPreEpochFrames: DecodedFrame[] = [];
+  #pipeline: PresentationPipeline | undefined = undefined;
   #socket: ClientWebSocket | undefined = undefined;
   #socketAbort: AbortController | undefined = undefined;
   #pendingAckSocket: ClientWebSocket | undefined = undefined;
+  #minLiveEpochSeq: number | undefined = undefined;
   #lastViewportSize: ViewportDimensions | undefined = undefined;
   #retryTimer: number | undefined = undefined;
   #rafScheduled = false;
   #renderActive = false;
-  #lastSubmittedSeq = 0;
   #visible = true;
   #superseded = false;
   #retryAttempt = 0;
+  #preEpochFastAcksRemaining = 0;
 
   constructor(deps: FractalClientDeps) {
     this.#deps = deps;
+    this.#now = deps.now ?? ((): number => globalThis.performance.now());
   }
 
   public handleEvent(event: MessageEvent<unknown>): void {
@@ -100,20 +113,20 @@ export class FractalClientSession {
         break;
       }
       case WORKER_OVERLAY_RESIZE: {
-        assert(this.#presenter, "OVERLAY_RESIZE called before initialization");
-        if (this.#presenter.resizeOverlay(message.width, message.height, message.pixelRatio)) {
+        assert(this.#pipeline, "OVERLAY_RESIZE called before initialization");
+        if (this.#pipeline.resizeOverlay(message.width, message.height, message.pixelRatio)) {
           this.#ensureRaf();
         }
         break;
       }
       case WORKER_INDICATOR_SETTINGS: {
-        assert(this.#presenter, "INDICATOR_SETTINGS called before initialization");
-        this.#presenter.setIndicators(message);
+        assert(this.#pipeline, "INDICATOR_SETTINGS called before initialization");
+        this.#pipeline.setIndicators(message);
         this.#ensureRaf();
         break;
       }
       case WORKER_CLIENT_MESSAGE: {
-        this.#handleClientEnvelope(message.payload);
+        this.#handleClientCommand(message.command);
         break;
       }
       case SERVER_WORKER_RECONNECT: {
@@ -139,7 +152,7 @@ export class FractalClientSession {
   #init(fractalCanvas: OffscreenCanvas, overlayCanvas: OffscreenCanvas, pixelRatio: number): void {
     this.#clearRetryTimer();
     this.#teardownSocket();
-    this.#presenter = new FramePresenter({
+    this.#pipeline = new PresentationPipeline({
       fractalCanvas,
       overlayCanvas,
       pixelRatio,
@@ -148,26 +161,32 @@ export class FractalClientSession {
       },
     });
     this.#lastViewportSize = undefined;
-    this.#statusTracker.reset();
     this.#renderActive = false;
-    this.#lastSubmittedSeq = 0;
     this.#superseded = false;
     this.#retryAttempt = 0;
     this.#connect();
   }
 
-  #handleClientEnvelope(payload: ClientEnvelope): void {
-    assert(this.#presenter, "CLIENT_MESSAGE called before initialization");
-    if (payload.command.type === CLIENT_RESIZE) {
-      this.#lastViewportSize = {
-        width: payload.command.width,
-        height: payload.command.height,
-      };
-      if (this.#presenter.resizeFractal(payload.command.width, payload.command.height)) {
+  #handleClientCommand(command: ClientMessage): void {
+    const pipeline = this.#pipeline;
+    assert(pipeline, "CLIENT_MESSAGE called before initialization");
+    if (command.type === CLIENT_RESIZE) {
+      this.#lastViewportSize = { width: command.width, height: command.height };
+    }
+    if (this.#socket?.readyState !== WebSocket.OPEN) {
+      if (command.type === CLIENT_RESIZE && pipeline.resizeFractal(command.width, command.height)) {
         this.#ensureRaf();
       }
+      return;
     }
-    this.#sendClientEnvelope(payload);
+    const result = pipeline.submitCommand(command, this.#now());
+    if (result.envelopes.length > 0) {
+      const barrierMode = command.type === CLIENT_TRANSFORM_VIEW ? "arm-if-idle" : "overwrite";
+      this.#sendClientEnvelopes(result.envelopes, barrierMode);
+    }
+    if (result.needsRaf) {
+      this.#ensureRaf();
+    }
   }
 
   #handleVisibilityChange(visible: boolean): void {
@@ -181,7 +200,7 @@ export class FractalClientSession {
   }
 
   #handleReconnectRequest(force: boolean): void {
-    if (!this.#presenter || this.#socket) {
+    if (!this.#pipeline || this.#socket) {
       return;
     }
     if (!force && (this.#superseded || !this.#visible)) {
@@ -195,7 +214,7 @@ export class FractalClientSession {
   }
 
   #connect(): void {
-    if (this.#socket || !this.#presenter) {
+    if (this.#socket || !this.#pipeline) {
       return;
     }
     this.#clearRetryTimer();
@@ -232,21 +251,67 @@ export class FractalClientSession {
     if (!(event.data instanceof ArrayBuffer)) {
       throw new TypeError("Expected binary ArrayBuffer frame on WebSocket");
     }
-    assert(this.#presenter, "handleSocketMessage called before initialization");
+    assert(this.#pipeline, "handleSocketMessage called before initialization");
     const frame = decodeFrame(event.data);
-    this.#pendingAckSocket = socket;
-    if (this.#presenter.applyFrame(frame)) {
-      this.#statusTracker.recordHeader(frame);
-      this.#renderActive = !isFrameSettled(frame, this.#lastSubmittedSeq);
+    if (this.#tryHoldPreEpochFrame(socket, frame)) {
+      return;
     }
+    this.#pendingAckSocket = socket;
+    this.#pipeline.queueDecodedFrame(frame);
     this.#ensureRaf();
+  }
+
+  #tryHoldPreEpochFrame(socket: ClientWebSocket, frame: DecodedFrame): boolean {
+    if (this.#minLiveEpochSeq === undefined) {
+      return false;
+    }
+    if (hasReachedSeq(frame.acknowledgedSeq, this.#minLiveEpochSeq)) {
+      this.#minLiveEpochSeq = undefined;
+      this.#preEpochFastAcksRemaining = 0;
+      this.#flushMatchingHeldFrames(frame.surfaceEpoch);
+      return false;
+    }
+    if (this.#preEpochFastAcksRemaining <= 0) {
+      // Budget exhausted: flush any matching held frames in FIFO order and fall through to
+      // normal rAF-paced backpressure so FrameAckGate stays deadlock-free and memory stays O(1).
+      this.#flushMatchingHeldFrames(frame.surfaceEpoch);
+      return false;
+    }
+    this.#preEpochFastAcksRemaining -= 1;
+    // Release FrameAckGate immediately (bounded to <= 2 fast-ACKs per barrier) while holding
+    // the decoded frame unapplied until the server confirms whether surfaceEpoch changed.
+    if (socket.readyState === WebSocket.OPEN) {
+      socket.send(encodeFrameAck(frame.frameSeq));
+    }
+    this.#holdPreEpochFrame(frame);
+    return true;
+  }
+
+  #holdPreEpochFrame(frame: DecodedFrame): void {
+    const firstHeld = this.#heldPreEpochFrames[0];
+    if (firstHeld !== undefined && firstHeld.surfaceEpoch !== frame.surfaceEpoch) {
+      this.#heldPreEpochFrames.length = 0;
+    }
+    this.#heldPreEpochFrames.push(frame);
+  }
+
+  #flushMatchingHeldFrames(liveSurfaceEpoch: number): void {
+    const pipeline = this.#pipeline;
+    if (pipeline !== undefined && this.#heldPreEpochFrames[0]?.surfaceEpoch === liveSurfaceEpoch) {
+      for (const held of this.#heldPreEpochFrames) {
+        pipeline.queueDecodedFrame(held);
+      }
+    }
+    this.#heldPreEpochFrames.length = 0;
   }
 
   #handleServerInit(message: ServerInit): void {
     this.#superseded = false;
     this.#retryAttempt = 0;
-    this.#lastSubmittedSeq = 0;
-    this.#statusTracker.clearHeader();
+    this.#minLiveEpochSeq = undefined;
+    this.#preEpochFastAcksRemaining = 0;
+    this.#heldPreEpochFrames.length = 0;
+    this.#pipeline?.resetSession();
     this.#clearRetryTimer();
     this.#deps.postMessage(message);
     // On reconnect, immediately replay cached viewport dimensions with seq 0 (aligning with
@@ -260,7 +325,7 @@ export class FractalClientSession {
           height: this.#lastViewportSize.height,
         },
       };
-      this.#sendClientEnvelope(replay);
+      this.#sendClientEnvelopes([replay], "overwrite");
     }
   }
 
@@ -268,11 +333,11 @@ export class FractalClientSession {
     if (socket !== this.#socket) {
       return;
     }
-    assert(this.#presenter, "handleSocketClose called before initialization");
+    assert(this.#pipeline, "handleSocketClose called before initialization");
     this.#teardownSocket();
+    this.#pipeline.resetForDisconnect();
     this.#renderActive = false;
     this.#syncRenderStatus();
-    this.#presenter.clearOverlay();
     this.#ensureRaf();
 
     if (event.code === WEBSOCKET_CLOSE_SUPERSEDED) {
@@ -311,6 +376,9 @@ export class FractalClientSession {
     this.#socketAbort?.abort();
     this.#socketAbort = undefined;
     this.#pendingAckSocket = undefined;
+    this.#minLiveEpochSeq = undefined;
+    this.#preEpochFastAcksRemaining = 0;
+    this.#heldPreEpochFrames.length = 0;
     const active = this.#socket;
     this.#socket = undefined;
     active?.close();
@@ -330,9 +398,25 @@ export class FractalClientSession {
 
   #onAnimationFrame(now: number): void {
     this.#rafScheduled = false;
-    const keepAnimating = this.#presenter?.paint(now) ?? false;
+    const pipeline = this.#pipeline;
+    if (!pipeline) {
+      return;
+    }
+    const ingestion = pipeline.flushDecodedFrames();
+    if (ingestion.applied) {
+      this.#renderActive = !ingestion.settled;
+    }
+    if (this.#socket?.readyState === WebSocket.OPEN) {
+      const coalesced = pipeline.flushTransformForRaf(now);
+      if (coalesced !== undefined) {
+        this.#recordEpochBarrier(coalesced, "arm-if-idle");
+        this.#socket.send(JSON.stringify(coalesced));
+        this.#renderActive = true;
+      }
+    }
+    const keepAnimating = pipeline.paint(now);
     this.#syncRenderStatus();
-    if (keepAnimating) {
+    if (keepAnimating || pipeline.hasPendingTransform) {
       this.#ensureRaf();
     }
   }
@@ -353,22 +437,53 @@ export class FractalClientSession {
     }
   }
 
-  #sendClientEnvelope(envelope: ClientEnvelope): void {
+  #sendClientEnvelopes(
+    envelopes: readonly ClientEnvelope[],
+    barrierMode: "overwrite" | "arm-if-idle",
+  ): void {
     const socket = this.#socket;
-    if (socket?.readyState === WebSocket.OPEN) {
-      this.#lastSubmittedSeq = envelope.seq;
-      this.#renderActive = true;
-      this.#syncRenderStatus();
+    if (socket?.readyState !== WebSocket.OPEN || envelopes.length === 0) {
+      return;
+    }
+    for (const envelope of envelopes) {
+      this.#recordEpochBarrier(envelope, barrierMode);
       socket.send(JSON.stringify(envelope));
+    }
+    this.#renderActive = true;
+    this.#syncRenderStatus();
+  }
+
+  #recordEpochBarrier(envelope: ClientEnvelope, mode: "overwrite" | "arm-if-idle"): void {
+    if (envelope.seq === 0 || !startsNewSurfaceEpoch(envelope.command)) {
+      return;
+    }
+    if (this.#minLiveEpochSeq === undefined) {
+      this.#minLiveEpochSeq = envelope.seq;
+      this.#preEpochFastAcksRemaining = MAX_PRE_EPOCH_FAST_ACKS;
+      return;
+    }
+    if (mode === "overwrite") {
+      this.#minLiveEpochSeq = envelope.seq;
     }
   }
 
   #syncRenderStatus(): void {
-    const next = this.#statusTracker.nextUpdate(this.#renderActive, this.#lastSubmittedSeq);
+    const next = this.#pipeline?.nextStatusUpdate(this.#renderActive);
     if (next) {
       this.#deps.postMessage(next);
     }
   }
+}
+
+function startsNewSurfaceEpoch(command: ClientMessage): boolean {
+  return (
+    command.type === CLIENT_SET_VIEW
+    || command.type === CLIENT_RESET_VIEW
+    || command.type === CLIENT_RESIZE
+    || command.type === CLIENT_FRACTAL_SETTINGS
+    || command.type === CLIENT_RENDER_SETTINGS
+    || command.type === CLIENT_COLOR_SETTINGS
+  );
 }
 
 function parseControlMessage(

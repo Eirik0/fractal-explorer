@@ -30,8 +30,8 @@ export interface ControllerHarness {
   readonly sent: ClientMessage[];
   readonly emit: (type: string, event: unknown) => void;
   readonly emitGlobal: (type: string, event: unknown) => void;
-  readonly pendingRafCount: () => number;
-  readonly flushNextRaf: () => void;
+  readonly flushRaf: () => void;
+  readonly flushPinch: () => void;
   readonly dispose: () => void;
 }
 
@@ -102,13 +102,8 @@ export function withControllerHarness(
         assert.ok(listener, `Expected global listener registered for '${type}'`);
         listener(event);
       },
-      pendingRafCount: () => globals.rafCallbacks.size,
-      flushNextRaf: () => {
-        const [firstEntry] = globals.rafCallbacks.entries();
-        assert.ok(firstEntry);
-        globals.rafCallbacks.delete(firstEntry[0]);
-        firstEntry[1](16);
-      },
+      flushRaf: globals.flushRaf,
+      flushPinch: globals.flushPinch,
       dispose,
     });
   } finally {
@@ -236,14 +231,17 @@ function createFakeStage(bounds: StageBoundsOptions) {
 
 function installGlobalMocks(stageHeight: number) {
   const listenerTarget = createFakeListenerTarget();
-  const rafCallbacks = new Map<number, FrameRequestCallback>();
+  const rafCallbacks = new Map<number, () => void>();
+  const pinchQueue: (() => void)[] = [];
   let nextRafId = 1;
   const restore = installFakeGlobals([
     ["document", { createElement: (tag: string): FakeDomElement => new FakeDomElement(tag) }],
     ["addEventListener", listenerTarget.addEventListener],
+    ["innerHeight", stageHeight],
+    ["MessageChannel", createFakeMessageChannelClass(pinchQueue)],
     [
       "requestAnimationFrame",
-      (callback: FrameRequestCallback): number => {
+      (callback: () => void): number => {
         const id = nextRafId;
         nextRafId += 1;
         rafCallbacks.set(id, callback);
@@ -256,12 +254,79 @@ function installGlobalMocks(stageHeight: number) {
         rafCallbacks.delete(id);
       },
     ],
-    ["innerHeight", stageHeight],
   ]);
 
   return {
     listeners: listenerTarget.listeners,
-    rafCallbacks,
+    flushRaf: (): void => {
+      const pending = [...rafCallbacks.values()];
+      rafCallbacks.clear();
+      for (const callback of pending) {
+        callback();
+      }
+    },
+    flushPinch: (): void => {
+      const pending = pinchQueue.splice(0);
+      for (const callback of pending) {
+        callback();
+      }
+    },
     restore,
+  };
+}
+
+function createFakeMessageChannelClass(pinchQueue: (() => void)[]) {
+  return class FakeMessageChannel {
+    public readonly port1: {
+      addEventListener: (
+        type: string,
+        listener: () => void,
+        options?: { readonly signal?: AbortSignal },
+      ) => void;
+      start: () => void;
+      close: () => void;
+    };
+
+    public readonly port2: {
+      postMessage: () => void;
+      close: () => void;
+    };
+
+    #listener: (() => void) | undefined = undefined;
+    #closed = false;
+
+    constructor() {
+      this.port1 = {
+        addEventListener: (type, listener, options) => {
+          if (type !== "message") {
+            return;
+          }
+          this.#listener = listener;
+          options?.signal?.addEventListener("abort", () => {
+            this.#listener = undefined;
+          });
+        },
+        start: () => {},
+        close: () => {
+          this.#closed = true;
+          this.#listener = undefined;
+        },
+      };
+      this.port2 = {
+        postMessage: () => {
+          if (this.#closed) {
+            return;
+          }
+          pinchQueue.push(() => {
+            if (!this.#closed) {
+              this.#listener?.();
+            }
+          });
+        },
+        close: () => {
+          this.#closed = true;
+        },
+      };
+    }
   };
 }

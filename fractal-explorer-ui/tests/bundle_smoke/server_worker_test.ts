@@ -11,6 +11,7 @@ import {
   FRAME_HEADER_WORDS,
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
+  FRAME_SURFACE_EPOCH_WORD,
 } from "../../src/core_worker/frame_api.ts";
 import {
   WORKER_CLIENT_MESSAGE,
@@ -49,6 +50,7 @@ void describe("Oxc production server worker smoke tests", () => {
 
     await withPatchedGlobals(
       [
+        ["OffscreenCanvas", FakeOffscreenCanvas],
         ["WebSocket", CapturingWebSocket],
         ["location", { protocol: "http:", host: "127.0.0.1:3000" }],
         [
@@ -100,8 +102,15 @@ void describe("Oxc production server worker smoke tests", () => {
         socket.emitMessage(JSON.stringify(sampleInit));
         assert.deepEqual(postedToMain, [sampleInit]);
 
-        for (const payload of goldenRaw) {
-          dispatchWorker({ data: { type: WORKER_CLIENT_MESSAGE, payload } });
+        const goldenEnvelopes = goldenRaw as readonly {
+          readonly seq: number;
+          readonly command: unknown;
+        }[];
+        for (const entry of goldenEnvelopes) {
+          dispatchWorker({ data: { type: WORKER_CLIENT_MESSAGE, command: entry.command } });
+          while (rafQueue.length > 0) {
+            rafQueue.shift()?.(16);
+          }
         }
         assert.deepEqual(
           socket.sentPayloads.map(raw => JSON.parse(raw) as unknown),
@@ -111,7 +120,7 @@ void describe("Oxc production server worker smoke tests", () => {
         dispatchWorker({
           data: {
             type: WORKER_CLIENT_MESSAGE,
-            payload: { seq: 10, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
+            command: { type: CLIENT_RESIZE, width: 1, height: 1 },
           },
         });
         dispatchWorker({
@@ -147,6 +156,7 @@ void describe("Oxc production server worker smoke tests", () => {
         poseView.setFloat64(16, 1, true);
         poseView.setFloat64(24, 0, true);
         frameWords.set([0, 255 << 16, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+        frameWords[FRAME_SURFACE_EPOCH_WORD] = 1;
         frameWords.set([0, 0, 1, 1, 0xff1e_140a], FRAME_HEADER_WORDS);
         socket.emitMessage(frameWords.buffer);
         while (rafQueue.length > 0) {
@@ -154,8 +164,10 @@ void describe("Oxc production server worker smoke tests", () => {
           nextFrame?.(16);
         }
 
-        assert.ok(fractalCanvas.context.putImageDataCalls.length >= 1);
-        const drawn = fractalCanvas.context.putImageDataCalls.at(-1);
+        assert.ok(fractalCanvas.context.drawImageCalls.length >= 1);
+        const layerCanvas = fractalCanvas.context.drawImageCalls.at(-1);
+        assert.ok(layerCanvas);
+        const drawn = layerCanvas.context.putImageDataCalls.at(-1);
         assert.ok(drawn);
         assert.deepEqual([...drawn.imageData.data], [10, 20, 30, 255]);
         assert.equal(drawn.dirtyX, 0);

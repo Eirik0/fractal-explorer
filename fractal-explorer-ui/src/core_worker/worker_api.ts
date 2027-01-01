@@ -1,4 +1,4 @@
-import { type ClientEnvelope } from "../core_protocol/protocol_api.ts";
+import { type ClientMessage } from "../core_protocol/protocol_api.ts";
 import {
   type IndicatorSettings,
   type OverlayResize,
@@ -26,9 +26,9 @@ export interface WorkerIndicatorSettings extends IndicatorSettings {
   readonly type: typeof WORKER_INDICATOR_SETTINGS;
 }
 
-export interface WorkerClientEnvelope {
+export interface WorkerClientMessage {
   readonly type: typeof WORKER_CLIENT_MESSAGE;
-  readonly payload: ClientEnvelope;
+  readonly command: ClientMessage;
 }
 
 export interface WorkerRenderStatus extends RenderStatusSnapshot {
@@ -39,4 +39,4 @@ export type WorkerMessage =
   | WorkerInit
   | WorkerOverlayResize
   | WorkerIndicatorSettings
-  | WorkerClientEnvelope;
+  | WorkerClientMessage;

@@ -104,6 +104,18 @@ void describe("resolveKeyboardCommand", () => {
       { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 0, dy: -120 } },
     );
 
+    // Fractional HiDPI scale rounds pan steps to exact integers (min 1 backing px on tiny stages).
+    const fractionalPan = resolveKeyboardCommand(
+      { key: "ArrowLeft", hasModifier: false, repeat: false, targetTagName: "BODY" },
+      () => ({ width: 800, height: 601, scale: 1.25 }),
+    );
+    assert.deepEqual(fractionalPan, { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 75, dy: 0 } });
+    const tinyStagePan = resolveKeyboardCommand(
+      { key: "ArrowLeft", hasModifier: false, repeat: false, targetTagName: "BODY" },
+      () => ({ width: 4, height: 4, scale: 0.5 }),
+    );
+    assert.deepEqual(tinyStagePan, { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 1, dy: 0 } });
+
     const zoomIn = resolveKeyboardCommand(
       { key: "+", hasModifier: false, repeat: true, targetTagName: "BODY" },
       readDefaultStage,

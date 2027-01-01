@@ -94,7 +94,7 @@ void describe("pointer_controller marquee and double-click", () => {
 
       // Wheel during an active marquee is ignored.
       harness.emit("wheel", makeWheelEvent({ deltaY: -120, clientX: 200, clientY: 150 }));
-      assert.equal(harness.pendingRafCount(), 0);
+      assert.equal(harness.sent.length, 0);
 
       harness.emit("pointerup", { pointerId: 7, clientX: 300, clientY: 200 });
       assert.equal(harness.marqueeElement.classList.has("hidden"), true);
@@ -170,7 +170,7 @@ void describe("pointer_controller marquee and double-click", () => {
         clientY: 121,
         timeStamp: 120,
       });
-      assert.equal(harness.pendingRafCount(), 0);
+      assert.equal(harness.sent.length, 0);
       harness.emit("pointerup", {
         pointerId: 1,
         pointerType: "touch",
@@ -245,7 +245,7 @@ void describe("pointer_controller marquee and double-click", () => {
         clientY: 220,
         timeStamp: 1060,
       });
-      assert.equal(harness.pendingRafCount(), 0);
+      assert.equal(harness.sent.length, 0);
       harness.emit("pointerup", {
         pointerId: 3,
         pointerType: "touch",
@@ -299,7 +299,7 @@ void describe("pointer_controller marquee and double-click", () => {
         clientY: 120,
         timeStamp: 1550,
       });
-      harness.flushNextRaf();
+      harness.flushPinch();
       harness.sent.length = 0;
       harness.emit("pointerup", {
         pointerId: 11,
@@ -315,7 +315,6 @@ void describe("pointer_controller marquee and double-click", () => {
         clientY: 120,
         timeStamp: 1600,
       });
-      harness.flushNextRaf();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 2, dy: 0 } }]);
       harness.emit("pointerup", {
         pointerId: 10,
@@ -342,7 +341,6 @@ void describe("pointer_controller marquee and double-click", () => {
         clientY: 120,
         timeStamp: 2040,
       });
-      harness.flushNextRaf();
       assert.deepEqual(harness.sent, [{ type: CLIENT_TRANSFORM_VIEW, pan: { dx: 24, dy: 0 } }]);
       harness.emit("pointerup", {
         pointerId: 5,

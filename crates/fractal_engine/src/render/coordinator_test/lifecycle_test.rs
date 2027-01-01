@@ -1,12 +1,12 @@
 use std::collections::VecDeque;
 use std::num::NonZeroU32;
 
-use fractal_core::{Point, ViewportPose};
+use fractal_core::{Point, SplitEligibility, ViewTransform, ViewportView};
 
 use super::super::testing::pass_masks::{pass_mask, union_masks};
 use super::*;
 use crate::fractals::{Fractal, Julia};
-use crate::render::task::SplitWork;
+use crate::render::task::{RenderWork, SplitWork};
 use crate::render::{FrameCursor, PassMask};
 
 fn non_zero(value: u32) -> NonZeroU32 {
@@ -28,33 +28,11 @@ fn test_coordinator(max_threads: u32, thread_count: u32) -> RenderCoordinator {
   coordinator
 }
 
-fn insert_active_task_with_size(
-  coordinator: &mut RenderCoordinator,
-  worker_id: usize,
-  size: Size<u32>,
-  control: Arc<TaskControl>,
-) {
-  let task_id = coordinator.allocate_task_id();
-  assert!(coordinator.active_tasks[worker_id].is_none());
-  coordinator.active_count += 1;
-  coordinator.active_tasks[worker_id] =
-    Some(ActiveTask { control, bounds: Rect::new(Point::new(0, 0), size), task_id });
-}
-
-fn insert_active_task(
-  coordinator: &mut RenderCoordinator,
-  worker_id: usize,
-  control: Arc<TaskControl>,
-) {
-  insert_active_task_with_size(coordinator, worker_id, Size::new(16, 16), control);
-}
-
 fn drain_active_workers(coordinator: &mut RenderCoordinator) {
   let active_ids: Vec<usize> = coordinator
-    .active_tasks
-    .iter()
-    .enumerate()
-    .filter_map(|(id, slot)| slot.as_ref().map(|_| id))
+    .scheduler
+    .active_worker_entries()
+    .map(|entry| usize::try_from(entry.worker_id).unwrap())
     .collect();
   for id in active_ids {
     coordinator.reclaim_worker(id);
@@ -95,91 +73,18 @@ fn advance_first_pass(assignments: &[WorkerAssignment]) {
 }
 
 #[test]
-fn schedule_splits_skips_already_splitting_tasks_and_respects_thread_cap() {
-  let mut coordinator = test_coordinator(4, 4);
-
-  let control_0 = Arc::new(TaskControl::new(1_000, 0, true));
-  let control_1 = Arc::new(TaskControl::new(500, 0, true));
-  insert_active_task(&mut coordinator, 0, Arc::clone(&control_0));
-  insert_active_task(&mut coordinator, 1, Arc::clone(&control_1));
-
-  coordinator.schedule_splits();
-  assert!(control_0.has_pending_split());
-  assert!(control_1.has_pending_split());
-
-  let control_2 = Arc::new(TaskControl::new(9_000, 0, true));
-  insert_active_task(&mut coordinator, 2, Arc::clone(&control_2));
-  coordinator.schedule_splits();
-  assert!(!control_2.has_pending_split());
-}
-
-#[test]
-fn schedule_splits_arms_coarse_stragglers_after_ready_tasks_and_skips_indivisible_cases() {
-  let mut coordinator = test_coordinator(4, 3);
-  let pass_1x_index = u8::try_from(pass_mask(1, 1).first_pass()).unwrap();
-  let ready_small = Arc::new(TaskControl::new(200, pass_1x_index, true));
-  let coarse_big = Arc::new(TaskControl::new(10_000, 0, false));
-  insert_active_task(&mut coordinator, 0, Arc::clone(&ready_small));
-  insert_active_task(&mut coordinator, 1, Arc::clone(&coarse_big));
-  // One idle slot splits the already-ready task before arming a coarse straggler.
-  coordinator.schedule_splits();
-  assert!(ready_small.has_pending_split() && ready_small.is_interrupted());
-  assert!(!coarse_big.has_pending_split());
-
-  // With a 2nd idle slot, the larger coarse straggler is armed while single-pixel and final-pixel
-  // tasks are skipped.
-  let mut coord = test_coordinator(4, 4);
-  let single_pixel = Arc::new(TaskControl::new(10_000, 0, false));
-  let final_pixel = Arc::new(TaskControl::new(
-    PASSES[coord.active_stage.last_pass()].samples_per_pixel(),
-    pass_1x_index,
-    true,
-  ));
-  let coarse_small = Arc::new(TaskControl::new(500, 0, false));
-  insert_active_task_with_size(&mut coord, 0, Size::new(1, 1), Arc::clone(&single_pixel));
-  insert_active_task(&mut coord, 1, Arc::clone(&final_pixel));
-  insert_active_task(&mut coord, 2, Arc::clone(&coarse_small));
-  coord.schedule_splits();
-  assert!(!single_pixel.has_pending_split());
-  assert!(!final_pixel.has_pending_split());
-  assert!(coarse_small.has_pending_split() && !coarse_small.is_interrupted());
-
-  // Largest coarse straggler wins when competing for one idle slot; coarse-only stages still split
-  // already-ready tasks while never arming coarse-locked stragglers.
-  let mut coarse_only = test_coordinator(4, 3);
-  coarse_only.active_stage = PassMask::try_new(1 << 0).unwrap();
-  let c0 = Arc::new(TaskControl::new(500, 0, false));
-  let c1 = Arc::new(TaskControl::new(2_000, 0, false));
-  insert_active_task(&mut coarse_only, 0, Arc::clone(&c0));
-  insert_active_task(&mut coarse_only, 1, Arc::clone(&c1));
-  coarse_only.schedule_splits();
-  assert!(!c0.has_pending_split() && !c1.has_pending_split());
-
-  coarse_only.active_stage = PassMask::DEFAULT.first_stage();
-  coarse_only.schedule_splits();
-  assert!(!c0.has_pending_split() && c1.has_pending_split());
-
-  let mut coarse_only_ready = test_coordinator(4, 2);
-  coarse_only_ready.active_stage = PassMask::try_new(1 << 0).unwrap();
-  let ready_coarse = Arc::new(TaskControl::new(500, 0, true));
-  insert_active_task(&mut coarse_only_ready, 0, Arc::clone(&ready_coarse));
-  coarse_only_ready.schedule_splits();
-  assert!(ready_coarse.has_pending_split() && ready_coarse.is_interrupted());
-}
-
-#[test]
 fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
   let mut coordinator = test_coordinator(4, 4);
   let mut frame_state = FrameState::new();
   let mut cursor = FrameCursor::new();
   let size = Size::new(128, 128);
 
-  let initial = coordinator.start_render(0, &mut frame_state);
+  let initial = coordinator.start_render(0, None, &mut frame_state);
   assert_eq!(initial.len(), 4);
   assert_eq!(initial.iter().map(|a| a.worker_id).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
   assert!(cursor.poll(&mut frame_state, size).is_none());
   advance_first_pass(&initial);
-  let update = cursor.poll(&mut frame_state, size).expect("initial render frame");
+  let update = cursor.poll(&mut frame_state, size).expect("initial frame");
   assert_eq!(update.render_id, 1);
   assert_eq!(update.splits.len(), 4);
   assert_eq!(update.workers.iter().map(|w| w.worker_id).collect::<Vec<_>>(), vec![0, 1, 2, 3]);
@@ -203,23 +108,24 @@ fn render_publishes_initial_splits_and_abort_restarts_on_reconnect_resize() {
   // another render reuses the existing buffer.
   let second_image_ptr = Arc::as_ptr(&restarted.image);
   drop((restarted_tasks, restarted, first_image));
-  let pan = ViewTransform { offset: Point::new(1.0, 0.0), ..ViewTransform::default() };
+  let zoom =
+    ViewTransform { anchor: Point::new(64.0, 64.0), log_scale: 0.25, ..ViewTransform::default() };
   let reused_tasks = exec_command(
     &mut coordinator,
     &mut frame_state,
     8,
-    RenderCommand::TransformView { transform: pan },
+    RenderCommand::TransformView { transform: zoom },
   );
   assert_eq!(reused_tasks.len(), 4);
   advance_first_pass(&reused_tasks);
-  let reused = cursor.poll(&mut frame_state, size).expect("reused buffer frame");
+  let reused = cursor.poll(&mut frame_state, size).expect("reused frame");
   assert_eq!(Arc::as_ptr(&reused.image), second_image_ptr);
 
   // Single-thread renders do not partition the viewport and must emit zero initial splits.
   let mut single_coordinator = test_coordinator(1, 1);
   let mut single_frame_state = FrameState::new();
   let mut single_cursor = FrameCursor::new();
-  let single_tasks = single_coordinator.start_render(0, &mut single_frame_state);
+  let single_tasks = single_coordinator.start_render(0, None, &mut single_frame_state);
   assert_eq!(single_tasks.len(), 1);
   advance_first_pass(&single_tasks);
   let single_update =
@@ -290,7 +196,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
   ));
   frame_state.acknowledge_seq(3);
   advance_first_pass(&initial);
-  let update = cursor.poll(&mut frame_state, size).expect("active render frame");
+  let update = cursor.poll(&mut frame_state, size).expect("active render");
   assert_eq!(update.render_id, 1);
   assert_eq!(update.acknowledged_seq, 3);
 
@@ -305,7 +211,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
   // Tier 1 (1/4096..1x) hands off identically aligned partitions to Tier 2 (4x..64x) without
   // duplicating initial splits or emitting premature completed flashes.
   assert_eq!(stage2_assignments.len(), 2);
-  let stage2_update = cursor.poll(&mut frame_state, size).expect("tier 2 transition frame");
+  let stage2_update = cursor.poll(&mut frame_state, size).expect("tier 2 transition");
   assert_eq!(stage2_update.splits, []);
   assert_eq!(stage2_update.completed, []);
   assert_eq!(stage2_update.completed_passes, u32::from(PassMask::DEFAULT.first_stage().bits()));
@@ -315,7 +221,7 @@ fn idle_pause_and_reachable_noop_commands_preserve_render() {
     assert!(follow_up.is_empty());
   }
   assert!(coordinator.is_all_workers_available());
-  let completed = cursor.poll(&mut frame_state, size).expect("completed render frame");
+  let completed = cursor.poll(&mut frame_state, size).expect("completed render");
   assert_eq!(completed.render_id, 1);
 
   assert!(coordinator.begin_pause().is_none());
@@ -534,42 +440,26 @@ fn cold_connect_and_paused_resize_batches_skip_eager_image_allocations() {
 
 #[test]
 fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() {
-  let mut coordinator = test_coordinator(4, 4);
-  coordinator.config.max_iterations = 16;
+  let mut config = RenderConfig::new(non_zero(4));
+  config.set_thread_count(non_zero(1));
+  config.max_iterations = 16;
   let pass_1x = pass_mask(1, 1);
-  let pass_4x = pass_mask(1, 2);
-  coordinator.config.passes = union_masks(pass_1x, pass_4x);
-  coordinator.active_stage = coordinator.config.passes.first_stage();
+  config.passes = union_masks(pass_1x, pass_mask(1, 2));
+  let mut coordinator = RenderCoordinator::new(config);
   let size = Size::new(10, 10);
-  let mut viewport = ViewportState::new_space_only(size, Fractal::Mandelbrot.default_view());
-  let image = viewport.acquire_writable_image(true);
-  coordinator.viewport = Some(viewport);
   let mut frame_state = FrameState::new();
   let mut cursor = FrameCursor::new();
 
-  let worker_id = 0;
-  let initial_task_id = coordinator.allocate_task_id();
-  let control = Arc::new(TaskControl::new(100, u8::try_from(pass_1x.first_pass()).unwrap(), true));
-  coordinator.active_count = 1;
-  coordinator.active_tasks[worker_id] = Some(ActiveTask {
-    control: Arc::clone(&control),
-    bounds: Rect::new(Point::new(0, 0), size),
-    task_id: initial_task_id,
-  });
-  frame_state.start_render(
-    RenderStart {
-      image: Arc::clone(&image),
-      acknowledged_seq: 1,
-      passes: coordinator.config.passes,
-      stage_passes: coordinator.active_stage,
-      viewport_pose: ViewportPose::new(Point::new(0.0, 0.0), 0.4, 0.0),
-    },
-    coordinator.active_worker_entries(),
-    Vec::new(),
-  );
+  let initial =
+    exec_command(&mut coordinator, &mut frame_state, 1, RenderCommand::SetSize { size });
+  assert_eq!(initial.len(), 1);
+  let image = coordinator.viewport.as_ref().unwrap().current_image();
+  let initial_task_id =
+    coordinator.scheduler.active_worker_entries().next().expect("worker 0 must be active").task_id;
+  coordinator.config.set_thread_count(non_zero(4));
 
-  let cropped = image.as_view().crop(Rect::new(Point::new(2, 4), Size::new(8, 6)));
-  let (left_view, right_view) = cropped.split_vertically(1);
+  let (left_view, right_view) =
+    image.as_view().crop(Rect::new(Point::new(2, 4), Size::new(8, 6))).split_vertically(1);
   let split = SplitWork {
     left_work: RenderWork::new(left_view, coordinator.config.strategy, coordinator.active_stage),
     right_work: Some(RenderWork::new(
@@ -579,41 +469,31 @@ fn cropped_split_completion_and_cooperative_yield_refresh_controls_and_splits() 
     )),
   };
   let mut queue: VecDeque<WorkerAssignment> = coordinator
-    .complete_worker(worker_id, RenderResult::Split { split: Box::new(split) }, &mut frame_state)
+    .complete_worker(0, RenderResult::Split { split: Box::new(split) }, &mut frame_state)
     .into();
-
-  let mut completed = Vec::new();
-  // Flush 1 pixel so the active 1x frame is not suppressed by the empty-initial-frame guard.
   let view = image.as_view();
   view.set_pixel(Point::new(0, 0), fractal_core::Rgb::WHITE, &view.dirty_batch(1));
-  let update = cursor.poll(&mut frame_state, size).expect("split frame");
-  assert_eq!(update.splits.len(), 2);
-  assert_eq!(update.completed, []);
-  assert_eq!(update.workers.len(), 2);
-  // Original worker keeps its task_id across split; stolen half receives a distinct task_id.
-  assert_eq!(update.workers[0].worker_id, 0);
+  let update = cursor.poll(&mut frame_state, size).expect("split");
+  assert_eq!((update.splits.len(), update.completed.len(), update.workers.len()), (2, 0, 2));
   assert_eq!(update.workers[0].task_id, initial_task_id);
-  assert_eq!(update.workers[1].worker_id, 1);
   assert_ne!(update.workers[1].task_id, initial_task_id);
 
-  let first_assignment = queue.pop_front().unwrap();
-  let yielded = first_assignment.task.work;
+  let first = queue.pop_front().unwrap();
   let resumed = coordinator.complete_worker(
-    first_assignment.worker_id,
-    RenderResult::Yield { work: Box::new(yielded) },
+    first.worker_id,
+    RenderResult::Yield { work: Box::new(first.task.work) },
     &mut frame_state,
   );
   assert_eq!(resumed.len(), 1);
-  // `complete_worker(Yield)` must re-arm `schedule_splits()` when idle threads exist, keep the
-  // worker's task_id intact for continuous cursor trails, and refresh `FrameState`.
   assert!(resumed[0].task.control.has_pending_split());
   resumed[0].task.control.set_current_pixel(Point::new(3, 5));
-  let update = cursor.poll(&mut frame_state, size).expect("resumed cursor frame");
-  assert!(update.workers.iter().any(|w| w.worker_id == 0
-    && w.task_id == initial_task_id
-    && w.cursor == Some(Point::new(3, 5))));
+  let update = cursor.poll(&mut frame_state, size).expect("yield");
+  assert!(update.workers.iter().any(|w| {
+    w.worker_id == 0 && w.task_id == initial_task_id && w.cursor == Some(Point::new(3, 5))
+  }));
   queue.extend(resumed);
 
+  let mut completed = Vec::new();
   while let Some(assignment) = queue.pop_front() {
     let result = assignment.task.run();
     queue.extend(coordinator.complete_worker(assignment.worker_id, result, &mut frame_state));

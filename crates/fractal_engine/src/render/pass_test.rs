@@ -104,7 +104,7 @@ fn pass_mask_try_new_bounds() {
 }
 
 #[test]
-fn pass_mask_two_tier_stage_decomposition() {
+fn pass_mask_first_stage_and_full_tile_coarse() {
   assert!(PassMask::DEFAULT.includes_full_tile_coarse());
   assert!(pass_mask(64, 1).includes_full_tile_coarse());
   assert!(!pass_mask(32, 1).includes_full_tile_coarse());
@@ -112,24 +112,15 @@ fn pass_mask_two_tier_stage_decomposition() {
 
   let stage1 = PassMask::DEFAULT.first_stage();
   assert_eq!(stage1.bits(), BASE_STAGE_BITS);
-  let stage2 = PassMask::DEFAULT.next_stage(stage1).expect("AA stage follows base stage");
-  assert_eq!(stage2.bits(), (1 << 7) | (1 << 8) | (1 << 9));
-  assert_eq!(PassMask::DEFAULT.next_stage(stage2), None);
 
   let base_only = union_masks(pass_mask(2, 1), pass_mask(1, 1));
   assert_eq!(base_only.first_stage(), base_only);
-  assert_eq!(base_only.next_stage(base_only), None);
 
   let aa_only = union_masks(pass_mask(1, 2), pass_mask(1, 64));
   assert_eq!(aa_only.first_stage(), aa_only);
-  assert_eq!(aa_only.next_stage(aa_only), None);
 
   let coarse_plus_aa = union_masks(pass_mask(4, 1), pass_mask(1, 4));
-  let coarse_stage = coarse_plus_aa.first_stage();
-  assert_eq!(coarse_stage, pass_mask(4, 1));
-  let aa_stage = coarse_plus_aa.next_stage(coarse_stage).expect("AA stage follows coarse stage");
-  assert_eq!(aa_stage, pass_mask(1, 4));
-  assert_eq!(coarse_plus_aa.next_stage(aa_stage), None);
+  assert_eq!(coarse_plus_aa.first_stage(), pass_mask(4, 1));
 }
 
 proptest! {

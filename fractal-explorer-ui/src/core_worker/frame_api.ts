@@ -3,9 +3,12 @@
 export const ACTIVE_WORKER_WORDS = 8;
 export const DIRTY_TILE_SIZE = 64;
 export const FRAME_ACK_WORDS = 1;
-export const FRAME_HEADER_WORDS = 24;
+export const FRAME_HEADER_WORDS = 27;
+export const FRAME_PAN_X_WORD = 25;
+export const FRAME_PAN_Y_WORD = 26;
 export const FRAME_PASS_PROGRESS_OFFSET_WORDS = 20;
 export const FRAME_POSE_OFFSET_WORDS = 12;
+export const FRAME_SURFACE_EPOCH_WORD = 24;
 export const NO_CURSOR_COORD = 4294967295;
 export const OVERLAY_RECT_WORDS = 5;
 export const PASS_PROGRESS_WORDS = 4;

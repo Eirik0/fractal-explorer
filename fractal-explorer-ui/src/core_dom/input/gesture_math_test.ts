@@ -5,7 +5,7 @@ import * as fc from "fast-check";
 
 import { CLIENT_TRANSFORM_VIEW } from "../../core_protocol/protocol_api.ts";
 import {
-  accumulateWheelLogScale,
+  clampWheelFrameDelta,
   computeCenterRotationDelta,
   computeMarqueeGeometry,
   computeMarqueeTransform,
@@ -29,9 +29,10 @@ void describe("gesture_math", () => {
     assert.equal(computeWheelZoomFactor(-100, 0, 900, true), 0.5);
     assert.equal(computeWheelZoomFactor(100, 0, 900, true), -0.5);
 
-    assert.equal(accumulateWheelLogScale(0.3, 0.4), 0.5);
-    assert.equal(accumulateWheelLogScale(-0.3, -0.4), -0.5);
-    assert.equal(accumulateWheelLogScale(0.12, -0.12), 0);
+    assert.ok(Math.abs(clampWheelFrameDelta(0, 0.3) - 0.3) < 1e-12);
+    assert.ok(Math.abs(clampWheelFrameDelta(0.3, 0.3) - 0.2) < 1e-12);
+    assert.equal(clampWheelFrameDelta(0.5, 0.3), 0);
+    assert.ok(Math.abs(clampWheelFrameDelta(0.5, -0.2) + 0.2) < 1e-12);
   });
 
   void it("maps pinch distance ratios and wrapped rotation deltas while guarding tiny distances", () => {

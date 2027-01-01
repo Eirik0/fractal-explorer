@@ -112,6 +112,9 @@ fn sample_frame(image: Arc<SafeImage>, ack_seq: u32) -> FrameUpdate {
       scale_inv: 0.0125,
       rotation: 0.5,
     },
+    surface_epoch: 2,
+    pan_x: -16,
+    pan_y: 8,
     image,
     workers: vec![ActiveWorker {
       worker_id: 0,
@@ -150,8 +153,8 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
 
   assert!(slot.try_acquire_read());
   assert!(!slot.try_acquire_read());
-  assert_eq!(FRAME_SLOT_HEADER_WORDS, 29);
-  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 25);
+  assert_eq!(FRAME_SLOT_HEADER_WORDS, 32);
+  assert_eq!(FRAME_SLOT_STRIDE_PIXELS_WORD, 28);
   assert_eq!(slot.header_word(0), 1);
   assert_eq!(slot.header_word(1), 3);
   assert_eq!(slot.header_word(2), 9);
@@ -171,7 +174,10 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
       u32::from_le_bytes([77, 0, 0, 0]),
     ]
   );
-  assert_eq!(slot.header_word(25), 4);
+  assert_eq!(slot.header_word(24), 2);
+  assert_eq!(slot.header_word(25).cast_signed(), -16);
+  assert_eq!(slot.header_word(26).cast_signed(), 8);
+  assert_eq!(slot.header_word(28), 4);
   assert_eq!(
     slot.read_pose(),
     ViewportPose { center: Point::new(-0.5, 0.25), scale_inv: 0.0125, rotation: 0.5 }
@@ -197,16 +203,20 @@ fn frame_slot_publishes_metadata_enforces_one_in_flight_ack_and_refunds_cancelle
 
   slot.record_ack(1, &doorbell);
   assert!(slot.can_publish_next_frame());
+}
 
-  // Cancelling an unread FRAME_SLOT_READY frame before resize refunds the 1-in-flight ack credit so
-  // subsequent frames never deadlock.
-  let second_image = Arc::new(SafeImage::new(Size::new(2, 2)));
-  let second_weak = Arc::downgrade(&second_image);
-  slot.publish(2, sample_frame(second_image, 10));
+#[test]
+fn frame_slot_drain_before_reallocate_refunds_credit_and_reports_cancellation() {
+  let slot = SharedFrameSlot::new();
+  let doorbell = FutexWord::new(0);
+  let image = Arc::new(SafeImage::new(Size::new(2, 2)));
+  let weak = Arc::downgrade(&image);
+  slot.publish(2, sample_frame(image, 10));
   assert!(!slot.can_publish_next_frame());
-  slot.drain_before_reallocate(&doorbell);
-  assert_eq!(second_weak.strong_count(), 0);
+  assert!(slot.drain_before_reallocate(&doorbell));
+  assert_eq!(weak.strong_count(), 0);
   assert!(slot.can_publish_next_frame());
+  assert!(!slot.drain_before_reallocate(&doorbell));
 }
 
 #[test]
@@ -233,6 +243,9 @@ fn frame_slot_grows_uncapped_telemetry_bursts_without_truncation() {
       enabled_passes: 0b1_1111,
       pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
+      surface_epoch: 1,
+      pan_x: 0,
+      pan_y: 0,
       image,
       workers: Vec::new(),
       splits,
@@ -286,6 +299,9 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       enabled_passes: 0b1_1111,
       pass_progress: [255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
+      surface_epoch: 1,
+      pan_x: 0,
+      pan_y: 0,
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: exact_threshold_workers,
       splits,
@@ -319,6 +335,9 @@ fn frame_slot_trims_oversized_telemetry_buffers_on_reclaim_and_reuses_cleanly() 
       enabled_passes: 0b11_1111,
       pass_progress: [255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0],
       viewport_pose: ViewportPose { center: Point::new(0.0, 0.0), scale_inv: 1.0, rotation: 0.0 },
+      surface_epoch: 1,
+      pan_x: 0,
+      pan_y: 0,
       image: Arc::new(SafeImage::new(Size::new(4, 4))),
       workers: Vec::new(),
       splits: vec![small_rect],

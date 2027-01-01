@@ -193,19 +193,30 @@ async fn websocket_enforces_frame_ack_back_pressure() {
   let f1_seq = u32::from_le_bytes(f1[0..4].try_into().unwrap());
   assert_eq!(f1_seq, 1);
 
-  // With 1 unacknowledged frame in flight (`rAF`-locked), subsequent renders must stay
-  // back-pressured on the server until a matching binary FrameAck(1) arrives.
+  // With 1 unacknowledged frame in flight from render 1, a newer render_id receives strictly 1
+  // bounded preemption slot (`MAX_IN_FLIGHT_FRAMES == 2`) so fresh pass-0 frames never stall
+  // behind an obsolete multi-megabyte refinement frame, while a 3rd frame stays back-pressured
+  // until a matching cumulative binary FrameAck arrives.
   let pan1 = encode_masked_client_frame(
     true,
     1,
     br#"{"seq":3,"command":{"type":"1","pan":{"dx":1.0,"dy":0.0}}}"#,
   );
+  stream.write_all(&pan1).await.unwrap();
+  let (op2, f2) =
+    tokio::time::timeout(Duration::from_secs(3), read_server_websocket_frame(&mut stream))
+      .await
+      .unwrap()
+      .unwrap();
+  assert_eq!(op2, 2);
+  let f2_seq = u32::from_le_bytes(f2[0..4].try_into().unwrap());
+  assert_eq!(f2_seq, 2);
+
   let pan2 = encode_masked_client_frame(
     true,
     1,
     br#"{"seq":4,"command":{"type":"1","pan":{"dx":1.0,"dy":0.0}}}"#,
   );
-  stream.write_all(&pan1).await.unwrap();
   stream.write_all(&pan2).await.unwrap();
   let wrong_ack =
     encode_masked_client_frame(true, 2, &fractal_state::frame_codec::encode_frame_ack(99));
@@ -214,11 +225,11 @@ async fn websocket_enforces_frame_ack_back_pressure() {
     tokio::time::timeout(Duration::from_millis(60), read_server_websocket_frame(&mut stream))
       .await
       .is_err(),
-    "server must hold frame 2 while frame 1 remains unacknowledged"
+    "server must hold frame 3 while 2 frames remain unacknowledged"
   );
 
-  // Matching FrameAck(1) releases the gate and delivers the coalesced render.
-  let ack = encode_masked_client_frame(true, 2, &fractal_state::frame_codec::encode_frame_ack(1));
+  // Cumulative FrameAck(2) reaps both in-flight frames and delivers the next render.
+  let ack = encode_masked_client_frame(true, 2, &fractal_state::frame_codec::encode_frame_ack(2));
   stream.write_all(&ack).await.unwrap();
   let mut latest_ack_seq = 0_u32;
   while latest_ack_seq < 4 {
@@ -628,6 +639,36 @@ async fn health_endpoint_returns_service_unavailable_once_idle_shutdown_commits(
 }
 
 #[test]
+fn in_flight_frames_and_modular_seq_order_enforce_preemption_bounds() {
+  let mut in_flight = InFlightFrames::new();
+  assert_eq!(in_flight.len(), 0);
+  assert_eq!(in_flight.last_render_id(), None);
+
+  in_flight.push(1, 7);
+  assert_eq!(in_flight.len(), 1);
+  assert_eq!(in_flight.last_render_id(), Some(7));
+
+  in_flight.push(2, 9);
+  assert_eq!(in_flight.len(), 2);
+  assert_eq!(in_flight.last_render_id(), Some(9));
+
+  in_flight.reap(1);
+  assert_eq!(in_flight.len(), 1);
+  assert_eq!(in_flight.last_render_id(), Some(9));
+
+  in_flight.reap(2);
+  assert_eq!(in_flight.len(), 0);
+  assert_eq!(in_flight.last_render_id(), None);
+
+  assert!(!is_seq_after(0, 5));
+  assert!(!is_seq_after(5, 5));
+  assert!(is_seq_after(1, 0));
+  assert!(is_seq_after(u32::MAX / 2, 1));
+  assert!(!is_seq_after(1 + (u32::MAX / 2), 1));
+  assert!(is_seq_after(1, u32::MAX));
+}
+
+#[test]
 fn websocket_buffer_constants_match_documented_limits() {
   assert_eq!(MAX_WEBSOCKET_FRAME_SIZE, 262_144);
   assert_eq!(MAX_WEBSOCKET_MESSAGE_SIZE, 262_144);
@@ -641,19 +682,20 @@ async fn websocket_keeps_wake_latch_armed_for_mid_pass_streaming() {
   let mut stream = connect_websocket(address, app_state.auth()).await;
   drop(read_server_websocket_frame(&mut stream).await.unwrap());
 
-  // Julia(0, 0) zoomed strictly inside the unit disk (`span = 0.5`) has no cardioid shortcut and
-  // zero fast-escaping exterior pixels: every 64-pixel flush takes ~20-40 ms in debug while the
-  // full 128x128 render takes seconds, guaranteeing `send_frames` enters `FramePoll::Pending` and
-  // relies on `FrameWakeLatch` staying armed.
+  // Golden-Mean Siegel Disk Julia set zoomed strictly inside its irrational-rotation disk around
+  // fixed point `lambda / 2` has zero cardioid shortcut, zero fast escapes, and zero short cycles
+  // for `CycleDetector`: every pixel runs the full iteration budget in both debug and `--release`,
+  // guaranteeing `send_frames` enters `FramePoll::Pending` and relies on `FrameWakeLatch` staying
+  // armed across multiple partial flushes before completion.
   let julia = encode_masked_client_frame(
     true,
     1,
-    br#"{"seq":1,"command":{"type":"3","fractal":{"type":"julia","c":{"x":0.0,"y":0.0}}}}"#,
+    br#"{"seq":1,"command":{"type":"3","fractal":{"fractal":"0","cx":-0.39054087021840006,"cy":-0.5867879073469687}}}"#,
   );
   let settings = encode_masked_client_frame(
     true,
     1,
-    br#"{"seq":2,"command":{"type":"4","maxIterations":30000,"strategy":"0","passMask":64}}"#,
+    br#"{"seq":2,"command":{"type":"4","maxIterations":100000,"strategy":"0","passMask":64}}"#,
   );
   let resize = encode_masked_client_frame(
     true,
@@ -663,7 +705,7 @@ async fn websocket_keeps_wake_latch_armed_for_mid_pass_streaming() {
   let zoom_interior = encode_masked_client_frame(
     true,
     1,
-    br#"{"seq":4,"command":{"type":"2","centerX":0.0,"centerY":0.0,"span":0.5,"rotation":0.0}}"#,
+    br#"{"seq":4,"command":{"type":"2","centerX":-0.3687,"centerY":-0.3377,"span":0.1,"rotation":0.0}}"#,
   );
   stream.write_all(&julia).await.unwrap();
   stream.write_all(&settings).await.unwrap();

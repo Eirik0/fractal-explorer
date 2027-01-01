@@ -39,3 +39,11 @@ export function nextClientSeq(previousSeq: number): number {
   const next = (previousSeq + 1) >>> 0;
   return next === 0 ? 1 : next;
 }
+
+export function hasReachedSeq(acknowledgedSeq: number, minimumSeq: number): boolean {
+  assert(minimumSeq !== 0, "hasReachedSeq requires a non-zero command sequence");
+  if (acknowledgedSeq === 0) {
+    return false;
+  }
+  return ((acknowledgedSeq - minimumSeq) | 0) >= 0;
+}

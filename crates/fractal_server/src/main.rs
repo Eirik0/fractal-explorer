@@ -60,6 +60,7 @@ const MAX_WEBSOCKET_MESSAGE_SIZE: usize = 256 * 1024;
 const WEBSOCKET_WRITE_BUFFER_SIZE: usize = 128 * 1024;
 const WEBSOCKET_CLOSE_SUPERSEDED_REASON: &str = "Superseded by another tab";
 const WEBSOCKET_CLOSE_HANDSHAKE_TIMEOUT: Duration = Duration::from_millis(200);
+const MAX_IN_FLIGHT_FRAMES: usize = 2;
 const MAX_WEBSOCKET_WRITE_BUFFER_SIZE: usize = 136 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -71,7 +72,11 @@ enum StreamExit {
 const _: () =
   assert!((MAX_WEBSOCKET_WRITE_BUFFER_SIZE as u64) >= MAX_IMAGE_PIXELS * 4 + 4 * 1024 * 1024);
 
-/// `1`-in-flight `rAF`-locked acknowledgment gate backed by `tokio::sync::watch`.
+/// Cumulative `rAF`-locked acknowledgment gate backed by `tokio::sync::watch`.
+///
+/// Steady-state refinement stays strictly `1`-in-flight; a newer `render_id` receives at most `1`
+/// bounded preemption slot (`MAX_IN_FLIGHT_FRAMES == 2`) so fresh `pass 0` frames never stall
+/// behind an obsolete multi-megabyte refinement frame.
 struct FrameAckGate {
   sent_seq: AtomicU32,
   ack_tx: watch::Sender<u32>,
@@ -88,18 +93,72 @@ impl FrameAckGate {
   }
 
   fn record_ack(&self, ack_seq: u32) {
-    if ack_seq == 0 || ack_seq != self.sent_seq.load(Ordering::Acquire) {
-      return;
-    }
-    self.ack_tx.send_if_modified(|current| {
-      if *current == ack_seq {
-        false
-      } else {
-        *current = ack_seq;
+    let sent = self.sent_seq.load(Ordering::Acquire);
+    self.ack_tx.send_if_modified(|acked| {
+      if is_valid_cumulative_ack(ack_seq, *acked, sent) {
+        *acked = ack_seq;
         true
+      } else {
+        false
       }
     });
   }
+}
+
+struct InFlightFrames {
+  entries: [(u32, u32); MAX_IN_FLIGHT_FRAMES],
+  len: usize,
+}
+
+impl InFlightFrames {
+  const fn new() -> Self {
+    Self { entries: [(0, 0); MAX_IN_FLIGHT_FRAMES], len: 0 }
+  }
+
+  const fn len(&self) -> usize {
+    self.len
+  }
+
+  const fn last_render_id(&self) -> Option<u32> {
+    if self.len == 0 { None } else { Some(self.entries[self.len - 1].1) }
+  }
+
+  fn push(&mut self, frame_seq: u32, render_id: u32) {
+    assert!(self.len < MAX_IN_FLIGHT_FRAMES, "in-flight frame count exceeds bounded cap");
+    self.entries[self.len] = (frame_seq, render_id);
+    self.len += 1;
+  }
+
+  fn reap(&mut self, acked_seq: u32) {
+    if acked_seq == 0 {
+      return;
+    }
+    let mut keep_start = 0;
+    while keep_start < self.len {
+      let sent = self.entries[keep_start].0;
+      if sent == acked_seq || is_seq_after(acked_seq, sent) {
+        keep_start += 1;
+      } else {
+        break;
+      }
+    }
+    self.entries.copy_within(keep_start..self.len, 0);
+    self.len -= keep_start;
+  }
+}
+
+const fn is_valid_cumulative_ack(ack_seq: u32, acked: u32, sent: u32) -> bool {
+  is_seq_after(ack_seq, acked) && (ack_seq == sent || is_seq_after(sent, ack_seq))
+}
+
+const fn is_seq_after(candidate: u32, baseline: u32) -> bool {
+  if candidate == 0 || candidate == baseline {
+    return false;
+  }
+  if baseline == 0 {
+    return true;
+  }
+  candidate.wrapping_sub(baseline) < (u32::MAX / 2)
 }
 
 fn main() -> ExitCode {
@@ -354,19 +413,28 @@ async fn send_frames(
 ) -> StreamExit {
   let mut sent_frame_seq = 0_u32;
   let mut cursor = FrameCursor::new();
+  let mut in_flight = InFlightFrames::new();
 
   loop {
-    if sent_frame_seq != 0 && ack_rx.wait_for(|&ack| ack == sent_frame_seq).await.is_err() {
-      return StreamExit::Closed;
+    in_flight.reap(*ack_rx.borrow_and_update());
+    if in_flight.len() >= MAX_IN_FLIGHT_FRAMES {
+      if ack_rx.changed().await.is_err() {
+        return StreamExit::Closed;
+      }
+      continue;
     }
+
     let frame_notified = app_state.frame_notify().notified();
     tokio::pin!(frame_notified);
     frame_notified.as_mut().enable();
 
-    match app_state.poll_frame_if_active(client_id, &mut cursor) {
+    let skip_render_id = in_flight.last_render_id();
+    match app_state.poll_frame_if_active(client_id, &mut cursor, skip_render_id) {
       FramePoll::Ready { frame } => {
+        let render_id = frame.render_id;
         sent_frame_seq = next_frame_seq(sent_frame_seq);
         ack_gate.record_sent(sent_frame_seq);
+        in_flight.push(sent_frame_seq, render_id);
         let payload = encode_frame(sent_frame_seq, &frame);
         // Release the FrameUpdate's Arc<SafeImage> before awaiting socket flush so slower TCP
         // drains do not trigger copy-on-contention buffer allocations on subsequent pan/zooms.
@@ -377,7 +445,18 @@ async fn send_frames(
         }
       }
       FramePoll::Pending => {
-        frame_notified.await;
+        if in_flight.len() == 0 {
+          frame_notified.await;
+        } else {
+          tokio::select! {
+            () = frame_notified => {}
+            changed = ack_rx.changed() => {
+              if changed.is_err() {
+                return StreamExit::Closed;
+              }
+            }
+          }
+        }
       }
       FramePoll::Stale => return StreamExit::Superseded,
     }

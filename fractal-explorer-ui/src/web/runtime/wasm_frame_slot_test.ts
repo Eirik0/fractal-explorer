@@ -3,8 +3,11 @@ import { describe, it } from "node:test";
 
 import {
   ACTIVE_WORKER_WORDS,
+  FRAME_PAN_X_WORD,
+  FRAME_PAN_Y_WORD,
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
+  FRAME_SURFACE_EPOCH_WORD,
   OVERLAY_RECT_WORDS,
 } from "../../core_worker/frame_api.ts";
 import { type FramePresenter, type StridedFrameUpdate } from "../../core_worker/frame_presenter.ts";
@@ -56,6 +59,9 @@ void describe("WasmFrameSlot", () => {
     poseView.setFloat64(16, 0.0125, true);
     poseView.setFloat64(24, 0.5, true);
     u32.set([0xffff_ffff, (128 << 8) | 0xff, 0, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    u32[headerWord + FRAME_SURFACE_EPOCH_WORD] = 2;
+    u32[headerWord + FRAME_PAN_X_WORD] = -16 >>> 0;
+    u32[headerWord + FRAME_PAN_Y_WORD] = 8 >>> 0;
     u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = pixelsPtr;
     u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
     u32[headerWord + FRAME_SLOT_WORKERS_BYTE_OFFSET_WORD] = workersPtr;
@@ -87,6 +93,9 @@ void describe("WasmFrameSlot", () => {
       passProgress: [255, 255, 255, 255, 255, 128, 0, 0, 0, 0, 0, 0, 0],
       width: 4,
       height: 4,
+      surfaceEpoch: 2,
+      panX: -16,
+      panY: 8,
       workerCount: 1,
       splitCount: 1,
       completedCount: 1,
@@ -103,6 +112,19 @@ void describe("WasmFrameSlot", () => {
     assert.ok(frame);
     assert.equal(frame.frameSeq, 9);
     assert.equal(frame.renderId, 3);
+    assert.equal(frame.acknowledgedSeq, 4);
+    assert.equal(frame.passIndex, 5);
+    assert.equal(frame.completedPasses, 0b11111);
+    assert.equal(frame.enabledPasses, 0b111111);
+    assert.deepEqual(frame.viewportPose, {
+      centerX: -0.5,
+      centerY: 0.25,
+      scaleInv: 0.0125,
+      rotation: 0.5,
+    });
+    assert.equal(frame.surfaceEpoch, 2);
+    assert.equal(frame.panX, -16);
+    assert.equal(frame.panY, 8);
     assert.equal(frame.width, 4);
     assert.equal(frame.height, 4);
     assert.equal(frame.tileCount, 1);
@@ -147,6 +169,7 @@ void describe("WasmFrameSlot", () => {
       true,
     );
     u32.set([0, 255 << 8, 0, 0], headerWord + FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    u32[headerWord + FRAME_SURFACE_EPOCH_WORD] = 1;
     u32[headerWord + FRAME_SLOT_PIXELS_BYTE_OFFSET_WORD] = 1_024;
     u32[headerWord + FRAME_SLOT_STRIDE_PIXELS_WORD] = 4;
     // Out-of-bounds byte offset past the 64 KiB single page.

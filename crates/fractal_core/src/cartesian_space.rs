@@ -1,12 +1,23 @@
 use crate::geometry::{Point, Rect, Size};
 
-const MIN_ZOOM_STEP: f64 = -0.5;
-const MAX_ZOOM_STEP: f64 = 0.5;
-const MAX_ZOOM_STEPS: usize = 20;
-// Ensures adjacent pixels remain >= 2 ULPs apart across IEEE-754 exponent boundaries.
-// proof-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard
-const MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 4.0;
-const ROTATED_MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * 8.0;
+/// Maximum single-command exponential zoom magnitude (`[-10.0, 10.0]`), matching
+/// `MAX_ZOOM_STEPS * MAX_ZOOM_STEP` in [`CartesianSpace::transform_view`].
+pub const MAX_TRANSFORM_LOG_SCALE: f64 = 10.0;
+/// Maximum per-iteration exponential zoom magnitude inside [`CartesianSpace::transform_view`].
+pub const MAX_ZOOM_STEP: f64 = 0.5;
+/// Maximum number of per-command zoom sub-steps inside [`CartesianSpace::transform_view`].
+pub const MAX_ZOOM_STEPS: usize = 20;
+/// Minimum unrotated per-pixel step as a multiple of `f64::EPSILON`, keeping adjacent pixels
+/// distinct across IEEE-754 exponent boundaries.
+///
+/// `proof-ref: math_01#per-pixel-mantissa-ulp-floor-and-subnormal-guard`
+pub const MIN_PIXEL_ULP_MULTIPLIER: f64 = 4.0;
+/// Minimum rotated dominant-axis per-pixel step as a multiple of `f64::EPSILON`.
+pub const ROTATED_MIN_PIXEL_ULP_MULTIPLIER: f64 = 8.0;
+
+const MIN_ZOOM_STEP: f64 = -MAX_ZOOM_STEP;
+const MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * MIN_PIXEL_ULP_MULTIPLIER;
+const ROTATED_MIN_PIXEL_RELATIVE_STEP: f64 = f64::EPSILON * ROTATED_MIN_PIXEL_ULP_MULTIPLIER;
 
 /// Resolution- and DPR-invariant camera framing (`span = scale_inv * sqrt(width * height)`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -483,6 +494,9 @@ const _: () = {
   assert_send_sync::<RotatedRow>();
   assert_send_sync::<CartesianSpace>();
   assert!(size_of::<CartesianSpace>() <= 64);
+  assert!(MAX_ZOOM_STEPS == 20);
+  assert!((MAX_TRANSFORM_LOG_SCALE - 20.0 * MAX_ZOOM_STEP).abs() <= 0.0);
+  assert!((MAX_TRANSFORM_LOG_SCALE + 20.0 * MIN_ZOOM_STEP).abs() <= 0.0);
 };
 
 #[cfg(test)]

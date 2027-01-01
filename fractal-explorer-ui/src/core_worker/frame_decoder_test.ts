@@ -8,8 +8,11 @@ import { PASS_COUNT } from "../core_protocol/protocol_api.ts";
 import {
   ACTIVE_WORKER_WORDS,
   FRAME_HEADER_WORDS,
+  FRAME_PAN_X_WORD,
+  FRAME_PAN_Y_WORD,
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
+  FRAME_SURFACE_EPOCH_WORD,
   OVERLAY_RECT_WORDS,
   PASS_PROGRESS_WORDS,
   TILE_HEADER_WORDS,
@@ -56,6 +59,9 @@ interface GoldenBinaryFrame {
     readonly scaleInv: number;
     readonly rotation: number;
   };
+  readonly surfaceEpoch: number;
+  readonly panX: number;
+  readonly panY: number;
   readonly workers: readonly number[];
   readonly splits: readonly number[];
   readonly completed: readonly number[];
@@ -120,25 +126,20 @@ function writeTestTiles(
   }
 }
 
-function buildTestFrameBuffer({
-  frameSeq,
-  renderId,
-  acknowledgedSeq,
-  passIndex,
-  completedPasses = 0,
-  enabledPasses = 0x3ff,
-  passProgress,
-  width,
-  height,
-  centerX,
-  centerY,
-  scaleInv,
-  rotation = 0,
-  workers = [],
-  splits = [],
-  completed = [],
-  tiles = [],
-}: {
+const DEFAULT_TEST_FRAME_OPTIONS = {
+  completedPasses: 0,
+  enabledPasses: 0x3ff,
+  rotation: 0,
+  surfaceEpoch: 1,
+  panX: 0,
+  panY: 0,
+  workers: [] as readonly number[],
+  splits: [] as readonly number[],
+  completed: [] as readonly number[],
+  tiles: [] as readonly GoldenTile[],
+} as const;
+
+function buildTestFrameBuffer(options: {
   readonly frameSeq: number;
   readonly renderId: number;
   readonly acknowledgedSeq: number;
@@ -152,11 +153,36 @@ function buildTestFrameBuffer({
   readonly centerY: number;
   readonly scaleInv: number;
   readonly rotation?: number;
+  readonly surfaceEpoch?: number;
+  readonly panX?: number;
+  readonly panY?: number;
   readonly workers?: readonly number[];
   readonly splits?: readonly number[];
   readonly completed?: readonly number[];
   readonly tiles?: readonly GoldenTile[];
 }): ArrayBuffer {
+  const {
+    frameSeq,
+    renderId,
+    acknowledgedSeq,
+    passIndex,
+    completedPasses,
+    enabledPasses,
+    passProgress,
+    width,
+    height,
+    centerX,
+    centerY,
+    scaleInv,
+    rotation,
+    surfaceEpoch,
+    panX,
+    panY,
+    workers,
+    splits,
+    completed,
+    tiles,
+  } = { ...DEFAULT_TEST_FRAME_OPTIONS, ...options };
   const tileWords = tiles.reduce((sum, tile) => sum + TILE_HEADER_WORDS + tile.pixels.length, 0);
   const words = new Uint32Array(
     FRAME_HEADER_WORDS + workers.length + splits.length + completed.length + tileWords,
@@ -185,6 +211,9 @@ function buildTestFrameBuffer({
   poseView.setFloat64(16, scaleInv, true);
   poseView.setFloat64(24, rotation, true);
   writeTestPassProgress(words, completedPasses, passProgress);
+  words[FRAME_SURFACE_EPOCH_WORD] = surfaceEpoch >>> 0;
+  words[FRAME_PAN_X_WORD] = panX >>> 0;
+  words[FRAME_PAN_Y_WORD] = panY >>> 0;
 
   let offset = FRAME_HEADER_WORDS;
   words.set(workers, offset);
@@ -238,6 +267,9 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         true,
         testCase.name,
       );
+      assert.equal(decoded.surfaceEpoch, testCase.surfaceEpoch, testCase.name);
+      assert.equal(decoded.panX, testCase.panX, testCase.name);
+      assert.equal(decoded.panY, testCase.panY, testCase.name);
       assert.deepEqual([...decoded.workers], testCase.workers, testCase.name);
       assert.deepEqual([...decoded.splits], testCase.splits, testCase.name);
       assert.deepEqual([...decoded.completed], testCase.completed, testCase.name);
@@ -479,6 +511,9 @@ void describe("decodeFrame and FrameAck golden contract", () => {
       centerY: fc.double({ min: -100, max: 100, noNaN: true }),
       scaleInv: fc.double({ min: 1e-12, max: 10, noNaN: true }),
       rotation: fc.double({ min: -Math.PI, max: Math.PI, noNaN: true }),
+      surfaceEpoch: fc.integer({ min: 1, max: 0xffff_ffff }),
+      panX: fc.integer({ min: -1_000_000, max: 1_000_000 }),
+      panY: fc.integer({ min: -1_000_000, max: 1_000_000 }),
       workers: fc.array(
         fc.tuple(
           u32Arbitrary,
@@ -543,6 +578,9 @@ void describe("decodeFrame and FrameAck golden contract", () => {
           centerY: spec.centerY,
           scaleInv: spec.scaleInv,
           rotation: spec.rotation,
+          surfaceEpoch: spec.surfaceEpoch,
+          panX: spec.panX,
+          panY: spec.panY,
           workers: spec.workers.flat(),
           splits: spec.splits.flat(),
           completed: spec.completed.flat(),
@@ -561,6 +599,9 @@ void describe("decodeFrame and FrameAck golden contract", () => {
         assert.equal(Object.is(decoded.viewportPose.centerY, spec.centerY), true);
         assert.equal(Object.is(decoded.viewportPose.scaleInv, spec.scaleInv), true);
         assert.equal(Object.is(decoded.viewportPose.rotation, spec.rotation), true);
+        assert.equal(decoded.surfaceEpoch, spec.surfaceEpoch);
+        assert.equal(decoded.panX, spec.panX);
+        assert.equal(decoded.panY, spec.panY);
         assert.deepEqual([...decoded.workers], spec.workers.flat());
         assert.deepEqual([...decoded.splits], spec.splits.flat());
         assert.deepEqual([...decoded.completed], spec.completed.flat());

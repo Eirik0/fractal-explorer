@@ -316,15 +316,12 @@ void describe("Oxc production server main smoke tests", () => {
         assert.equal(presetsPanel.classList.has("hidden"), false);
         assert.deepEqual(worker.postedMessages.at(-1), {
           type: WORKER_CLIENT_MESSAGE,
-          payload: {
-            seq: 2,
-            command: {
-              type: CLIENT_SET_VIEW,
-              centerX: -0.745_428,
-              centerY: 0.113_009,
-              span: 6.0e-4,
-              rotation: 0,
-            },
+          command: {
+            type: CLIENT_SET_VIEW,
+            centerX: -0.745_428,
+            centerY: 0.113_009,
+            span: 6.0e-4,
+            rotation: 0,
           },
         });
 
@@ -335,7 +332,7 @@ void describe("Oxc production server main smoke tests", () => {
         resetButton.dispatch("click");
         assert.deepEqual(worker.postedMessages.at(-1), {
           type: WORKER_CLIENT_MESSAGE,
-          payload: { seq: 3, command: { type: CLIENT_RESET_VIEW } },
+          command: { type: CLIENT_RESET_VIEW },
         });
       },
     );
