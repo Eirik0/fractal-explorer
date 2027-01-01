@@ -4,7 +4,7 @@ import { type Viewport } from "../viewport.ts";
 import {
   type PinchDelta,
   type StagePoint,
-  accumulateWheelLogScale,
+  clampWheelFrameDelta,
   computeCenterRotationDelta,
   computeMarqueeGeometry,
   computeMarqueeTransform,
@@ -27,11 +27,6 @@ type ActiveDrag =
   | { readonly kind: "marquee"; readonly pointerId: number; readonly start: StagePoint }
   | { readonly kind: "rotate"; readonly pointerId: number; readonly lastPoint: StagePoint };
 
-type PendingTransform =
-  | { readonly kind: "pan"; readonly dx: number; readonly dy: number }
-  | { readonly kind: "rotate"; readonly deltaRotation: number }
-  | { readonly kind: "wheel"; readonly anchor: StagePoint; readonly logScale: number };
-
 export function initializePointerController(
   transport: RenderTransport,
   stage: HTMLElement,
@@ -52,9 +47,13 @@ class PointerGestureController {
   readonly #abort = new AbortController();
 
   #activeDrag: ActiveDrag | undefined = undefined;
-  #pending: PendingTransform | undefined = undefined;
   #lastPointerType: string | undefined = undefined;
-  #rafId: number | undefined = undefined;
+  #panRemainderX = 0;
+  #panRemainderY = 0;
+  #wheelFrameLogScale = 0;
+  #wheelResetRafId: number | undefined = undefined;
+  #pinchChannel: MessageChannel | undefined = undefined;
+  #pinchFlushScheduled = false;
 
   constructor(transport: RenderTransport, stage: HTMLElement, viewport: Viewport) {
     this.#transport = transport;
@@ -130,13 +129,14 @@ class PointerGestureController {
   }
 
   public dispose(): void {
-    this.#cancelScheduledFlush();
+    this.#cancelWheelBudgetReset();
+    this.#closePinchChannel();
     this.#cancelMarquee();
     this.#marqueeOverlay.dispose();
     this.#touch.cancelAll();
     this.#activeDrag = undefined;
-    this.#pending = undefined;
     this.#lastPointerType = undefined;
+    this.#resetPanRemainder();
     this.#abort.abort();
   }
 
@@ -155,8 +155,8 @@ class PointerGestureController {
       return;
     }
     this.#touch.cancelAll();
+    this.#resetPanRemainder();
     const point = toStagePoint(event, this.#readStageBounds());
-    this.#flush();
     this.#stage.setPointerCapture(event.pointerId);
     if (event.shiftKey) {
       this.#activeDrag = { kind: "marquee", pointerId: event.pointerId, start: point };
@@ -177,8 +177,8 @@ class PointerGestureController {
       this.#touch.onExtraTouchDown();
       return;
     }
+    this.#resetPanRemainder();
     const point = toStagePoint(event, this.#readStageBounds());
-    this.#flush();
     this.#stage.setPointerCapture(event.pointerId);
     this.#touch.onTouchDown(event.pointerId, point, event.timeStamp);
   }
@@ -188,9 +188,9 @@ class PointerGestureController {
       const next = toStagePoint(event, this.#readStageBounds());
       const intent = this.#touch.onTouchMove(event.pointerId, next);
       if (intent?.kind === "pan") {
-        this.#accumulatePanDelta(intent.dx, intent.dy);
+        this.#emitPanDelta(intent.dx, intent.dy);
       } else if (intent?.kind === "pinch") {
-        this.#scheduleFlush();
+        this.#schedulePinchFlush();
       }
       return;
     }
@@ -201,7 +201,7 @@ class PointerGestureController {
 
   #handlePointerUp(event: PointerEvent): void {
     if (this.#touch.hasPointer(event.pointerId)) {
-      this.#flush();
+      this.#flushPendingPinch();
       const point = toStagePoint(event, this.#readStageBounds());
       const tapZoom = this.#touch.onTouchUp(event.pointerId, point, event.timeStamp);
       if (tapZoom) {
@@ -214,7 +214,7 @@ class PointerGestureController {
 
   #handlePointerCancel(event: PointerEvent): void {
     if (this.#touch.hasPointer(event.pointerId)) {
-      this.#flush();
+      this.#flushPendingPinch();
       this.#touch.onTouchCancel(event.pointerId);
       return;
     }
@@ -236,21 +236,19 @@ class PointerGestureController {
     this.#touch.cancelAll();
     const bounds = this.#readStageBounds();
     const pageHeight = bounds.height > 0 ? bounds.height : globalThis.innerHeight;
-    const factor = computeWheelZoomFactor(event.deltaY, event.deltaMode, pageHeight, event.ctrlKey);
-    if (factor === 0) {
-      return;
-    }
-    if (this.#pending !== undefined && this.#pending.kind !== "wheel") {
-      this.#flush();
-    }
-    const previousLogScale = this.#pending?.kind === "wheel" ? this.#pending.logScale : 0;
-    const logScale = accumulateWheelLogScale(previousLogScale, factor);
+    const rawLogScale = computeWheelZoomFactor(
+      event.deltaY,
+      event.deltaMode,
+      pageHeight,
+      event.ctrlKey,
+    );
+    const logScale = clampWheelFrameDelta(this.#wheelFrameLogScale, rawLogScale);
     if (logScale === 0) {
-      this.#pending = undefined;
       return;
     }
-    this.#pending = { kind: "wheel", anchor: toStagePoint(event, bounds), logScale };
-    this.#scheduleFlush();
+    this.#wheelFrameLogScale += logScale;
+    this.#scheduleWheelBudgetReset();
+    this.#emitAnchoredZoom(toStagePoint(event, bounds), logScale);
   }
 
   #handleDoubleClick(event: MouseEvent): void {
@@ -267,23 +265,10 @@ class PointerGestureController {
     }
     event.preventDefault();
     this.#touch.cancelAll();
-    this.#flush();
     this.#emitAnchoredZoom(
       toStagePoint(event, this.#readStageBounds()),
       event.altKey ? -DOUBLE_CLICK_ZOOM_FACTOR : DOUBLE_CLICK_ZOOM_FACTOR,
     );
-  }
-
-  #emitAnchoredZoom(anchor: StagePoint, logScale: number): void {
-    const scale = this.#viewport.getScale();
-    this.#transport.sendClientMessage({
-      type: CLIENT_TRANSFORM_VIEW,
-      anchored: {
-        anchorX: anchor.x * scale,
-        anchorY: anchor.y * scale,
-        logScale,
-      },
-    });
   }
 
   #updateActiveDrag(active: ActiveDrag, event: PointerEvent): void {
@@ -291,7 +276,7 @@ class PointerGestureController {
     const next = toStagePoint(event, bounds);
     if (active.kind === "pan") {
       this.#activeDrag = { kind: "pan", pointerId: active.pointerId, lastPoint: next };
-      this.#accumulatePanDelta(next.x - active.lastPoint.x, next.y - active.lastPoint.y);
+      this.#emitPanDelta(next.x - active.lastPoint.x, next.y - active.lastPoint.y);
       return;
     }
     if (active.kind === "marquee") {
@@ -308,48 +293,124 @@ class PointerGestureController {
     if (delta === 0) {
       return;
     }
-    const nextRotation =
-      (this.#pending?.kind === "rotate" ? this.#pending.deltaRotation : 0) + delta;
-    if (nextRotation === 0) {
-      this.#pending = undefined;
-      return;
-    }
-    this.#pending = { kind: "rotate", deltaRotation: nextRotation };
-    this.#scheduleFlush();
+    const scale = this.#viewport.getScale();
+    this.#transport.sendClientMessage({
+      type: CLIENT_TRANSFORM_VIEW,
+      anchored: {
+        anchorX: bounds.width * 0.5 * scale,
+        anchorY: bounds.height * 0.5 * scale,
+        deltaRotation: delta,
+      },
+    });
   }
 
-  #accumulatePanDelta(rawDx: number, rawDy: number): void {
-    if (this.#pending !== undefined && this.#pending.kind !== "pan") {
-      this.#flush();
+  #schedulePinchFlush(): void {
+    if (this.#pinchFlushScheduled) {
+      return;
     }
+    this.#pinchFlushScheduled = true;
+    const channel = this.#ensurePinchChannel();
+    channel.port2.postMessage(undefined);
+  }
+
+  #ensurePinchChannel(): MessageChannel {
+    if (this.#pinchChannel === undefined) {
+      const channel = new MessageChannel();
+      channel.port1.addEventListener(
+        "message",
+        () => {
+          this.#flushPendingPinch();
+        },
+        { signal: this.#abort.signal },
+      );
+      channel.port1.start();
+      this.#pinchChannel = channel;
+    }
+    return this.#pinchChannel;
+  }
+
+  #flushPendingPinch(): void {
+    if (!this.#pinchFlushScheduled) {
+      return;
+    }
+    this.#pinchFlushScheduled = false;
+    const delta = this.#touch.consumePinchDelta();
+    if (delta === undefined) {
+      return;
+    }
+    if (delta.logScale === 0 && delta.deltaRotation === 0) {
+      this.#emitPanDelta(delta.panDx, delta.panDy);
+      return;
+    }
+    this.#resetPanRemainder();
+    this.#emitPinchDelta(delta);
+  }
+
+  #closePinchChannel(): void {
+    this.#pinchFlushScheduled = false;
+    if (this.#pinchChannel !== undefined) {
+      this.#pinchChannel.port1.close();
+      this.#pinchChannel.port2.close();
+      this.#pinchChannel = undefined;
+    }
+  }
+
+  #emitPanDelta(rawDx: number, rawDy: number): void {
     const scale = this.#viewport.getScale();
-    const dx = rawDx * scale;
-    const dy = rawDy * scale;
+    const totalX = rawDx * scale + this.#panRemainderX;
+    const totalY = rawDy * scale + this.#panRemainderY;
+    const dx = Math.trunc(totalX);
+    const dy = Math.trunc(totalY);
+    this.#panRemainderX = totalX - dx;
+    this.#panRemainderY = totalY - dy;
     if (dx === 0 && dy === 0) {
       return;
     }
-    let nextDx = dx;
-    let nextDy = dy;
-    if (this.#pending?.kind === "pan") {
-      nextDx += this.#pending.dx;
-      nextDy += this.#pending.dy;
-    }
-    if (nextDx === 0 && nextDy === 0) {
-      this.#pending = undefined;
-      return;
-    }
-    this.#pending = { kind: "pan", dx: nextDx, dy: nextDy };
-    this.#scheduleFlush();
+    this.#transport.sendClientMessage({
+      type: CLIENT_TRANSFORM_VIEW,
+      pan: { dx, dy },
+    });
+  }
+
+  #emitAnchoredZoom(anchor: StagePoint, logScale: number): void {
+    const scale = this.#viewport.getScale();
+    this.#transport.sendClientMessage({
+      type: CLIENT_TRANSFORM_VIEW,
+      anchored: {
+        anchorX: anchor.x * scale,
+        anchorY: anchor.y * scale,
+        logScale,
+      },
+    });
+  }
+
+  #emitPinchDelta(delta: PinchDelta): void {
+    const scale = this.#viewport.getScale();
+    const panDx = delta.panDx * scale;
+    const panDy = delta.panDy * scale;
+    const hasPan = panDx !== 0 || panDy !== 0;
+    const hasZoom = delta.logScale !== 0;
+    const hasRotation = delta.deltaRotation !== 0;
+    this.#transport.sendClientMessage({
+      type: CLIENT_TRANSFORM_VIEW,
+      ...(hasPan ? { pan: { dx: panDx, dy: panDy } } : {}),
+      anchored: {
+        anchorX: delta.anchorX * scale,
+        anchorY: delta.anchorY * scale,
+        ...(hasZoom ? { logScale: delta.logScale } : {}),
+        ...(hasRotation ? { deltaRotation: delta.deltaRotation } : {}),
+      },
+    });
   }
 
   #finishActiveDrag(event: PointerEvent, mode: "commit" | "cancel"): void {
     if (this.#activeDrag?.pointerId !== event.pointerId) return;
+    this.#resetPanRemainder();
     if (this.#activeDrag.kind === "marquee") {
       if (mode === "commit") this.#commitMarquee(this.#activeDrag.start, event);
       else this.#cancelMarquee();
       return;
     }
-    this.#flush();
     this.#activeDrag = undefined;
   }
 
@@ -380,96 +441,22 @@ class PointerGestureController {
     this.#marqueeOverlay.hide();
   }
 
-  #scheduleFlush(): void {
-    if (this.#rafId !== undefined) {
+  #scheduleWheelBudgetReset(): void {
+    if (this.#wheelResetRafId !== undefined) {
       return;
     }
-    this.#rafId = globalThis.requestAnimationFrame(() => {
-      this.#rafId = undefined;
-      this.#flush();
+    this.#wheelResetRafId = globalThis.requestAnimationFrame(() => {
+      this.#wheelResetRafId = undefined;
+      this.#wheelFrameLogScale = 0;
     });
   }
 
-  #flush(): void {
-    this.#cancelScheduledFlush();
-    if (this.#touch.isPinching) {
-      const delta = this.#touch.consumePinchDelta();
-      if (delta) {
-        this.#emitPinchDelta(delta);
-      }
-      return;
+  #cancelWheelBudgetReset(): void {
+    if (this.#wheelResetRafId !== undefined) {
+      globalThis.cancelAnimationFrame(this.#wheelResetRafId);
+      this.#wheelResetRafId = undefined;
     }
-    const pending = this.#pending;
-    if (pending === undefined) {
-      return;
-    }
-    this.#pending = undefined;
-    const scale = this.#viewport.getScale();
-    switch (pending.kind) {
-      case "pan": {
-        this.#transport.sendClientMessage({
-          type: CLIENT_TRANSFORM_VIEW,
-          pan: { dx: pending.dx, dy: pending.dy },
-        });
-        break;
-      }
-      case "wheel": {
-        this.#transport.sendClientMessage({
-          type: CLIENT_TRANSFORM_VIEW,
-          anchored: {
-            anchorX: pending.anchor.x * scale,
-            anchorY: pending.anchor.y * scale,
-            logScale: pending.logScale,
-          },
-        });
-        break;
-      }
-      case "rotate": {
-        const bounds = this.#readStageBounds();
-        if (bounds.width <= 0 || bounds.height <= 0) {
-          return;
-        }
-        this.#transport.sendClientMessage({
-          type: CLIENT_TRANSFORM_VIEW,
-          anchored: {
-            anchorX: bounds.width * 0.5 * scale,
-            anchorY: bounds.height * 0.5 * scale,
-            deltaRotation: pending.deltaRotation,
-          },
-        });
-        break;
-      }
-    }
-  }
-
-  #emitPinchDelta(delta: PinchDelta): void {
-    const scale = this.#viewport.getScale();
-    const panDx = delta.panDx * scale;
-    const panDy = delta.panDy * scale;
-    const hasPan = panDx !== 0 || panDy !== 0;
-    const hasZoom = delta.logScale !== 0;
-    const hasRotation = delta.deltaRotation !== 0;
-    this.#transport.sendClientMessage({
-      type: CLIENT_TRANSFORM_VIEW,
-      ...(hasPan ? { pan: { dx: panDx, dy: panDy } } : {}),
-      ...(hasZoom || hasRotation
-        ? {
-            anchored: {
-              anchorX: delta.anchorX * scale,
-              anchorY: delta.anchorY * scale,
-              ...(hasZoom ? { logScale: delta.logScale } : {}),
-              ...(hasRotation ? { deltaRotation: delta.deltaRotation } : {}),
-            },
-          }
-        : {}),
-    });
-  }
-
-  #cancelScheduledFlush(): void {
-    if (this.#rafId !== undefined) {
-      globalThis.cancelAnimationFrame(this.#rafId);
-      this.#rafId = undefined;
-    }
+    this.#wheelFrameLogScale = 0;
   }
 
   #isWheelBlocked(): boolean {
@@ -477,6 +464,11 @@ class PointerGestureController {
       (this.#activeDrag !== undefined && this.#activeDrag.kind !== "pan")
       || this.#touch.hasActiveTouches
     );
+  }
+
+  #resetPanRemainder(): void {
+    this.#panRemainderX = 0;
+    this.#panRemainderY = 0;
   }
 
   #readStageBounds(): StageBounds {

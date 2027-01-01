@@ -210,8 +210,10 @@ function resolveNavigationTransform(
     return undefined;
   }
   if (action.kind === "pan") {
-    const panStep =
-      Math.max(1, Math.min(stage.width, stage.height) * KEYBOARD_PAN_FRACTION) * stage.scale;
+    const panStep = Math.max(
+      1,
+      Math.round(Math.min(stage.width, stage.height) * KEYBOARD_PAN_FRACTION * stage.scale),
+    );
     return {
       type: CLIENT_TRANSFORM_VIEW,
       pan: { dx: action.panX * panStep, dy: action.panY * panStep },

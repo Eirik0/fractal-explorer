@@ -334,6 +334,17 @@ interface PutImageDataCall {
 
 class FakeContext2d {
   public readonly putImageDataCalls: PutImageDataCall[] = [];
+  public readonly drawImageCalls: FakeOffscreenCanvas[] = [];
+  public imageSmoothingEnabled = true;
+  public imageSmoothingQuality = "medium";
+
+  public setTransform(): void {
+    // No-op in minimal 2D context shim.
+  }
+
+  public drawImage(source: FakeOffscreenCanvas): void {
+    this.drawImageCalls.push(source);
+  }
 
   public createImageData(width: number, height: number): FakeImageData {
     return { data: new Uint8ClampedArray(width * height * 4), width, height };

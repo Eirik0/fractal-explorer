@@ -12,6 +12,11 @@ mod task_control;
 
 pub use self::cartesian_space::{
   CartesianSpace,
+  MAX_TRANSFORM_LOG_SCALE,
+  MAX_ZOOM_STEP,
+  MAX_ZOOM_STEPS,
+  MIN_PIXEL_ULP_MULTIPLIER,
+  ROTATED_MIN_PIXEL_ULP_MULTIPLIER,
   RotatedRow,
   ViewTransform,
   ViewportPose,

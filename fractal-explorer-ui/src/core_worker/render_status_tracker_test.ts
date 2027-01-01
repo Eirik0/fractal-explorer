@@ -216,8 +216,5 @@ void describe("WorkerRenderStatusTracker", () => {
     const freshReconnectFrame = tracker.nextUpdate(true, 1);
     assert.ok(freshReconnectFrame?.progress.phase === "progress");
     assert.equal(freshReconnectFrame.progress.passProgress[4], 112);
-
-    tracker.reset();
-    assert.equal(tracker.nextUpdate(false, 0), undefined);
   });
 });

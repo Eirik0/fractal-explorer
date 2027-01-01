@@ -1,9 +1,9 @@
-import { assert } from "../core_protocol/assert.ts";
+import { hasReachedSeq } from "../core_protocol/render_transport.ts";
 import {
   type RenderProgressState,
-  type ViewportPose,
   type ViewportTelemetry,
 } from "../core_protocol/transport_api.ts";
+import { arePosesEqual } from "./compositor/viewport_pose.ts";
 import { type FrameStatusHeader } from "./frame_decoder.ts";
 import { WORKER_RENDER_STATUS, type WorkerRenderStatus } from "./worker_api.ts";
 
@@ -11,12 +11,6 @@ export class WorkerRenderStatusTracker {
   #header: FrameStatusHeader | undefined = undefined;
   #lastReported: WorkerRenderStatus | undefined = undefined;
   #awaitingMinSeq: number | undefined = undefined;
-
-  public reset(): void {
-    this.#header = undefined;
-    this.#lastReported = undefined;
-    this.#awaitingMinSeq = undefined;
-  }
 
   public clearHeader(): void {
     this.#header = undefined;
@@ -76,14 +70,6 @@ export class WorkerRenderStatusTracker {
     }
     return this.#awaitingMinSeq !== undefined;
   }
-}
-
-function hasReachedSeq(acknowledgedSeq: number, minimumSeq: number): boolean {
-  assert(minimumSeq !== 0, "hasReachedSeq requires a non-zero command sequence");
-  if (acknowledgedSeq === 0) {
-    return false;
-  }
-  return ((acknowledgedSeq - minimumSeq) | 0) >= 0;
 }
 
 function buildWorkerRenderStatus(
@@ -187,15 +173,6 @@ function viewportTelemetryEqual(
   return (
     left.width === right.width
     && left.height === right.height
-    && viewportPoseEqual(left.pose, right.pose)
-  );
-}
-
-function viewportPoseEqual(left: ViewportPose, right: ViewportPose): boolean {
-  return (
-    Object.is(left.centerX, right.centerX)
-    && Object.is(left.centerY, right.centerY)
-    && Object.is(left.scaleInv, right.scaleInv)
-    && Object.is(left.rotation, right.rotation)
+    && arePosesEqual(left.pose, right.pose)
   );
 }

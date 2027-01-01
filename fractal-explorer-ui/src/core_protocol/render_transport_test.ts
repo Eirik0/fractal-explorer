@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   DEFAULT_INDICATOR_SETTINGS,
   assertValidFadeDurationMs,
+  hasReachedSeq,
   nextClientSeq,
 } from "./render_transport.ts";
 import {
@@ -19,6 +20,16 @@ void describe("RenderTransport helpers and overlay defaults", () => {
     assert.equal(nextClientSeq(1), 2);
     assert.equal(nextClientSeq(0xffff_fffe), 0xffff_ffff);
     assert.equal(nextClientSeq(0xffff_ffff), 1);
+
+    assert.equal(hasReachedSeq(0, 1), false);
+    assert.equal(hasReachedSeq(1, 1), true);
+    assert.equal(hasReachedSeq(1, 2), false);
+    assert.equal(hasReachedSeq(2, 1), true);
+    assert.equal(hasReachedSeq(1, 0xffff_ffff), true);
+    assert.equal(hasReachedSeq(0xffff_ffff, 1), false);
+    assert.throws(() => {
+      hasReachedSeq(1, 0);
+    });
   });
 
   void it("exports off-by-default By Thread indicator defaults and validates fadeDurationMs bounds", () => {

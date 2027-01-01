@@ -34,7 +34,6 @@ void describe("TouchGestureController", () => {
     touch.onTouchDown(9, { x: 200, y: 140 }, 2030);
     assert.equal(touch.onTouchMove(8, { x: 103, y: 100 }), undefined);
     assert.equal(touch.onTouchMove(9, { x: 197, y: 140 }), undefined);
-    assert.equal(touch.isPinching, false);
     assert.equal(touch.onTouchUp(8, { x: 103, y: 100 }, 2120), undefined);
     assert.deepEqual(touch.onTouchUp(9, { x: 197, y: 140 }, 2150), {
       anchor: { x: 150, y: 120 },
@@ -74,33 +73,57 @@ void describe("TouchGestureController", () => {
   void it("transitions seamlessly across 1->2->1 touch pinch handoff without viewport teleport", () => {
     const touch = new TouchGestureController();
 
-    // Finger 1 and finger 2 land, then spread past 5 px slop -> enters pinch from start positions.
+    // Finger 1 and finger 2 land, then spread past 5 px slop -> enters pinch and consumes atomic delta.
     touch.onTouchDown(1, { x: 100, y: 100 }, 10);
     touch.onTouchDown(2, { x: 200, y: 100 }, 20);
     assert.deepEqual(touch.onTouchMove(1, { x: 50, y: 100 }), { kind: "pinch" });
     assert.deepEqual(touch.onTouchMove(2, { x: 250, y: 100 }), { kind: "pinch" });
-    assert.equal(touch.isPinching, true);
-
-    const pinchDelta = touch.consumePinchDelta();
-    assert.ok(pinchDelta);
-    assert.equal(pinchDelta.panDx, 0);
-    assert.equal(pinchDelta.panDy, 0);
-    assert.ok(Math.abs(pinchDelta.logScale - Math.LN2) < 1e-12);
-    assert.equal(pinchDelta.deltaRotation, 0);
+    const atomicPinch = touch.consumePinchDelta();
+    assert.ok(atomicPinch);
+    assert.equal(atomicPinch.panDx, 0);
+    assert.equal(atomicPinch.panDy, 0);
+    assert.ok(Math.abs(atomicPinch.logScale - Math.LN2) < 1e-12);
+    assert.equal(atomicPinch.deltaRotation, 0);
 
     // Lifting finger 2 hands off directly to pan at finger 1's live position (50, 100);
     // the next 1 px move pans strictly 1 px (never jumping from pre-pinch origin (100, 100)).
     assert.equal(touch.onTouchUp(2, { x: 250, y: 100 }, 80), undefined);
-    assert.equal(touch.isPinching, false);
     assert.deepEqual(touch.onTouchMove(1, { x: 51, y: 100 }), { kind: "pan", dx: 1, dy: 0 });
 
     // Re-adding a 2nd finger while panning enters pinch immediately and canceling finger 2 hands back to pan.
     touch.onTouchDown(3, { x: 151, y: 100 }, 100);
-    assert.equal(touch.isPinching, true);
+    assert.deepEqual(touch.onTouchMove(3, { x: 171, y: 100 }), { kind: "pinch" });
+    const resumedPinch = touch.consumePinchDelta();
+    assert.ok(resumedPinch && resumedPinch.logScale > 0);
     touch.onTouchCancel(3);
-    assert.equal(touch.isPinching, false);
     assert.deepEqual(touch.onTouchMove(1, { x: 53, y: 102 }), { kind: "pan", dx: 2, dy: 2 });
     assert.equal(touch.onTouchUp(1, { x: 53, y: 102 }, 150), undefined);
     assert.equal(touch.hasActiveTouches, false);
+  });
+
+  void it("preserves valid pinch scale and rotation across a < 1 px single-finger crossing", () => {
+    const touch = new TouchGestureController();
+    touch.onTouchDown(1, { x: 100, y: 100 }, 10);
+    touch.onTouchDown(2, { x: 200, y: 100 }, 20);
+
+    // Finger 1 moves directly onto finger 2's coordinate (distance 0 < 1 px): consumes midpoint pan
+    // while retaining prior valid separation (100 px) and angle (0 rad).
+    assert.deepEqual(touch.onTouchMove(1, { x: 200, y: 100 }), { kind: "pinch" });
+    const collapsed = touch.consumePinchDelta();
+    assert.ok(collapsed);
+    assert.equal(collapsed.panDx, 50);
+    assert.equal(collapsed.panDy, 0);
+    assert.equal(collapsed.logScale, 0);
+    assert.equal(collapsed.deltaRotation, 0);
+
+    // Finger 2 then moves to (200, 300) (200 px distance, +90 deg clockwise): recovers full 2x
+    // zoom and +pi/2 rotation relative to the retained pre-crossing baseline.
+    assert.deepEqual(touch.onTouchMove(2, { x: 200, y: 300 }), { kind: "pinch" });
+    const recovered = touch.consumePinchDelta();
+    assert.ok(recovered);
+    assert.equal(recovered.panDx, 0);
+    assert.equal(recovered.panDy, 100);
+    assert.ok(Math.abs(recovered.logScale - Math.LN2) < 1e-12);
+    assert.ok(Math.abs(recovered.deltaRotation - Math.PI / 2) < 1e-12);
   });
 });

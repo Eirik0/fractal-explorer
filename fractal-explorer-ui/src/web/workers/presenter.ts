@@ -1,12 +1,10 @@
 import { assert } from "../../core_protocol/assert.ts";
 import {
-  CLIENT_RESIZE,
   CLIENT_THREAD_SETTINGS,
   type ClientEnvelope,
+  type ClientMessage,
 } from "../../core_protocol/protocol_api.ts";
-import { isFrameSettled } from "../../core_worker/frame_decoder.ts";
-import { FramePresenter } from "../../core_worker/frame_presenter.ts";
-import { WorkerRenderStatusTracker } from "../../core_worker/render_status_tracker.ts";
+import { PresentationPipeline } from "../../core_worker/presentation_pipeline.ts";
 import {
   WORKER_CLIENT_MESSAGE,
   WORKER_INDICATOR_SETTINGS,
@@ -44,7 +42,7 @@ import {
 } from "../runtime/web_worker_api.ts";
 
 interface PresenterRuntime {
-  readonly presenter: FramePresenter;
+  readonly pipeline: PresentationPipeline;
   readonly commandRing: WasmCommandRing;
   readonly frameSlot: WasmFrameSlot;
   readonly commonExports: WasmCommonExports;
@@ -71,8 +69,8 @@ export class WebPresenterSession {
   readonly #postMessage: (message: PresenterOutgoingMessage) => void;
   readonly #scheduleRaf: (callback: (now: number) => void) => void;
   readonly #createSingleMemory: WasmMemoryFactory | undefined;
+  readonly #now: () => number;
   readonly #pendingCommands: ClientEnvelope[] = [];
-  readonly #statusTracker = new WorkerRenderStatusTracker();
 
   readonly #tickHandler = (now: number): void => {
     this.#onAnimationFrame(now);
@@ -82,7 +80,6 @@ export class WebPresenterSession {
   #allocatedComputeWorkers = 0;
   #rafScheduled = false;
   #renderActive = false;
-  #lastSubmittedSeq = 0;
   #shutdown = false;
 
   constructor(
@@ -91,10 +88,12 @@ export class WebPresenterSession {
       globalThis.requestAnimationFrame(callback);
     },
     createSingleMemory?: WasmMemoryFactory,
+    now: () => number = (): number => globalThis.performance.now(),
   ) {
     this.#postMessage = postMessage;
     this.#scheduleRaf = scheduleRaf;
     this.#createSingleMemory = createSingleMemory;
+    this.#now = now;
   }
 
   public handleMessage(message: PresenterIncomingMessage): void {
@@ -113,7 +112,7 @@ export class WebPresenterSession {
       case WORKER_OVERLAY_RESIZE: {
         assert(this.#runtime, "OVERLAY_RESIZE called before initialization");
         if (
-          this.#runtime.presenter.resizeOverlay(message.width, message.height, message.pixelRatio)
+          this.#runtime.pipeline.resizeOverlay(message.width, message.height, message.pixelRatio)
         ) {
           this.#ensureRaf();
         }
@@ -121,13 +120,13 @@ export class WebPresenterSession {
       }
       case WORKER_INDICATOR_SETTINGS: {
         assert(this.#runtime, "INDICATOR_SETTINGS called before initialization");
-        this.#runtime.presenter.setIndicators(message);
+        this.#runtime.pipeline.setIndicators(message);
         this.#ensureRaf();
         break;
       }
       case WORKER_CLIENT_MESSAGE: {
         assert(this.#runtime, "CLIENT_MESSAGE called before initialization");
-        this.#handleClientEnvelope(this.#runtime, message.payload);
+        this.#handleClientCommand(this.#runtime, message.command);
         break;
       }
     }
@@ -208,7 +207,7 @@ export class WebPresenterSession {
       : [];
     this.#allocatedComputeWorkers = computeSlabs.length;
 
-    const presenter = new FramePresenter({
+    const pipeline = new PresentationPipeline({
       fractalCanvas: message.fractalCanvas,
       overlayCanvas: message.overlayCanvas,
       pixelRatio: message.pixelRatio,
@@ -217,7 +216,7 @@ export class WebPresenterSession {
       },
     });
     this.#runtime = {
-      presenter,
+      pipeline,
       commandRing,
       frameSlot,
       commonExports,
@@ -237,21 +236,25 @@ export class WebPresenterSession {
     this.#postMessage(ready);
   }
 
-  #handleClientEnvelope(runtime: PresenterRuntime, envelope: ClientEnvelope): void {
+  #handleClientCommand(runtime: PresenterRuntime, command: ClientMessage): void {
     if (this.#shutdown) {
       return;
     }
-    if (envelope.command.type === CLIENT_RESIZE) {
-      runtime.presenter.resizeFractal(envelope.command.width, envelope.command.height);
-    } else if (envelope.command.type === CLIENT_THREAD_SETTINGS) {
-      this.#ensureComputeWorkersAllocated(runtime, envelope.command.threadCount);
+    if (command.type === CLIENT_THREAD_SETTINGS) {
+      this.#ensureComputeWorkersAllocated(runtime, command.threadCount);
     }
-    this.#lastSubmittedSeq = envelope.seq;
-    this.#pendingCommands.push(envelope);
-    this.#flushCommandQueue(runtime);
-    this.#renderActive = true;
-    this.#syncRenderStatus();
-    this.#ensureRaf();
+    const result = runtime.pipeline.submitCommand(command, this.#now());
+    if (result.envelopes.length > 0) {
+      for (const envelope of result.envelopes) {
+        this.#pendingCommands.push(envelope);
+      }
+      this.#flushCommandQueue(runtime);
+      this.#renderActive = true;
+      this.#syncRenderStatus();
+    }
+    if (result.needsRaf || result.envelopes.length > 0) {
+      this.#ensureRaf();
+    }
   }
 
   #ensureComputeWorkersAllocated(runtime: PresenterRuntime, requestedThreads: number): void {
@@ -281,15 +284,21 @@ export class WebPresenterSession {
     if (this.#shutdown || !runtime) {
       return;
     }
+    // Consume any ready shared frame before flushing paced spatial commands so arriving pass-0
+    // acknowledgments unlock the next SetView in the same rAF without a 1-frame delay.
+    this.#consumeSharedFrameSlot(runtime);
+    const coalesced = runtime.pipeline.flushTransformForRaf(now);
+    if (coalesced !== undefined) {
+      this.#pendingCommands.push(coalesced);
+      this.#renderActive = true;
+    }
     this.#flushCommandQueue(runtime);
 
-    if (runtime.isThreaded) {
-      this.#consumeSharedFrameSlot(runtime);
-    } else {
+    if (!runtime.isThreaded) {
       this.#stepCooperative(runtime);
     }
 
-    const keepAnimating = runtime.presenter.paint(now);
+    const keepAnimating = runtime.pipeline.paint(now);
     this.#syncRenderStatus();
 
     if (this.#shouldKeepPolling(runtime, keepAnimating)) {
@@ -310,26 +319,26 @@ export class WebPresenterSession {
   #stepCooperative(runtime: PresenterRuntime): void {
     const single = runtime.singleExports;
     assert(single, "Single-threaded runtime must bind cooperative exports");
-    // Consume any frame flushed earlier by ackCooperativeFrame before running more compute.
-    this.#consumeSharedFrameSlot(runtime);
     const outcome = single.stepCooperativeSlice(COOP_SLICE_BUDGET_MICROS);
     if ((outcome & COOP_STEP_PUBLISHED_BIT) !== 0) {
       this.#consumeSharedFrameSlot(runtime);
     }
     this.#renderActive =
-      (outcome & COOP_STEP_RUNNING_BIT) !== 0 || this.#pendingCommands.length > 0;
+      (outcome & COOP_STEP_RUNNING_BIT) !== 0
+      || this.#pendingCommands.length > 0
+      || runtime.pipeline.hasPendingTransform;
   }
 
   #consumeSharedFrameSlot(runtime: PresenterRuntime): void {
-    const header = runtime.frameSlot.consumeInto(runtime.presenter);
-    if (header) {
-      this.#statusTracker.recordHeader(header);
-      if (runtime.isThreaded) {
-        this.#renderActive =
-          !isFrameSettled(header, this.#lastSubmittedSeq)
-          || this.#pendingCommands.length > 0
-          || runtime.commandRing.hasPending();
-      }
+    const ingestion = runtime.pipeline.consumeStridedFrame(presenter =>
+      runtime.frameSlot.consumeInto(presenter),
+    );
+    if (ingestion.applied && runtime.isThreaded) {
+      this.#renderActive =
+        !ingestion.settled
+        || this.#pendingCommands.length > 0
+        || runtime.pipeline.hasPendingTransform
+        || runtime.commandRing.hasPending();
     }
   }
 
@@ -348,7 +357,7 @@ export class WebPresenterSession {
   }
 
   #syncRenderStatus(): void {
-    const next = this.#statusTracker.nextUpdate(this.#renderActive, this.#lastSubmittedSeq);
+    const next = this.#runtime?.pipeline.nextStatusUpdate(this.#renderActive);
     if (next) {
       this.#postMessage(next);
     }
@@ -358,6 +367,7 @@ export class WebPresenterSession {
     return (
       keepAnimating
       || this.#pendingCommands.length > 0
+      || runtime.pipeline.hasPendingTransform
       || this.#renderActive
       || (runtime.isThreaded && runtime.commandRing.hasPending())
     );

@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { MessageChannel } from "node:worker_threads";
 
 import {
   CLIENT_RESIZE,
   CLIENT_THREAD_SETTINGS,
+  CLIENT_TRANSFORM_VIEW,
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_MARIANI_SILVER,
   SERVER_INIT,
@@ -29,6 +30,7 @@ import {
 } from "../../core_worker/worker_api.ts";
 import {
   COMMAND_RING_READ_INDEX,
+  COMMAND_RING_WRITE_INDEX,
   COOP_STEP_PUBLISHED_BIT,
   COOP_STEP_RUNNING_BIT,
   FRAME_SLOT_COMPLETED_BYTE_OFFSET_WORD,
@@ -62,6 +64,8 @@ interface RecordedPut {
 
 class FakeContext2d {
   public readonly puts: RecordedPut[] = [];
+  public readonly draws: FakeCanvas[] = [];
+  public readonly transforms: (readonly [number, number, number, number, number, number])[] = [];
   public strokes = 0;
   public fills = 0;
   public globalAlpha = 1;
@@ -70,6 +74,16 @@ class FakeContext2d {
   public fillStyle = "";
   public font = "";
   public textBaseline = "";
+  public imageSmoothingEnabled = true;
+  public imageSmoothingQuality: ImageSmoothingQuality = "medium";
+
+  public setTransform(...matrix: readonly [number, number, number, number, number, number]): void {
+    this.transforms.push(matrix);
+  }
+
+  public drawImage(source: FakeCanvas): void {
+    this.draws.push(source);
+  }
 
   public createImageData(width: number, height: number): ImageData {
     return {
@@ -161,10 +175,12 @@ function writeSlotFrame(
   frameSeq: number,
   color: number,
   {
+    renderId = 1,
     acknowledgedSeq = 1,
     width = 4,
     height = 4,
   }: {
+    readonly renderId?: number;
     readonly acknowledgedSeq?: number;
     readonly width?: number;
     readonly height?: number;
@@ -178,7 +194,7 @@ function writeSlotFrame(
     && offsets.completedPtr !== undefined;
   const telemetryCount = hasTelemetry ? 1 : 0;
   u32[h] = frameSeq;
-  u32[h + 1] = 1;
+  u32[h + 1] = renderId;
   u32[h + 2] = acknowledgedSeq;
   u32[h + 3] = 5;
   u32[h + 4] = 0b111111;
@@ -219,6 +235,16 @@ function writeSlotFrame(
 }
 
 void describe("WebPresenterSession", () => {
+  const originalOffscreenCanvas = globalThis.OffscreenCanvas;
+
+  before(() => {
+    globalThis.OffscreenCanvas = FakeCanvas as unknown as typeof OffscreenCanvas;
+  });
+
+  after(() => {
+    globalThis.OffscreenCanvas = originalOffscreenCanvas;
+  });
+
   void it("boots threaded mode, blits shared-memory frames, records rAF ack, and shuts down cleanly", async () => {
     const memory = new WebAssembly.Memory({ initial: 2, maximum: 4, shared: true });
     const jsonBytes = new TextEncoder().encode(JSON.stringify(SAMPLE_SERVER_INIT));
@@ -318,11 +344,11 @@ void describe("WebPresenterSession", () => {
       // while emitting a single active-render notification.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 1, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 4 } },
+        command: { type: CLIENT_THREAD_SETTINGS, threadCount: 4 },
       });
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 2, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 6 } },
+        command: { type: CLIENT_THREAD_SETTINGS, threadCount: 6 },
       });
       assert.deepEqual(
         posted.filter(message => message.type === WEB_SPAWN_COMPUTE_WORKERS),
@@ -338,7 +364,7 @@ void describe("WebPresenterSession", () => {
       // Raising above the high-water mark clamps to maxThreads and spawns only the delta slots.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 3, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 12 } },
+        command: { type: CLIENT_THREAD_SETTINGS, threadCount: 12 },
       });
       const spawnMessages = posted.filter(message => message.type === WEB_SPAWN_COMPUTE_WORKERS);
       assert.equal(spawnMessages.length, 1);
@@ -350,7 +376,7 @@ void describe("WebPresenterSession", () => {
       // Further requests at maxThreads never double-spawn.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 4, command: { type: CLIENT_THREAD_SETTINGS, threadCount: 8 } },
+        command: { type: CLIENT_THREAD_SETTINGS, threadCount: 8 },
       });
       assert.equal(posted.filter(message => message.type === WEB_SPAWN_COMPUTE_WORKERS).length, 1);
 
@@ -372,7 +398,7 @@ void describe("WebPresenterSession", () => {
       // verifying polling stays active and restarting stays true until ackSeq 5 arrives.
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 5, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
+        command: { type: CLIENT_RESIZE, width: 4, height: 4 },
       });
       writeSlotFrame(memory, offsets, 5, 0xff00_00ff, {
         acknowledgedSeq: 0,
@@ -380,14 +406,14 @@ void describe("WebPresenterSession", () => {
         height: 2,
       });
       rafQueue.shift()?.(4);
-      assert.equal(fractalCanvas.context.puts.length, 0);
+      assert.equal(fractalCanvas.context.draws.length, 0);
       assert.equal(
         posted.filter(
           (message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS,
         ).length,
         1,
       );
-      writeSlotFrame(memory, offsets, 6, 0xff00_0001, { acknowledgedSeq: 0 });
+      writeSlotFrame(memory, offsets, 6, 0xff00_0001, { renderId: 2, acknowledgedSeq: 0 });
       rafQueue.shift()?.(8);
       assert.equal(rafQueue.length, 1);
 
@@ -405,7 +431,7 @@ void describe("WebPresenterSession", () => {
         },
         7,
         0xffaa_bbcc,
-        { acknowledgedSeq: 5 },
+        { renderId: 3, acknowledgedSeq: 5 },
       );
       rafQueue.shift()?.(16);
       assert.ok(overlayCanvas.context.strokes > 0);
@@ -439,8 +465,37 @@ void describe("WebPresenterSession", () => {
         Atomics.load(u32, (offsets.controlPtr >>> 2) + FRAME_SLOT_CONTROL_ACKED_SEQ_INDEX),
         7,
       );
-      assert.equal(fractalCanvas.context.puts.length, 2);
-      assert.equal(fractalCanvas.context.puts[1]?.pixel0, 0xffaa_bbcc);
+      assert.equal(fractalCanvas.context.draws.length, 2);
+      assert.equal(fractalCanvas.context.draws[1]?.context.puts.at(-1)?.pixel0, 0xffaa_bbcc);
+
+      // Leading-edge zoom-in dispatches immediately into the command ring (writeIndex 5 -> 6),
+      // second same-frame zoom coalesces while paced, and covered #base reprojects at 0 ms on rAF.
+      const ringWriteBefore = Atomics.load(u32, (64 >>> 2) + COMMAND_RING_WRITE_INDEX);
+      fractalCanvas.context.transforms.length = 0;
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        command: {
+          type: CLIENT_TRANSFORM_VIEW,
+          anchored: { anchorX: 1, anchorY: 1, logScale: 0.25 },
+        },
+      });
+      assert.equal(Atomics.load(u32, (64 >>> 2) + COMMAND_RING_WRITE_INDEX), ringWriteBefore + 1);
+      session.handleMessage({
+        type: WORKER_CLIENT_MESSAGE,
+        command: {
+          type: CLIENT_TRANSFORM_VIEW,
+          anchored: { anchorX: 1, anchorY: 1, logScale: 0.25 },
+        },
+      });
+      assert.equal(Atomics.load(u32, (64 >>> 2) + COMMAND_RING_WRITE_INDEX), ringWriteBefore + 1);
+      rafQueue.shift()?.(1_016);
+      assert.ok(
+        fractalCanvas.context.transforms.some(
+          matrix =>
+            Math.abs(matrix[0] - Math.exp(0.5)) < 1e-6
+            && Math.abs(matrix[3] - Math.exp(0.5)) < 1e-6,
+        ),
+      );
 
       session.handleMessage({ type: WEB_WORKER_SHUTDOWN });
       assert.equal(shutdownCalls, 1);
@@ -557,7 +612,7 @@ void describe("WebPresenterSession", () => {
 
       session.handleMessage({
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 4, height: 4 } },
+        command: { type: CLIENT_RESIZE, width: 4, height: 4 },
       });
 
       // Tick 1: slice yields while still running without publishing a frame.
@@ -574,7 +629,7 @@ void describe("WebPresenterSession", () => {
       // flushes held frame 2; syncing once after paint() avoids a spurious false -> true bounce.
       rafQueue.shift()?.(16);
       assert.deepEqual(acknowledgedFrames, [1]);
-      assert.equal(fractalCanvas.context.puts[0]?.pixel0, 0xff11_1111);
+      assert.equal(fractalCanvas.context.draws[0]?.context.puts[0]?.pixel0, 0xff11_1111);
       assert.deepEqual(
         posted
           .filter((message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS)
@@ -589,7 +644,7 @@ void describe("WebPresenterSession", () => {
       // Tick 3: consumes frame 2 flushed by ackCooperativeFrame(1), acknowledges frame 2, and goes idle.
       rafQueue.shift()?.(32);
       assert.deepEqual(acknowledgedFrames, [1, 2]);
-      assert.equal(fractalCanvas.context.puts[1]?.pixel0, 0xff22_2222);
+      assert.equal(fractalCanvas.context.draws[1]?.context.puts.at(-1)?.pixel0, 0xff22_2222);
       assert.equal(rafQueue.length, 0);
       assert.deepEqual(
         posted

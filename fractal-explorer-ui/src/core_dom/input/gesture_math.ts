@@ -6,7 +6,7 @@ const LINE_DELTA_PIXELS = 32;
 const MOUSE_WHEEL_ZOOM_SENSITIVITY = 0.001;
 const PINCH_WHEEL_ZOOM_SENSITIVITY = 0.01;
 const MAX_WHEEL_ZOOM_FACTOR = 0.5;
-const MIN_PINCH_DISTANCE_PX = 1;
+export const MIN_PINCH_DISTANCE_PX: number = 1;
 const MIN_MARQUEE_SIZE_PX = 8;
 const TAU = Math.PI * 2;
 
@@ -60,12 +60,17 @@ export function computeWheelZoomFactor(
   return clampNumber(raw, -MAX_WHEEL_ZOOM_FACTOR, MAX_WHEEL_ZOOM_FACTOR);
 }
 
-export function accumulateWheelLogScale(currentLogScale: number, deltaLogScale: number): number {
-  return clampNumber(
-    currentLogScale + deltaLogScale,
+/**
+ * Clamps an incoming wheel `deltaLogScale` against the current animation frame's accumulated
+ * `usedLogScale` so total wheel zoom per frame stays within `[-0.5, 0.5]` without buffering.
+ */
+export function clampWheelFrameDelta(usedLogScale: number, deltaLogScale: number): number {
+  const clampedTotal = clampNumber(
+    usedLogScale + deltaLogScale,
     -MAX_WHEEL_ZOOM_FACTOR,
     MAX_WHEEL_ZOOM_FACTOR,
   );
+  return clampedTotal - usedLogScale;
 }
 
 export function computePinchMetrics(first: StagePoint, second: StagePoint): PinchMetrics {

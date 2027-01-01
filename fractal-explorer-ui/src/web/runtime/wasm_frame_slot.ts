@@ -104,6 +104,11 @@ export class WasmFrameSlot {
     const applied = presenter.applyStridedFrame({
       frameSeq: header.frameSeq,
       renderId: header.renderId,
+      acknowledgedSeq: header.acknowledgedSeq,
+      passIndex: header.passIndex,
+      completedPasses: header.completedPasses,
+      enabledPasses: header.enabledPasses,
+      viewportPose: header.viewportPose,
       surfaceEpoch: header.surfaceEpoch,
       panX: header.panX,
       panY: header.panY,

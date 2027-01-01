@@ -11,7 +11,7 @@ import {
 import { createWorkerRenderTransport } from "./worker_render_transport.ts";
 
 void describe("createWorkerRenderTransport", () => {
-  void it("stamps monotonic sequence numbers and wraps all RenderTransport calls into typed WorkerMessage envelopes", () => {
+  void it("wraps all RenderTransport calls into typed WorkerMessage envelopes for worker-side sequencing", () => {
     const sent: unknown[] = [];
     const transport = createWorkerRenderTransport({
       postMessage(message: unknown): void {
@@ -38,16 +38,13 @@ void describe("createWorkerRenderTransport", () => {
     assert.deepEqual(sent, [
       {
         type: WORKER_CLIENT_MESSAGE,
-        payload: { seq: 1, command: { type: CLIENT_RESET_VIEW } },
+        command: { type: CLIENT_RESET_VIEW },
       },
       {
         type: WORKER_CLIENT_MESSAGE,
-        payload: {
-          seq: 2,
-          command: {
-            type: CLIENT_TRANSFORM_VIEW,
-            pan: { dx: 2, dy: -3 },
-          },
+        command: {
+          type: CLIENT_TRANSFORM_VIEW,
+          pan: { dx: 2, dy: -3 },
         },
       },
       {

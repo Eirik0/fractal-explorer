@@ -1,5 +1,6 @@
 import { assert } from "../../core_protocol/assert.ts";
 import {
+  MIN_PINCH_DISTANCE_PX,
   type PinchDelta,
   type PinchMetrics,
   type StagePoint,
@@ -52,10 +53,6 @@ export class TouchGestureController {
 
   public get hasActiveTouches(): boolean {
     return this.#touches.size > 0;
-  }
-
-  public get isPinching(): boolean {
-    return this.#phase.kind === "pinch";
   }
 
   public hasPointer(pointerId: number): boolean {
@@ -128,6 +125,26 @@ export class TouchGestureController {
     }
   }
 
+  public consumePinchDelta(): PinchDelta | undefined {
+    if (this.#phase.kind !== "pinch") {
+      return undefined;
+    }
+    const anchor = this.#phase.anchor;
+    const current = this.#readCurrentPinchMetrics();
+    // Preserve prior valid separation/angle when one finger crosses over the other mid-gesture
+    // so pinch zoom and rotation stay continuous across < MIN_PINCH_DISTANCE_PX collapse frames.
+    this.#phase.anchor =
+      current.distance < MIN_PINCH_DISTANCE_PX && anchor.distance >= MIN_PINCH_DISTANCE_PX
+        ? {
+            midX: current.midX,
+            midY: current.midY,
+            distance: anchor.distance,
+            angle: anchor.angle,
+          }
+        : current;
+    return computePinchDelta(anchor, current);
+  }
+
   public onTouchUp(pointerId: number, point: StagePoint, nowMs: number): TouchTapZoom | undefined {
     const touch = this.#touches.get(pointerId);
     if (!touch) {
@@ -171,16 +188,6 @@ export class TouchGestureController {
     }
   }
 
-  public consumePinchDelta(): PinchDelta | undefined {
-    if (this.#phase.kind !== "pinch") {
-      return undefined;
-    }
-    const anchor = this.#phase.anchor;
-    const current = this.#readCurrentPinchMetrics();
-    this.#phase.anchor = current;
-    return computePinchDelta(anchor, current);
-  }
-
   public cancelAll(): void {
     this.#touches.clear();
     this.#phase = { kind: "idle" };
@@ -193,7 +200,10 @@ export class TouchGestureController {
     }
     this.#lastSingleTap = undefined;
     if (this.#touches.size === 2) {
-      this.#phase = { kind: "pinch", anchor: this.#readStartPinchMetrics() };
+      this.#phase = {
+        kind: "pinch",
+        anchor: this.#readStartPinchMetrics(),
+      };
       return { kind: "pinch" };
     }
     this.#phase = { kind: "pan" };

@@ -112,6 +112,19 @@ void describe("WasmFrameSlot", () => {
     assert.ok(frame);
     assert.equal(frame.frameSeq, 9);
     assert.equal(frame.renderId, 3);
+    assert.equal(frame.acknowledgedSeq, 4);
+    assert.equal(frame.passIndex, 5);
+    assert.equal(frame.completedPasses, 0b11111);
+    assert.equal(frame.enabledPasses, 0b111111);
+    assert.deepEqual(frame.viewportPose, {
+      centerX: -0.5,
+      centerY: 0.25,
+      scaleInv: 0.0125,
+      rotation: 0.5,
+    });
+    assert.equal(frame.surfaceEpoch, 2);
+    assert.equal(frame.panX, -16);
+    assert.equal(frame.panY, 8);
     assert.equal(frame.width, 4);
     assert.equal(frame.height, 4);
     assert.equal(frame.tileCount, 1);

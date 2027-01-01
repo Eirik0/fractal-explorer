@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 
 import {
+  CLIENT_RESET_VIEW,
   CLIENT_RESIZE,
+  CLIENT_TRANSFORM_VIEW,
   FRACTAL_MANDELBROT,
   RENDER_STRATEGY_SCANLINE,
   SERVER_INIT,
@@ -11,6 +13,8 @@ import {
 } from "../../core_protocol/protocol_api.ts";
 import {
   FRAME_HEADER_WORDS,
+  FRAME_PAN_X_WORD,
+  FRAME_PAN_Y_WORD,
   FRAME_PASS_PROGRESS_OFFSET_WORDS,
   FRAME_POSE_OFFSET_WORDS,
   FRAME_SURFACE_EPOCH_WORD,
@@ -33,6 +37,16 @@ import {
 } from "./client_api.ts";
 
 class FakeContext2d {
+  public readonly transforms: (readonly [number, number, number, number, number, number])[] = [];
+  public imageSmoothingEnabled = true;
+  public imageSmoothingQuality: ImageSmoothingQuality = "medium";
+
+  public setTransform(...matrix: readonly [number, number, number, number, number, number]): void {
+    this.transforms.push(matrix);
+  }
+
+  public drawImage(): void {}
+
   public createImageData(width: number, height: number): ImageData {
     return {
       data: new Uint8ClampedArray(width * height * 4),
@@ -164,6 +178,8 @@ function createHarness() {
   const rafQueue: ((now: number) => void)[] = [];
   let nextTimerId = 1;
 
+  let currentNow = 0;
+
   const session = new FractalClientSession({
     postMessage: message => {
       posted.push(message);
@@ -189,19 +205,41 @@ function createHarness() {
       }
     },
     buildSocketUrl: () => "ws://127.0.0.1:3000/ws/stream_fractal",
+    now: () => currentNow,
   });
 
+  const fractalCanvas = new FakeCanvas(8, 8);
   session.handleMessage({
     type: WORKER_INIT,
-    fractalCanvas: new FakeCanvas(8, 8) as unknown as OffscreenCanvas,
+    fractalCanvas: fractalCanvas as unknown as OffscreenCanvas,
     overlayCanvas: new FakeCanvas(8, 8) as unknown as OffscreenCanvas,
     pixelRatio: 1,
   });
 
-  return { session, posted, sockets, timers, rafQueue };
+  return {
+    session,
+    fractalCanvas,
+    posted,
+    sockets,
+    timers,
+    rafQueue,
+    setNow: (value: number): void => {
+      currentNow = value;
+    },
+  };
 }
 
 void describe("FractalClientSession reconnect and preemption", () => {
+  const originalOffscreenCanvas = globalThis.OffscreenCanvas;
+
+  before(() => {
+    globalThis.OffscreenCanvas = FakeCanvas as unknown as typeof OffscreenCanvas;
+  });
+
+  after(() => {
+    globalThis.OffscreenCanvas = originalOffscreenCanvas;
+  });
+
   void it("stops auto-retry on close code 4000, reclaims on focus or hidden-to-visible, and replays cached CLIENT_RESIZE", () => {
     const { session, posted, sockets, timers } = createHarness();
     assert.equal(sockets.length, 1);
@@ -210,11 +248,10 @@ void describe("FractalClientSession reconnect and preemption", () => {
     first.emitText(JSON.stringify(SAMPLE_INIT));
     assert.deepEqual(posted, [SAMPLE_INIT]);
 
-    const resizeEnvelope = {
-      seq: 1,
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
       command: { type: CLIENT_RESIZE, width: 8, height: 8 },
-    } as const;
-    session.handleMessage({ type: WORKER_CLIENT_MESSAGE, payload: resizeEnvelope });
+    });
     assert.equal(first.sent.length, 1);
 
     // Preemption (4000) while still visible must NOT schedule a retry timer (prevents dual-monitor loops).
@@ -308,7 +345,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     first.emitText(JSON.stringify(SAMPLE_INIT));
     session.handleMessage({
       type: WORKER_CLIENT_MESSAGE,
-      payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
+      command: { type: CLIENT_RESIZE, width: 1, height: 1 },
     });
 
     // Deliver binary frame seq=1 on socket 1 without firing rAF yet.
@@ -346,7 +383,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
 
     session.handleMessage({
       type: WORKER_CLIENT_MESSAGE,
-      payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
+      command: { type: CLIENT_RESIZE, width: 1, height: 1 },
     });
     const statusMessages = (): readonly WorkerRenderStatus[] =>
       posted.filter(
@@ -394,7 +431,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     // overwrite the cached status dimensions.
     session.handleMessage({
       type: WORKER_CLIENT_MESSAGE,
-      payload: { seq: 2, command: { type: CLIENT_RESIZE, width: 2, height: 2 } },
+      command: { type: CLIENT_RESIZE, width: 2, height: 2 },
     });
     assert.equal(statusMessages().length, 2);
 
@@ -433,7 +470,7 @@ void describe("FractalClientSession reconnect and preemption", () => {
     // the stale settled seq=2 header.
     session.handleMessage({
       type: WORKER_CLIENT_MESSAGE,
-      payload: { seq: 3, command: { type: CLIENT_RESIZE, width: 3, height: 3 } },
+      command: { type: CLIENT_RESIZE, width: 3, height: 3 },
     });
     const restartingStatus = statusMessages().at(-1);
     assert.ok(restartingStatus?.progress.phase === "restarting");
@@ -452,20 +489,20 @@ void describe("FractalClientSession reconnect and preemption", () => {
   });
 
   void it("keeps render active when a stale-size settled frame arrives after offline resize and reconnect", () => {
-    const { session, posted, sockets } = createHarness();
+    const { session, posted, sockets, rafQueue } = createHarness();
     const first = sockets[0];
     assert.ok(first);
     first.emitText(JSON.stringify(SAMPLE_INIT));
     session.handleMessage({
       type: WORKER_CLIENT_MESSAGE,
-      payload: { seq: 1, command: { type: CLIENT_RESIZE, width: 1, height: 1 } },
+      command: { type: CLIENT_RESIZE, width: 1, height: 1 },
     });
 
     // Drop the socket, resize offline to 2x2, and reconnect (which replays CLIENT_RESIZE 2x2 seq=0).
     first.emitClose(WEBSOCKET_CLOSE_SUPERSEDED);
     session.handleMessage({
       type: WORKER_CLIENT_MESSAGE,
-      payload: { seq: 2, command: { type: CLIENT_RESIZE, width: 2, height: 2 } },
+      command: { type: CLIENT_RESIZE, width: 2, height: 2 },
     });
     session.handleMessage({ type: SERVER_WORKER_RECONNECT, force: true });
     const second = sockets[1];
@@ -478,17 +515,17 @@ void describe("FractalClientSession reconnect and preemption", () => {
 
     // A stale settled 1x1 frame with ackSeq=0 arriving before the replayed 2x2 resize finishes
     // must be discarded by FramePresenter without flipping renderActive to false/Idle.
-    const staleReconnectFrame = new Uint32Array(FRAME_HEADER_WORDS + 5);
-    staleReconnectFrame.set([1, 1, 0, 5, 48, 48, 1, 1, 0, 0, 0, 1], 0);
-    new DataView(staleReconnectFrame.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(
-      16,
-      1,
-      true,
+    second.emitBinary(
+      makeSingleTileFrame({
+        frameSeq: 1,
+        renderId: 1,
+        ackSeq: 0,
+        surfaceEpoch: 1,
+        completed: 64,
+        size: 1,
+      }),
     );
-    staleReconnectFrame.set([0, (255 << 8) | 255, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
-    staleReconnectFrame[FRAME_SURFACE_EPOCH_WORD] = 1;
-    staleReconnectFrame.set([0, 0, 1, 1, 0xff11_2233], FRAME_HEADER_WORDS);
-    second.emitBinary(staleReconnectFrame.buffer);
+    tickRaf(rafQueue, 16);
 
     const statusMessages = posted.filter(
       (message): message is WorkerRenderStatus => message.type === WORKER_RENDER_STATUS,
@@ -498,4 +535,251 @@ void describe("FractalClientSession reconnect and preemption", () => {
     assert.ok(lastReconnectStatus?.progress.phase === "empty");
     assert.equal(lastReconnectStatus.progress.active, true);
   });
+
+  void it("dispatches leading-edge pan immediately from idle, coalesces bursts while paced, and immediately ACKs dead-epoch frames", () => {
+    const { session, fractalCanvas, sockets, rafQueue, setNow } = createHarness();
+    const socket = sockets[0];
+    assert.ok(socket);
+    socket.emitText(JSON.stringify(SAMPLE_INIT));
+
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: { type: CLIENT_RESIZE, width: 8, height: 8 },
+    });
+
+    // Deliver settled 8x8 frame with known pose (center=(0,0), scaleInv=1, rot=0) for seq=1.
+    socket.emitBinary(
+      makeSingleTileFrame({ frameSeq: 1, renderId: 1, ackSeq: 1, surfaceEpoch: 1, completed: 64 }),
+    );
+    tickRaf(rafQueue, 16);
+
+    const sentBeforeDrag = socket.sent.length;
+    fractalCanvas.context.transforms.length = 0;
+
+    // Leading-edge pan from idle dispatches immediately at t=20; follow-up pan at t=22 coalesces.
+    setNow(20);
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 3, dy: 1 } },
+    });
+    assert.equal(socket.sent.length, sentBeforeDrag + 1);
+    assert.deepEqual(JSON.parse(socket.sent.at(-1) as string), {
+      seq: 2,
+      command: { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 3, dy: 1 } },
+    });
+
+    setNow(22);
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 2, dy: -4 } },
+    });
+    assert.equal(socket.sent.length, sentBeforeDrag + 1);
+    assert.equal(rafQueue.length, 1);
+
+    // Next rAF paints live shifted #base at (5, -3) over dark matte while keeping seq=2 paced.
+    tickRaf(rafQueue, 32);
+    assert.equal(socket.sent.length, sentBeforeDrag + 1);
+    assert.equal(
+      fractalCanvas.context.transforms.some(
+        matrix => matrix[0] === 1 && matrix[3] === 1 && matrix[4] === 5 && matrix[5] === -3,
+      ),
+      true,
+    );
+
+    // Reaching 20 + 60 = 80 ms triggers the escape cap and flushes delta (2, -4) as seq=3.
+    tickRaf(rafQueue, 80);
+    assert.equal(socket.sent.length, sentBeforeDrag + 2);
+    assert.deepEqual(JSON.parse(socket.sent.at(-1) as string), {
+      seq: 3,
+      command: { type: CLIENT_TRANSFORM_VIEW, pan: { dx: 2, dy: -4 } },
+    });
+
+    // Arriving pan-shifted frame (same surfaceEpoch=1, panX=5, panY=-3) shifts #base in lockstep
+    // and composites at identity (0, 0).
+    const pass0 = new Uint32Array(FRAME_HEADER_WORDS + 4 + 1);
+    pass0.set([2, 2, 3, 1, 1, 65, 8, 8, 0, 0, 0, 1], 0);
+    const pass0Pose = new DataView(pass0.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32);
+    pass0Pose.setFloat64(0, -5, true);
+    pass0Pose.setFloat64(8, -3, true);
+    pass0Pose.setFloat64(16, 1, true);
+    pass0.set([255, 0, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+    pass0[FRAME_SURFACE_EPOCH_WORD] = 1;
+    pass0[FRAME_PAN_X_WORD] = 5;
+    pass0[FRAME_PAN_Y_WORD] = -3 >>> 0;
+    pass0.set([0, 0, (8 | (6 << 29)) >>> 0, 8], FRAME_HEADER_WORDS);
+    pass0[FRAME_HEADER_WORDS + 4] = 0xff22_3344;
+    fractalCanvas.context.transforms.length = 0;
+    socket.emitBinary(pass0.buffer);
+    tickRaf(rafQueue, 96);
+    assert.ok(
+      fractalCanvas.context.transforms.some(
+        matrix => matrix[0] === 1 && matrix[3] === 1 && matrix[4] === 0 && matrix[5] === 0,
+      ),
+    );
+
+    // Trigger a new-epoch zoom (seq=4); a stale frame with ackSeq=3 < 4 is held unapplied with an
+    // immediate FrameAck, and once the server confirms a new surfaceEpoch=2 frame the held frame
+    // drops cleanly without blitting.
+    setNow(100);
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: {
+        type: CLIENT_TRANSFORM_VIEW,
+        anchored: { anchorX: 4, anchorY: 4, logScale: -0.5 },
+      },
+    });
+    const sentAfterZoom = socket.sent.length;
+    const staleFrame = new Uint32Array(pass0);
+    staleFrame[0] = 9;
+    staleFrame[2] = 3;
+    socket.emitBinary(staleFrame.buffer);
+    assert.equal(socket.sent.length, sentAfterZoom + 1);
+    const ackBytes = socket.sent.at(-1);
+    assert.ok(ackBytes instanceof ArrayBuffer);
+    assert.equal(new Uint32Array(ackBytes)[0], 9);
+
+    const freshEpochFrame = new Uint32Array(pass0);
+    freshEpochFrame[0] = 10;
+    freshEpochFrame[1] = 3;
+    freshEpochFrame[2] = 4;
+    freshEpochFrame[FRAME_SURFACE_EPOCH_WORD] = 2;
+    freshEpochFrame[FRAME_PAN_X_WORD] = 0;
+    freshEpochFrame[FRAME_PAN_Y_WORD] = 0;
+    socket.emitBinary(freshEpochFrame.buffer);
+    tickRaf(rafQueue, 116);
+
+    // Conversely, if an idempotent barrier (e.g. CLIENT_RESET_VIEW seq=5) results in server
+    // AcknowledgeNoOp on the SAME surfaceEpoch=2, held pre-epoch dirty-tile frames must flush
+    // ahead of the no-op ACK frame so drained dirty tiles are never lost!
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: { type: CLIENT_RESET_VIEW },
+    });
+    const sentBeforeNoOp = socket.sent.length;
+    socket.emitBinary(
+      makeSingleTileFrame({ frameSeq: 11, renderId: 3, ackSeq: 4, surfaceEpoch: 2, completed: 64 }),
+    );
+    // Immediately ACKed to keep FrameAckGate unblocked while held unapplied.
+    assert.equal(socket.sent.length, sentBeforeNoOp + 1);
+    assert.equal(new Uint32Array(socket.sent.at(-1) as ArrayBuffer)[0], 11);
+
+    // Server returns AcknowledgeNoOp frame (ackSeq=5, same surfaceEpoch=2, 0 tiles): held frame 11
+    // flushes into FramePresenter and paints its dirty tile!
+    fractalCanvas.context.transforms.length = 0;
+    socket.emitBinary(
+      makeSingleTileFrame({
+        frameSeq: 12,
+        renderId: 3,
+        ackSeq: 5,
+        surfaceEpoch: 2,
+        completed: 64,
+        withTile: false,
+      }),
+    );
+    tickRaf(rafQueue, 132);
+    assert.ok(fractalCanvas.context.transforms.length >= 1);
+  });
+
+  void it("bounds pre-epoch fast-ACKs to 2, preserves partial-1x AcknowledgeNoOp tiles, and avoids starving continuous zoom pass 0", () => {
+    const { session, sockets, rafQueue, fractalCanvas, setNow } = createHarness();
+    const socket = sockets[0];
+    assert.ok(socket);
+    socket.emitText(JSON.stringify(SAMPLE_INIT));
+
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: { type: CLIENT_RESIZE, width: 8, height: 8 },
+    });
+    socket.emitBinary(
+      makeSingleTileFrame({ frameSeq: 1, renderId: 1, ackSeq: 1, surfaceEpoch: 2, completed: 64 }),
+    );
+    tickRaf(rafQueue, 16);
+
+    // Explicit Reset #1 (seq=2) and Reset #2 (seq=3 -> server AcknowledgeNoOp on epoch 3):
+    // e2_f1 (fast-ACK #1) is dropped on epoch switch to e3_f1 (fast-ACK #2, completedPasses=0);
+    // e3_f2 exhausts the 2-frame fast-ACK cap so it flushes e3_f1 in FIFO order and waits for rAF!
+    session.handleMessage({ type: WORKER_CLIENT_MESSAGE, command: { type: CLIENT_RESET_VIEW } });
+    socket.emitBinary(
+      makeSingleTileFrame({ frameSeq: 2, renderId: 1, ackSeq: 1, surfaceEpoch: 2, completed: 0 }),
+    );
+    session.handleMessage({ type: WORKER_CLIENT_MESSAGE, command: { type: CLIENT_RESET_VIEW } });
+    socket.emitBinary(
+      makeSingleTileFrame({ frameSeq: 3, renderId: 2, ackSeq: 2, surfaceEpoch: 3, completed: 0 }),
+    );
+    const sentBeforeThird = socket.sent.length;
+    socket.emitBinary(
+      makeSingleTileFrame({ frameSeq: 4, renderId: 2, ackSeq: 2, surfaceEpoch: 3, completed: 64 }),
+    );
+    assert.equal(socket.sent.length, sentBeforeThird);
+    assert.equal(rafQueue.length, 1);
+    tickRaf(rafQueue, 32);
+    assert.equal(socket.sent.length, sentBeforeThird + 1);
+    assert.equal(new Uint32Array(socket.sent.at(-1) as ArrayBuffer)[0], 4);
+    socket.emitBinary(
+      makeSingleTileFrame({ frameSeq: 5, renderId: 2, ackSeq: 3, surfaceEpoch: 3, completed: 64 }),
+    );
+    tickRaf(rafQueue, 48);
+
+    // Continuous zoom burst with > 60 ms pacing escape (seq=4, then seq=5 via rAF) uses
+    // arm-if-idle so seq=4's pass-0 frame displays live without being swallowed by seq=5.
+    setNow(100);
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: { type: CLIENT_TRANSFORM_VIEW, anchored: { anchorX: 4, anchorY: 4, logScale: 0.5 } },
+    });
+    setNow(170);
+    session.handleMessage({
+      type: WORKER_CLIENT_MESSAGE,
+      command: { type: CLIENT_TRANSFORM_VIEW, anchored: { anchorX: 4, anchorY: 4, logScale: 0.5 } },
+    });
+    tickRaf(rafQueue, 170);
+    const sentBeforePass0 = socket.sent.length;
+    fractalCanvas.context.transforms.length = 0;
+    socket.emitBinary(
+      makeSingleTileFrame({
+        frameSeq: 6,
+        renderId: 3,
+        ackSeq: 4,
+        surfaceEpoch: 4,
+        completed: 64,
+        scaleInv: Math.exp(-0.5),
+      }),
+    );
+    // Displayed live via normal rAF path (not fast-ACKed on receipt)!
+    assert.equal(socket.sent.length, sentBeforePass0);
+    tickRaf(rafQueue, 186);
+    assert.ok(fractalCanvas.context.transforms.length >= 1);
+    assert.equal(socket.sent.length, sentBeforePass0 + 1);
+    assert.equal(new Uint32Array(socket.sent.at(-1) as ArrayBuffer)[0], 6);
+  });
 });
+
+function makeSingleTileFrame(options: {
+  readonly frameSeq: number;
+  readonly renderId: number;
+  readonly ackSeq: number;
+  readonly surfaceEpoch: number;
+  readonly completed: number;
+  readonly scaleInv?: number;
+  readonly size?: number;
+  readonly withTile?: boolean;
+}): ArrayBuffer {
+  const { frameSeq, renderId, ackSeq, surfaceEpoch, completed } = options;
+  const size = options.size ?? 8;
+  const withTile = options.withTile ?? true;
+  const words = new Uint32Array(FRAME_HEADER_WORDS + (withTile ? 5 : 0));
+  words.set([frameSeq, renderId, ackSeq, 6, completed, 64, size, size, 0, 0, 0, Number(withTile)]);
+  new DataView(words.buffer, FRAME_POSE_OFFSET_WORDS * 4, 32).setFloat64(
+    16,
+    options.scaleInv ?? 1,
+    true,
+  );
+  if (completed !== 0) {
+    words.set([0, 255 << 16, 0, 0], FRAME_PASS_PROGRESS_OFFSET_WORDS);
+  }
+  words[FRAME_SURFACE_EPOCH_WORD] = surfaceEpoch;
+  if (withTile) {
+    words.set([0, 0, 1, 1, 0xffaa_bbcc], FRAME_HEADER_WORDS);
+  }
+  return words.buffer;
+}
