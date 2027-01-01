@@ -9,6 +9,11 @@ const COLOR_BUCKET_SHIFT = 4;
 const MIN_DISTINCT_BUCKETS = 6;
 const PIXEL_DIFF_CHANNEL_THRESHOLD = 10;
 const NON_BLACK_CHANNEL_THRESHOLD = 4;
+const SHIFT_HUD_TOP_CLEARANCE_PX = 96;
+const SHIFT_HUD_BOTTOM_CLEARANCE_PX = 112;
+const SHIFT_EDGE_INSET_PX = 16;
+const SHIFT_EXACT_CHANNEL_TOLERANCE = 3;
+const SHIFT_DIFF_CHANNEL_THRESHOLD = 12;
 
 export interface CompositorSample {
   readonly width: number;
@@ -17,6 +22,19 @@ export interface CompositorSample {
   readonly nonBlackCount: number;
   readonly distinctColorBuckets: number;
   readonly rgbSamples: readonly number[];
+}
+
+export interface ShiftedReprojectionAnalysis {
+  readonly comparedPixels: number;
+  readonly shiftedMatchRatio: number;
+  readonly stationaryChangedRatio: number;
+  readonly overlapMagentaPixels: number;
+}
+
+export interface StageCoverageAnalysis {
+  readonly sampledPixels: number;
+  readonly magentaPixels: number;
+  readonly nonBlackPixels: number;
 }
 
 interface RawDecodedGrid {
@@ -79,6 +97,250 @@ export function computeChangedSampleRatio(
     }
   }
   return changed / before.sampleCount;
+}
+
+export async function captureStagePng(page: Page): Promise<Buffer> {
+  const stageBox = await page.locator("#viewport-stage").boundingBox();
+  assert.ok(
+    stageBox && stageBox.width >= 100 && stageBox.height >= 100,
+    "Expected #viewport-stage to have a valid layout bounding box",
+  );
+  return page.screenshot({
+    clip: {
+      x: Math.floor(stageBox.x),
+      y: Math.floor(stageBox.y),
+      width: Math.floor(stageBox.width),
+      height: Math.floor(stageBox.height),
+    },
+    type: "png",
+  });
+}
+
+interface StridedRgbSurface {
+  readonly width: number;
+  readonly height: number;
+  readonly stride: number;
+  readonly rgb: Uint8Array;
+}
+
+const SHIFT_SAMPLE_STRIDE = 2;
+
+export interface ShiftedStageCompareOptions {
+  readonly shiftX: number;
+  readonly shiftY: number;
+  readonly leftMarginClearancePx?: number;
+}
+
+/**
+ * Compares two full-stage PNG screenshots across the HUD-free interior band to verify exact
+ * shifted reprojection alignment (`after(x + shiftX, y + shiftY) ~= before(x, y)`) and zero
+ * magenta alpha-bleed in the overlapping region.
+ */
+export async function analyzeShiftedStageScreenshots(
+  page: Page,
+  beforePng: Buffer,
+  afterPng: Buffer,
+  options: ShiftedStageCompareOptions,
+): Promise<ShiftedReprojectionAnalysis> {
+  const { shiftX, shiftY, leftMarginClearancePx = SHIFT_EDGE_INSET_PX } = options;
+  const [before, after] = await Promise.all([
+    decodePngStridedRgb(page, beforePng, SHIFT_SAMPLE_STRIDE),
+    decodePngStridedRgb(page, afterPng, SHIFT_SAMPLE_STRIDE),
+  ]);
+  return compareOverlapRegion(before, after, shiftX, shiftY, leftMarginClearancePx);
+}
+
+/**
+ * Inspects the full HUD-free interior band (including dragged borders, excluding HUD panels) to
+ * verify zero unpainted magenta canvas-backdrop holes and non-blank fractal coverage.
+ */
+export async function analyzeStageCoverage(
+  page: Page,
+  stagePng: Buffer,
+  leftMarginClearancePx: number = SHIFT_EDGE_INSET_PX,
+): Promise<StageCoverageAnalysis> {
+  const surface = await decodePngStridedRgb(page, stagePng, SHIFT_SAMPLE_STRIDE);
+  const stride = surface.stride;
+  const fullWidth = surface.width * stride;
+  const fullHeight = surface.height * stride;
+  const minY = SHIFT_HUD_TOP_CLEARANCE_PX;
+  const maxY = fullHeight - SHIFT_HUD_BOTTOM_CLEARANCE_PX;
+  const minX = leftMarginClearancePx;
+  const maxX = fullWidth - SHIFT_EDGE_INSET_PX;
+
+  let sampledPixels = 0;
+  let magentaPixels = 0;
+  let nonBlackPixels = 0;
+  for (let y = alignDown(minY, stride); y < maxY; y += stride) {
+    const sampleY = y / stride;
+    for (let x = alignDown(minX, stride); x < maxX; x += stride) {
+      const sampleX = x / stride;
+      const offset = (sampleY * surface.width + sampleX) * 3;
+      sampledPixels += 1;
+      if (isMagentaRgb(surface.rgb, offset)) {
+        magentaPixels += 1;
+      }
+      if (!isBlackRgb(surface.rgb, offset)) {
+        nonBlackPixels += 1;
+      }
+    }
+  }
+  return { sampledPixels, magentaPixels, nonBlackPixels };
+}
+
+function compareOverlapRegion(
+  before: StridedRgbSurface,
+  after: StridedRgbSurface,
+  shiftX: number,
+  shiftY: number,
+  leftMarginClearancePx: number,
+): {
+  readonly comparedPixels: number;
+  readonly shiftedMatchRatio: number;
+  readonly stationaryChangedRatio: number;
+  readonly overlapMagentaPixels: number;
+} {
+  const stride = before.stride;
+  const fullWidth = Math.min(before.width, after.width) * stride;
+  const fullHeight = Math.min(before.height, after.height) * stride;
+  const minY = SHIFT_HUD_TOP_CLEARANCE_PX + Math.max(0, shiftY);
+  const maxY = fullHeight - SHIFT_HUD_BOTTOM_CLEARANCE_PX + Math.min(0, shiftY);
+  const minX = leftMarginClearancePx + Math.max(0, shiftX);
+  const maxX = fullWidth - SHIFT_EDGE_INSET_PX + Math.min(0, shiftX);
+
+  let comparedPixels = 0;
+  let shiftedMatches = 0;
+  let stationaryChanged = 0;
+  let overlapMagentaPixels = 0;
+
+  for (let y = alignDown(minY, stride); y < maxY; y += stride) {
+    const sampleY = y / stride;
+    const sourceSampleY = Math.round((y - shiftY) / stride);
+    for (let x = alignDown(minX, stride); x < maxX; x += stride) {
+      const sampleX = x / stride;
+      const sourceSampleX = Math.round((x - shiftX) / stride);
+      const afterOffset = (sampleY * after.width + sampleX) * 3;
+      const sourceOffset = (sourceSampleY * before.width + sourceSampleX) * 3;
+      const stationaryOffset = (sampleY * before.width + sampleX) * 3;
+      comparedPixels += 1;
+      if (isMagentaRgb(after.rgb, afterOffset)) {
+        overlapMagentaPixels += 1;
+      }
+      if (
+        maxRgbDelta(before.rgb, sourceOffset, after.rgb, afterOffset)
+        <= SHIFT_EXACT_CHANNEL_TOLERANCE
+      ) {
+        shiftedMatches += 1;
+      }
+      if (
+        maxRgbDelta(before.rgb, stationaryOffset, after.rgb, afterOffset)
+        >= SHIFT_DIFF_CHANNEL_THRESHOLD
+      ) {
+        stationaryChanged += 1;
+      }
+    }
+  }
+
+  return {
+    comparedPixels,
+    shiftedMatchRatio: comparedPixels > 0 ? shiftedMatches / comparedPixels : 0,
+    stationaryChangedRatio: comparedPixels > 0 ? stationaryChanged / comparedPixels : 0,
+    overlapMagentaPixels,
+  };
+}
+
+function alignDown(value: number, stride: number): number {
+  return Math.ceil(value / stride) * stride;
+}
+
+function isMagentaRgb(rgb: Uint8Array, offset: number): boolean {
+  return (rgb[offset] ?? 0) >= 220 && (rgb[offset + 1] ?? 0) <= 35 && (rgb[offset + 2] ?? 0) >= 220;
+}
+
+function isBlackRgb(rgb: Uint8Array, offset: number): boolean {
+  return (rgb[offset] ?? 0) <= 4 && (rgb[offset + 1] ?? 0) <= 4 && (rgb[offset + 2] ?? 0) <= 4;
+}
+
+function maxRgbDelta(
+  left: Uint8Array,
+  leftOffset: number,
+  right: Uint8Array,
+  rightOffset: number,
+): number {
+  return Math.max(
+    Math.abs((left[leftOffset] ?? 0) - (right[rightOffset] ?? 0)),
+    Math.abs((left[leftOffset + 1] ?? 0) - (right[rightOffset + 1] ?? 0)),
+    Math.abs((left[leftOffset + 2] ?? 0) - (right[rightOffset + 2] ?? 0)),
+  );
+}
+
+interface StridedDecodePayload {
+  readonly base64Png: string;
+  readonly sampleStride: number;
+}
+
+interface StridedDecodeResult {
+  readonly width: number;
+  readonly height: number;
+  readonly rgbBase64: string;
+}
+
+async function decodePngStridedRgb(
+  page: Page,
+  pngBytes: Buffer,
+  stride: number,
+): Promise<StridedRgbSurface> {
+  const raw = await page.evaluate(browserDecodePngStridedRgb, {
+    base64Png: pngBytes.toString("base64"),
+    sampleStride: stride,
+  });
+  return {
+    width: raw.width,
+    height: raw.height,
+    stride,
+    rgb: Uint8Array.from(Buffer.from(raw.rgbBase64, "base64")),
+  };
+}
+
+async function browserDecodePngStridedRgb({
+  base64Png,
+  sampleStride,
+}: StridedDecodePayload): Promise<StridedDecodeResult> {
+  const binary = globalThis.atob(base64Png);
+  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  const bitmap = await globalThis.createImageBitmap(new Blob([bytes], { type: "image/png" }));
+  try {
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      throw new Error("Failed to acquire 2D scratch context for shift oracle");
+    }
+    context.drawImage(bitmap, 0, 0);
+    const rgba = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    const width = Math.floor(bitmap.width / sampleStride);
+    const height = Math.floor(bitmap.height / sampleStride);
+    const packed = new Uint8Array(width * height * 3);
+    let writeOffset = 0;
+    for (let row = 0; row < height; row += 1) {
+      const sourceY = row * sampleStride;
+      for (let column = 0; column < width; column += 1) {
+        const sourceOffset = (sourceY * bitmap.width + column * sampleStride) * 4;
+        packed[writeOffset] = rgba[sourceOffset] ?? 0;
+        packed[writeOffset + 1] = rgba[sourceOffset + 1] ?? 0;
+        packed[writeOffset + 2] = rgba[sourceOffset + 2] ?? 0;
+        writeOffset += 3;
+      }
+    }
+    let binaryString = "";
+    for (let offset = 0; offset < packed.length; offset += 8_192) {
+      binaryString += String.fromCharCode(...packed.subarray(offset, offset + 8_192));
+    }
+    return { width, height, rgbBase64: globalThis.btoa(binaryString) };
+  } finally {
+    bitmap.close();
+  }
 }
 
 function isSampleRgbDifferent(

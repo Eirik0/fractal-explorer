@@ -24,18 +24,22 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   non-behavioral cases, and verify Rust/TypeScript wire and frame parity
   (`encode_frame`/`decodeFrame`/`decodeFrameHeader`, `pack_tile_width_step`/`unpackTileWidth`/
   `unpackTileStep`, `encode_frame_ack`/`decode_frame_ack`/`encodeFrameAck`,
-  `binary-frames.golden.json`, `seq`/`acknowledged_seq`/`acknowledgedSeq`, `pass_index`/`passIndex`,
+  `binary-frames.golden.json`, `cartesian-space.golden.json`,
+  `seq`/`acknowledged_seq`/`acknowledgedSeq`, `pass_index`/`passIndex`,
   `completed_passes`/`completedPasses`, `enabled_passes`/`enabledPasses`,
   `pass_progress`/`passProgress`, `viewport_pose`/`centerX`/`centerY`/`scaleInv`/`rotation`,
-  `TransformView` (`pan?`/`anchored?`)/ `SetView`, `max_iterations`/`maxIterations`,
-  `pass_mask`/`passMask`, `render_id`/`renderId`, `workers`, `splits`, `completed`, `tiles`,
-  `presets`, `PresetDescriptor`/`PresetView`, `FRAME_HEADER_WORDS` (`24`),
-  `FRAME_PASS_PROGRESS_OFFSET_WORDS` (`20`), `PASS_PROGRESS_WORDS` (`4`, zero-padded trailing 3
-  bytes verified at compile time in Rust and fail-fast asserted in TS), `FRAME_SLOT_HEADER_WORDS`
-  (`29`), `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`/`TILE_STEP_SHIFT`/
-  `TILE_WIDTH_MASK`, `WORKER_RENDER_STATUS` (`4`), and `PASS_SPECS` Rust `PASSES` parity) across
-  `wire.rs`, `presets.rs`, `frame_codec.rs`, `crates/fractal_wasm/src/abi.rs`, `render/config.rs`,
-  `*_api.ts`, `worker_transport.ts`,
+  `TransformView` (`pan?`/`anchored?`) / `SetView`, `max_iterations`/`maxIterations`,
+  `pass_mask`/`passMask`, `render_id`/`renderId`, `surface_epoch`/`surfaceEpoch`, `pan_x`/`panX`,
+  `pan_y`/`panY`, `workers`, `splits`, `completed`, `tiles`, `presets`,
+  `PresetDescriptor`/`PresetView`, `FRAME_HEADER_WORDS` (`27`), `FRAME_PASS_PROGRESS_OFFSET_WORDS`
+  (`20`), `PASS_PROGRESS_WORDS` (`4`, zero-padded trailing 3 bytes verified at compile time in Rust
+  and fail-fast asserted in TS), `FRAME_SURFACE_EPOCH_WORD` (`24`), `FRAME_PAN_X_WORD` (`25`),
+  `FRAME_PAN_Y_WORD` (`26`), `FRAME_SLOT_HEADER_WORDS` (`32`), `MAX_TRANSFORM_LOG_SCALE`,
+  `MAX_ZOOM_STEP`, `MAX_ZOOM_STEPS`, `MIN_PIXEL_ULP_MULTIPLIER`, `ROTATED_MIN_PIXEL_ULP_MULTIPLIER`,
+  `ACTIVE_WORKER_WORDS`/`OVERLAY_RECT_WORDS`/`NO_CURSOR_COORD`/ `TILE_STEP_SHIFT`/`TILE_WIDTH_MASK`,
+  `WORKER_RENDER_STATUS` (`4`), and `PASS_SPECS` Rust `PASSES` parity) across `wire.rs`,
+  `presets.rs`, `frame_codec.rs`, `crates/fractal_wasm/src/abi.rs`, `render/config.rs`, `*_api.ts`,
+  `worker_transport.ts`,
   `fractal-explorer-ui/src/server/{connection_controller.ts,main.ts,workers/**}`,
   `fractal-explorer-ui/src/web/{coi_bootstrap.ts,runtime/**,workers/**}`,
   `fractal-explorer-ui/src/core_protocol/explorer_commands.ts`,
@@ -58,40 +62,48 @@ Declarative domain-specific checks merged into `review-loop` tactical lenses via
   `SplitWhenFine -> INTERRUPT_SPLIT` handoff on entering `step == 1`, `RenderWork::split`,
   `YieldBudget` / `StepOutcome::Yield`, `RenderPass::samples_remaining`,
   `fractal_state/src/frame_codec.rs` (`encode_frame_header_words`, `pack_tile_width_step`) <->
-  `core_worker/{frame_decoder,frame_presenter}.ts` 96-byte rotational pose + 13-pass progress
-  header, `64x64` same-step 2D-merged `DirtyTile` word strides, `FrameCursor::poll_with_wake` +
-  edge-triggered `SeqCst` Dekker `FrameWakeLatch` + single-pass `Acquire`/`Release`
-  `samples_remaining`-before-`current_pass` snapshot hoisted behind the coarse-pass gate with
-  lock-free streaming `SafeImage::append_rect_strided_le_bytes` encoding outside
-  `Mutex<SharedFrameState>`, exclusive `Arc::get_mut` reuse in
-  `ViewportState::acquire_writable_image` (`reset_tile_metadata` zero-clear when `1/4096` is
-  enabled, `clear()` otherwise, paired with `mark_written_dirty` reconnect safety), `EMPTY_WORDS`
-  reuse, and `1`-in-flight `rAF`-locked `tokio::sync::watch` `FrameAckGate` back-pressure, single
-  state ownership across `main.rs` / `RenderHandle` / `Renderer` / `RenderCoordinator` /
-  `FrameState` / `SafeImage` / `Viewport` / `AppStateStore` / `server/workers/client.ts` /
-  `web/workers/presenter.ts` (via zero-waiver `core_worker/render_status_tracker.ts`
-  `WorkerRenderStatusTracker` ignoring stale-size frames dropped by `FramePresenter` and coalescing
-  frame status updates onto `rAF`), explicit `CloseFrame(4000)` multi-tab preemption in
-  `fractal_server` (draining `&mut receiver` up to `WEBSOCKET_CLOSE_HANDSHAKE_TIMEOUT` so
-  Windows/POSIX TCP `RST` cannot wipe `CloseFrame(4000)` under in-flight client commands) paired
-  with visibility/focus-gated backoff reconnect, `rAF`-coalesced state-change-throttled
-  `WorkerRenderStatus`, and cached `CLIENT_RESIZE` replay in `src/server/workers/client.ts`,
-  ascending lowest-slot worker allocation in `RenderCoordinator` paired with lazy high-water
-  compute-worker spawning (`WEB_SPAWN_COMPUTE_WORKERS`) in `src/web/`, dual-host `fractal_wasm`
-  shared-memory `WasmCommandRing`, `SharedFrameSlot` (`READY -> READING -> EMPTY`, shared
-  `decodeFrameHeader`, uncapped growable `Vec<AtomicU32>` telemetry slices via
-  `FRAME_SLOT_HEADER_WORDS = 29` dynamic linear-memory byte offsets,
-  `FramePresenter.applyStridedFrame` direct `<= 960 KiB` strip and lazily allocated `<= 480 KiB`
-  coarse-scratch blits (`#blitNativeSource`/`#blitCoarseSource`, zero full-res CPU `ImageData`
-  shadow buffer and zero detached resize staging copies, `0.0 px` edge-aligned nearest-neighbor
-  upscaling, and deferred zero-black canvas resize committing on the first matching-size pixel frame
-  while still acknowledging discarded stale-size frames), `initSecondaryWorkerTls`
-  (`__stack_pointer` + `__wasm_init_tls` before Rust `extern "C"` calls, zero `worker.terminate()`),
-  `LinearMemoryViews` refresh across `memory.grow`, `256 MiB` `governedMaxPixels` negotiation,
-  `stepCooperativeSlice` (crossing 2-stage handoff within one budget) + `ackCooperativeFrame`
-  cooperative fallback, `CartesianSpace` Tell-Don't-Ask mutation surface
-  (`from_view`/`transform_view`/`set_view`/`set_image_size`, with `from_view`, `set_view`, and
-  `set_image_size` sharing `scale_envelope` clamping so representable centers survive cross-DPR
+  `core_worker/{frame_decoder,frame_presenter,presentation_pipeline,compositor/*}.ts` 108-byte
+  rotational pose + 13-pass progress + `(surface_epoch, pan_x, pan_y)` header, `SafeImage`
+  in-place/copy lossless integer pan-shift (`shift_in_place`/`new_shifted_from`) with zeroed exposed
+  margins, cleared dirty-tile bits, straddling `tile_steps == 1` protection, and `ValidRects`
+  (`restore_to_published` clamped to published passes) / `decompose_exposed_regions` disjoint
+  `64`-aligned bulk + fringe scheduling, `FrameState::is_in_coarse_first_pass` holding strictly the
+  render's initial coarse pass (`passes.first_pass()`), `64x64` same-step 2D-merged `DirtyTile` word
+  strides, `FrameCursor::poll_with_wake` + edge-triggered `SeqCst` Dekker `FrameWakeLatch` +
+  single-pass `Acquire`/`Release` `samples_remaining`-before-`current_pass` snapshot with lock-free
+  streaming `SafeImage::append_rect_strided_le_bytes` encoding outside `Mutex<SharedFrameState>`,
+  exclusive `Arc::get_mut` reuse in `ViewportState::acquire_writable_image` (`reset_tile_metadata`
+  zero-clear when `1/4096` is enabled, `clear()` otherwise, paired with `mark_written_dirty`
+  reconnect safety), `EMPTY_WORDS` reuse, bounded `1`-slot `render_id` preemption (`<= 2` in-flight
+  frames strictly on `render_id` change, steady-state `1`-in-flight) `tokio::sync::watch`
+  `FrameAckGate` back-pressure paired with bounded (`<= 2`) pre-epoch fast-ACK holding and
+  `"arm-if-idle"` continuous-gesture barriers in `server/workers/client.ts` and leading-edge spatial
+  dispatch from idle in `WorkerCommandGate`, single state ownership across `main.rs` /
+  `RenderHandle` / `Renderer` / `RenderCoordinator` (`coordinator/{command,scheduler}.rs`) /
+  `FrameState` / `SafeImage` / `Viewport` / `AppStateStore` / `PresentationPipeline` /
+  `server/workers/client.ts` / `web/workers/presenter.ts` (via zero-waiver
+  `core_worker/render_status_tracker.ts` `WorkerRenderStatusTracker` ignoring stale-size frames
+  dropped by `FramePresenter` and coalescing frame status updates onto `rAF`), explicit
+  `CloseFrame(4000)` multi-tab preemption in `fractal_server` (draining `&mut receiver` up to
+  `WEBSOCKET_CLOSE_HANDSHAKE_TIMEOUT` so Windows/POSIX TCP `RST` cannot wipe `CloseFrame(4000)`
+  under in-flight client commands) paired with visibility/focus-gated backoff reconnect,
+  `rAF`-coalesced state-change-throttled `WorkerRenderStatus`, and cached `CLIENT_RESIZE` replay in
+  `src/server/workers/client.ts`, ascending lowest-slot worker allocation in `RenderCoordinator`
+  paired with lazy high-water compute-worker spawning (`WEB_SPAWN_COMPUTE_WORKERS`) in `src/web/`,
+  dual-host `fractal_wasm` shared-memory `WasmCommandRing`, `SharedFrameSlot`
+  (`READY -> READING -> EMPTY`, `drain_before_reallocate` returning `cancelled_ready` for
+  `FrameState::rollback_last_publish`, shared `decodeFrameHeader`, uncapped growable
+  `Vec<AtomicU32>` telemetry slices via `FRAME_SLOT_HEADER_WORDS = 32` dynamic linear-memory byte
+  offsets, thin 2-surface `0 ms` live dark-matte `FramePresenter` + `TileSurfaceUploader` direct
+  `<= 960 KiB` strip and lazily allocated `<= 480 KiB` coarse-scratch blits with zero full-res CPU
+  `ImageData` shadow buffer under `imageSmoothingEnabled = false`, and deferred zero-black canvas
+  resize committing on the first matching-size pixel frame while still acknowledging discarded
+  stale-size frames), `initSecondaryWorkerTls` (`__stack_pointer` + `__wasm_init_tls` before Rust
+  `extern "C"` calls, zero `worker.terminate()`), `LinearMemoryViews` refresh across `memory.grow`,
+  `256 MiB` `governedMaxPixels` negotiation, `stepCooperativeSlice` (crossing 2-stage handoff within
+  one budget) + `ackCooperativeFrame` cooperative fallback, `CartesianSpace` Tell-Don't-Ask mutation
+  surface (`from_view`/`transform_view`/`set_view`/`set_image_size`, with `from_view`, `set_view`,
+  and `set_image_size` sharing `scale_envelope` clamping so representable centers survive cross-DPR
   poses, and `RenderCoordinator` initializing and resetting views via `Fractal::default_view`),
   opaque `RotatedRow` scanline hoisting (keeping unrotated `rotation == 0.0` on the row-hoisted `cy`
   SIMD fast path and rotated views on plain `*`/`+` with zero software `libm::fma`), square-pixel,

@@ -83,24 +83,29 @@ cleanly owned via `AppStateSnapshot` + `sync(state)`, and isolated under composi
   Wake Lock owning `visibilitychange`/`pagehide`/`pageshow` back-forward cache lifecycle), `input/`
   (`gesture_math.ts` pure stateless wheel/pinch/rotation/marquee math and `MarqueeRect`;
   `touch_gesture.ts` pure DOM-free `TouchGestureController` unifying touch pan-slop, pinch/handoff,
-  and tap-zoom timing; `pointer_controller.ts` for rAF-coalesced pan, `Ctrl+Drag` center-anchored
-  rotation with `ctrlKey`-only `contextmenu` suppression leaving physical right-click untouched,
-  two-finger pinch+pan+rotate, `ctrlKey` touchpad-pinch vs. mouse-wheel zoom,
-  `dblclick`/`Alt+dblclick`, touch double-tap `2x` zoom in / two-finger single-tap `0.5x` zoom out,
-  and `Shift+Drag` marquee zoom hidden below the `8 px` threshold; `marquee_dom.ts` for the CSP-safe
-  `1 px` dashed red selection + `1 px` solid green aspect-ratio-matched prediction overlay inside
-  `#viewport-stage`; `shortcut_registry.ts`; and `keyboard_controller.ts` for focus-scoped `Arrows`,
-  `+`/`-`, `[`/`]`, `R`/`Home`, `P`, `D`, and `?`), and `settings/` tabs (including
-  `coordinate_input_dom.ts` and `julia_map/`) reconciled idempotently from `AppStateStore` without
-  touching `Worker` or `core_worker/`.
+  and tap-zoom timing; `pointer_controller.ts` for zero-main-thread-`rAF`-hop integer backing-pixel
+  pan (with fractional HiDPI remainder accumulation), `Ctrl+Drag` center-anchored rotation with
+  `ctrlKey`-only `contextmenu` suppression leaving physical right-click untouched, `MessageChannel`
+  zero-delay task-coalesced two-finger pinch+pan+rotate (routing pure parallel drags through integer
+  pan), `ctrlKey` touchpad-pinch vs. mouse-wheel zoom, `dblclick`/`Alt+dblclick`, touch double-tap
+  `2x` zoom in / two-finger single-tap `0.5x` zoom out, and `Shift+Drag` marquee zoom hidden below
+  the `8 px` threshold; `marquee_dom.ts` for the CSP-safe `1 px` dashed red selection + `1 px` solid
+  green aspect-ratio-matched prediction overlay inside `#viewport-stage`; `shortcut_registry.ts`;
+  and `keyboard_controller.ts` for focus-scoped integer-pixel `Arrows`, `+`/`-`, `[`/`]`,
+  `R`/`Home`, `P`, `D`, and `?`), and `settings/` tabs (including `coordinate_input_dom.ts` and
+  `julia_map/`) reconciled idempotently from `AppStateStore` without touching `Worker` or
+  `core_worker/`.
 - **`src/core_worker/` (`WebWorker`, refs `core_protocol` only):** Generated `frame_api.ts`,
-  `frame_decoder.ts` (`decodeFrame`, shared `decodeFrameHeader`, `isFrameSettled`),
-  `frame_presenter.ts`, `overlay/` (`palette.ts`, pure Canvas-free temporal fade/trail ring
-  `state.ts`, `renderer.ts`), `render_status_tracker.ts` (`WorkerRenderStatusTracker` copying only
-  lightweight header fields so decoded frame `ArrayBuffer`s are never pinned across idle periods),
-  `worker_api.ts` (integer-tagged `0..3` main->worker + `4` `WORKER_RENDER_STATUS` worker->main),
-  `worker_render_transport.ts`, and `worker_transport.ts` (minimal boundary-narrowing capsule with
-  zero-allocation 4-line `isWorkerRenderStatus`).
+  `frame_decoder.ts` (`decodeFrame`, shared `decodeFrameHeader`, `isFrameSettled`), `compositor/`
+  (`command_gate.ts`, `reprojection_math.ts`, `tile_uploader.ts`, `viewport_pose.ts`),
+  `frame_presenter.ts` (thin 2-surface `0 ms` live dark-matte compositor with nearest-neighbor
+  rendering and lockstep `(surfaceEpoch, panX, panY)` shifting), `presentation_pipeline.ts` (shared
+  transport-agnostic worker pipeline), `overlay/` (`palette.ts`, pure Canvas-free temporal
+  fade/trail ring `state.ts`, `renderer.ts`), `render_status_tracker.ts`
+  (`WorkerRenderStatusTracker` copying header fields so decoded frame `ArrayBuffer`s are never
+  pinned across idle periods), `worker_api.ts` (integer-tagged `0..3` main->worker + `4`
+  `WORKER_RENDER_STATUS` worker->main), `worker_render_transport.ts`, and `worker_transport.ts`
+  (minimal boundary-narrowing capsule with zero-allocation 4-line `isWorkerRenderStatus`).
 - **`fractal-explorer-ui/index.html` + `src/server/` (`target/ui-dist`) & `src/web/`
   (`target/web-dist`):** One canonical shared `index.html` at the UI package root (linking
   `./src/core_dom/favicon.svg` and `./src/core_dom/style.css` directly with

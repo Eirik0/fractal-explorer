@@ -172,13 +172,27 @@ chrome, AA accessibility, and `u64` cost-aware work stealing across desktop and 
       `overlay/palette.ts`, laid out `Settings -> Render` Sampling checkboxes as a Sampling-scoped
       3-column `6–1–6` grid with centered `1x`, and synced `PASS_SPECS`, golden binary frames
       (`step = 32` tile and pass-12 word-3 cases), and Rust/TS/E2E tests ahead of `4d-2`.
-- [ ] **Immediate 2-layer 2D reprojection, partial-frame streaming, & single-`rAF` worker gesture
-      coalescing (`4d-2`):** Replace the remaining `starts_with_coarse_pass()` initial-pass hold in
-      `FrameCursor::poll` with a two-layer `FramePresenter` (`#committed` + `committedPose`
-      affine-reprojected to `#targetPose` at 120–240 Hz underneath an `alpha = 0` `#progressive`
-      surface receiving direct strip/coarse-scratch blits and promoted on full-pass coverage), wire
-      single-`rAF` worker gesture coalescing, and verify drag reprojection and `alpha = 0` seam
-      freedom end-to-end in headless browser E2E tests.
+- [x] **Lossless backend pan-shift, bounded `render_id` preemption, & `0 ms` live dark-matte
+      compositor (`4d-2`):** Added in-place/copy `SafeImage` integer pan-shifting with zeroed
+      exposed margins, cleared dirty-tile bits, straddling `tile_steps == 1` protection,
+      `ValidRects` nested per-pass region tracking clamped to published passes
+      (`restore_to_published` + `FrameState::rollback_last_publish` on unread `SharedFrameSlot`
+      cancellation) and `decompose_exposed_regions` disjoint `64`-aligned bulk + fringe scheduling,
+      `(surface_epoch, pan_x, pan_y)` in the 27-word (108-byte) binary frame header and 32-word
+      `SharedFrameSlot`, `FrameState::is_in_coarse_first_pass` holding strictly the render's initial
+      coarse pass (`passes.first_pass()`), bounded `1`-slot `render_id` preemption in `FrameAckGate`
+      (`<= 2` in-flight frames strictly on `render_id` change) paired with bounded `<= 2` pre-epoch
+      holding and `"arm-if-idle"` gesture barriers in `FractalClientSession`, `CartesianSpace`
+      `[[contracts]]` bounds + `cartesian-space.golden.json` Rust-to-TS parity, and
+      `coordinator/{command,scheduler}.rs` decomposition; paired with a thin 2-surface `0 ms` live
+      dark-matte `FramePresenter` (`imageSmoothingEnabled = false`, zero pose-hold FPS cap, zero
+      `64x` pan erosion), leading-edge spatial dispatch from idle + pure-pan `CLIENT_TRANSFORM_VIEW`
+      `WorkerCommandGate`, shared `PresentationPipeline`, zero-`rAF`-hop integer backing-pixel
+      pointer/keyboard pans (`MessageChannel`-coalesced two-finger pinch), and deterministic
+      Playwright headless Chromium E2E checks across pan, zoom, and rotate.
+- [ ] **Zoom/rotate progressive continuity & coarse-pass optimization (`4d-3`):** Revisit zooming
+      and rotating responsiveness and coarse-pass skipping (applying lessons from `4d-2`'s pan
+      pipeline without stalling `pass 0` or introducing partial-frame drop-outs).
 - [x] **Deterministic headless browser E2E smoke suite (`4e`):** Added a Tier-2 `playwright-core`
       (root `devDependencies` only, zero `S1` deps) + `node --test` headless browser smoke suite
       under `fractal-explorer-ui/tests/e2e_browser/` (`ui-e2e` `S2` target, isolated
@@ -238,8 +252,8 @@ midpoints, and 1-LSB LUT drift.
     pixel floods, **skip directly to `4x`–`4096x` AA refinement** on drag release without
     recomputing `1/4096`..`1x` orbits, and fold `Overlay` toggles into `General`/`Render` so
     `Shading` fits cleanly as the 5th tab within `310px`.
-- [ ] **Progressive pass sample reuse (top-left coarse alignment & 2D Sobol / R2 AA; CPU cross-pan
-      pixel reuse stays deliberately deferred from `4a` in favor of progressive sample reuse):**
+- [ ] **Progressive pass sample reuse (top-left coarse alignment & 2D Sobol / R2 AA, extending
+      `4d-2`'s integer pan-shift to Orbit/Photometric caches):**
   - Align coarse passes (`1/4096`..`1/4`) to top-left pixel centers (`origin + 0.5`) so coarse
     evaluations populate the `16 B/px` `1x` cache directly and `1x` skips already-evaluated
     coordinates (using stride-2 SIMD on even rows, cutting `1/4096`..`1x` compute by ~25%).
@@ -519,11 +533,11 @@ host without WebSocket VRAM round-trips, `128 MiB` overflows, or TDR driver rese
     `GPUTexture` without browser `128 MiB` storage-buffer caps) alongside headless CLI,
     multi-gigapixel exports, and `just check-deep` shader parity CI tests.
   - Present via a persistent 8-bit RGBA `GPUTexture` and UV-reprojection blit shader (extending
-    `4d`'s 2D `OffscreenCanvas` reprojection to a GPU blit shader consuming the 96-byte frame
-    header's `ack_seq` + `ViewportPose` `3x3` affine matrix for 120–240 Hz gestures and 32-bit
-    integer **2D storage textures** for 120 FPS `1x` re-shading, exempt from `128 MiB`
-    storage-buffer caps), swapping dedicated 2D / WebGPU `<canvas>` elements inside
-    `<div id="viewport-stage">` for seamless GPU toggling and `device.lost` CPU fallback.
+    `4d`'s 2D `OffscreenCanvas` reprojection to a GPU blit shader consuming the 108-byte frame
+    header's `ack_seq`, `(surface_epoch, pan_x, pan_y)`, and `ViewportPose` `3x3` affine matrix for
+    120–240 Hz gestures and 32-bit integer **2D storage textures** for 120 FPS `1x` re-shading,
+    exempt from `128 MiB` storage-buffer caps), swapping dedicated 2D / WebGPU `<canvas>` elements
+    inside `<div id="viewport-stage">` for seamless GPU toggling and `device.lost` CPU fallback.
 - [ ] **Spatial `512x512` + `< 16 ms` TDR-paced slicing, uniform-XOR Veltkamp `df64`, `FloatExp32`
       deltas, & shader emitter:**
   - Outer-slice **spatially (`<= 512 x 512` x `1..4` sub-samples = `16–64 MiB` constant VRAM,
